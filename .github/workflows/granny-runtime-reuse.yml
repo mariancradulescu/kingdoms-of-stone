@@ -1,0 +1,164 @@
+name: Existing Metin2 GR2 runtime qualification
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/granny-runtime-reuse.yml','research/v16/granny-runtime-reuse.md']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Fetch exact independent Granny runtime and verify provenance
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          mkdir "$RUNNER_TEMP/gr2" "$RUNNER_TEMP/native-evidence"
+          cd "$RUNNER_TEMP/gr2"
+          git init -q
+          git remote add origin https://github.com/cemreefe/OpenGr2ndma.git
+          git fetch --depth=1 origin de364b5669e3dc899956ce6c18632b7bc053bcb0
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = de364b5669e3dc899956ce6c18632b7bc053bcb0
+          test "$(git rev-parse HEAD:LICENSE)" = a612ad9813b006ce81d1ee438dd784da99a54007
+          test "$(git rev-parse HEAD:CMakeLists.txt)" = 3bb08e85a2894ea2d20aa3e4b41591fb79a57001
+          test "$(git rev-parse HEAD:src/runtime.cpp)" = 0d924d966e737d6cfbf778ba6587b2e5f621bfaf
+          test "$(git rev-parse HEAD:include/granny.h)" = 2e996189e0a994c928b012146130ca1e0c2db3cf
+          test "$(git rev-parse HEAD:tests/api_test.cpp)" = d1fcda491c690730b9c904a6bd149bd7d2c4c065
+          test "$(git rev-parse HEAD:examples/make_yarn_worm.py)" = 9b477616e756d535ae8cacd35eeeb2a0797e9b36
+          cp LICENSE "$RUNNER_TEMP/native-evidence/LICENSE"
+          git ls-tree -r --name-only HEAD > "$RUNNER_TEMP/native-evidence/source-inventory.txt"
+          # This author-generated fixture is internal test input, not KOS artwork.
+          python3 examples/make_yarn_worm.py "$RUNNER_TEMP/native-evidence/runtime-test.gr2"
+          sha256sum "$RUNNER_TEMP/native-evidence/runtime-test.gr2" | tee "$RUNNER_TEMP/native-evidence/fixture.sha256"
+      - name: Build original runtime and execute unchanged API and animation tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/gr2"
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel 2>&1 | tee "$RUNNER_TEMP/native-evidence/build.log"
+          ctest --test-dir build --output-on-failure 2>&1 | tee "$RUNNER_TEMP/native-evidence/ctest.log"
+          build/gr2info "$RUNNER_TEMP/native-evidence/runtime-test.gr2" | tee "$RUNNER_TEMP/native-evidence/info.log"
+          grep -F '6 bones' "$RUNNER_TEMP/native-evidence/info.log"
+          grep -F '629 vertices' "$RUNNER_TEMP/native-evidence/info.log"
+          grep -F '2.000s' "$RUNNER_TEMP/native-evidence/info.log"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: gr2-host-evidence
+          path: ${{ runner.temp }}/native-evidence/
+          retention-days: 7
+          if-no-files-found: warn
+  android:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: arm64-v8a
+            run_emulator: false
+          - abi: x86_64
+            run_emulator: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Fetch exact independent Granny runtime and verify provenance
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          mkdir "$RUNNER_TEMP/gr2" "$RUNNER_TEMP/native-evidence"
+          cd "$RUNNER_TEMP/gr2"
+          git init -q
+          git remote add origin https://github.com/cemreefe/OpenGr2ndma.git
+          git fetch --depth=1 origin de364b5669e3dc899956ce6c18632b7bc053bcb0
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = de364b5669e3dc899956ce6c18632b7bc053bcb0
+          test "$(git rev-parse HEAD:LICENSE)" = a612ad9813b006ce81d1ee438dd784da99a54007
+          test "$(git rev-parse HEAD:CMakeLists.txt)" = 3bb08e85a2894ea2d20aa3e4b41591fb79a57001
+          test "$(git rev-parse HEAD:src/runtime.cpp)" = 0d924d966e737d6cfbf778ba6587b2e5f621bfaf
+          test "$(git rev-parse HEAD:include/granny.h)" = 2e996189e0a994c928b012146130ca1e0c2db3cf
+          test "$(git rev-parse HEAD:tests/api_test.cpp)" = d1fcda491c690730b9c904a6bd149bd7d2c4c065
+          test "$(git rev-parse HEAD:examples/make_yarn_worm.py)" = 9b477616e756d535ae8cacd35eeeb2a0797e9b36
+          cp LICENSE "$RUNNER_TEMP/native-evidence/LICENSE"
+          git ls-tree -r --name-only HEAD > "$RUNNER_TEMP/native-evidence/source-inventory.txt"
+          # This author-generated fixture is internal test input, not KOS artwork.
+          python3 examples/make_yarn_worm.py "$RUNNER_TEMP/native-evidence/runtime-test.gr2"
+          sha256sum "$RUNNER_TEMP/native-evidence/runtime-test.gr2" | tee "$RUNNER_TEMP/native-evidence/fixture.sha256"
+      - name: Build exact runtime and test executables for Android
+        shell: bash
+        env:
+          ABI: ${{ matrix.abi }}
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;28.0.13004108"
+          ndk="$ANDROID_HOME/ndk/28.0.13004108"
+          cd "$RUNNER_TEMP/gr2"
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" -DANDROID_ABI="$ABI" -DANDROID_PLATFORM=android-26 -DANDROID_STL=c++_static -DOPENGR2NDMA_BUILD_TESTS=ON -DOPENGR2NDMA_BUILD_TOOLS=ON
+          cmake --build build --parallel 2>&1 | tee "$RUNNER_TEMP/native-evidence/build.log"
+          for name in gr2info gr2render opengr2ndma_tests; do
+            "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -h -l "build/$name" > "$RUNNER_TEMP/native-evidence/$name-elf.txt"
+            python3 -c 'import sys; p=[int(l.split()[-1],16) for l in open(sys.argv[1]) if l.lstrip().startswith("LOAD ")]; assert p and all(x>=16384 for x in p),p' "$RUNNER_TEMP/native-evidence/$name-elf.txt"
+          done
+      - name: Boot verified Android emulator procedure
+        if: matrix.run_emulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:?}"
+          export PATH="$sdk/platform-tools:$sdk/emulator:$sdk/cmdline-tools/latest/bin:$PATH"
+          test -e /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          sdkmanager --install "emulator" "system-images;android-35;google_apis;x86_64"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/native-android-user"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/native-avd"
+          mkdir -p "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME"
+          printf 'no\n' | avdmanager create avd --force --name kos_native --package "system-images;android-35;google_apis;x86_64" --path "$ANDROID_AVD_HOME/kos_native.avd"
+          emulator -list-avds | grep -Fx kos_native
+          nohup emulator -avd kos_native -no-window -no-audio -no-snapshot -no-boot-anim -gpu swangle > "$RUNNER_TEMP/native-evidence/emulator.log" 2>&1 &
+          emu_pid=$!
+          trap 'tail -100 "$RUNNER_TEMP/native-evidence/emulator.log" || true' ERR
+          for i in $(seq 1 90); do
+            kill -0 "$emu_pid"
+            if adb devices | grep -Eq '^emulator-[0-9]+[[:space:]]+device$'; then break; fi
+            sleep 2
+          done
+          adb devices | grep -E '^emulator-[0-9]+[[:space:]]+device$'
+          for i in $(seq 1 90); do
+            if [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; then break; fi
+            sleep 2
+          done
+          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+      - name: Execute original Granny API and animation decoder on Android
+        if: matrix.run_emulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          adb shell mkdir -p /data/local/tmp/kos-gr2
+          for name in gr2info gr2render opengr2ndma_tests; do
+            adb push "$RUNNER_TEMP/gr2/build/$name" "/data/local/tmp/kos-gr2/$name"
+            adb shell chmod 700 "/data/local/tmp/kos-gr2/$name"
+          done
+          adb push "$RUNNER_TEMP/native-evidence/runtime-test.gr2" /data/local/tmp/kos-gr2/runtime-test.gr2
+          adb shell '/data/local/tmp/kos-gr2/opengr2ndma_tests' | tee "$RUNNER_TEMP/native-evidence/api.log"
+          grep -F 'all tests passed' "$RUNNER_TEMP/native-evidence/api.log"
+          adb shell '/data/local/tmp/kos-gr2/gr2info /data/local/tmp/kos-gr2/runtime-test.gr2' | tee "$RUNNER_TEMP/native-evidence/info.log"
+          grep -F '6 bones' "$RUNNER_TEMP/native-evidence/info.log"
+          grep -F '629 vertices' "$RUNNER_TEMP/native-evidence/info.log"
+          grep -F '2.000s' "$RUNNER_TEMP/native-evidence/info.log"
+          adb shell '/data/local/tmp/kos-gr2/gr2render /data/local/tmp/kos-gr2/runtime-test.gr2 /data/local/tmp/kos-gr2/pose_ 4 64' | tee "$RUNNER_TEMP/native-evidence/animation.log"
+          mkdir "$RUNNER_TEMP/internal-frames"
+          adb pull /data/local/tmp/kos-gr2 "$RUNNER_TEMP/internal-frames/"
+          python3 -c 'import hashlib,pathlib,sys; p=list(pathlib.Path(sys.argv[1]).rglob("pose_*.ppm")); assert len(p)==4,p; h={hashlib.sha256(x.read_bytes()).hexdigest() for x in p}; print("internal animation frames:",len(p),"distinct:",len(h)); assert len(h)>1' "$RUNNER_TEMP/internal-frames" | tee "$RUNNER_TEMP/native-evidence/animation-validation.txt"
+          adb shell rm -rf /data/local/tmp/kos-gr2
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: gr2-android-${{ matrix.abi }}
+          path: ${{ runner.temp }}/native-evidence/
+          retention-days: 7
+          if-no-files-found: warn
