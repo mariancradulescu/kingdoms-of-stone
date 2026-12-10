@@ -1,0 +1,190 @@
+name: Android graphical client font remediation
+on:
+  push:
+    branches: [dev/v15-android-visual-quality]
+    paths: ['.github/workflows/android-font-client.yml']
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/android-font-client.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_DEV_STRIP: symbols
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 8506dac614576aaab04ef37b50fb24aa5fe1362c
+          persist-credentials: false
+      - name: Fetch pinned upstream and verify committed source
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          mkdir "$RUNNER_TEMP/openm2"
+          cd "$RUNNER_TEMP/openm2"
+          git init -q
+          git remote add origin https://github.com/OpenM2-dev/openm2.git
+          git fetch --depth=1 origin 6f6e5710d56439c2212725105d856aef410d007b
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 6f6e5710d56439c2212725105d856aef410d007b
+          test "$(git hash-object LICENSE-MIT)" = f8e47884f6d2f7817c35bf5c6df954c903d859fd
+          test "$(git hash-object docs/source-policy.md)" = 8a5e81d6d642fae720cd40fcf84ad0f2891f3484
+          rustup toolchain install 1.99.1 --profile minimal
+      - name: Fetch exact verified clipboard backend and apply previously qualified adapter
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          cd "$RUNNER_TEMP"
+          git init -q clipawl
+          cd clipawl
+          git remote add origin https://github.com/mlm-games/clipawl.git
+          git fetch --depth=1 origin 110e82c3d178b1c80a2d312fb85ce4995216bc94
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 110e82c3d178b1c80a2d312fb85ce4995216bc94
+          test "$(git hash-object LICENSE-MIT)" = eca88b4c689de6aedfd27f39ce4c1975038d8797
+          cd "$RUNNER_TEMP/openm2"
+          python3 "$GITHUB_WORKSPACE/experiments/openm2/adapt_clipboard.py" "$PWD" "$RUNNER_TEMP/clipawl"
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("crates/m2-ui/src/text.rs")
+          s=p.read_text()
+          old="        let system = FontSystem::new();"
+          assert s.count(old)==1
+          new="""        #[cfg(not(target_os = "android"))]
+                  let system = FontSystem::new();
+                  #[cfg(target_os = "android")]
+                  let system = {
+                      let mut db = cosmic_text::fontdb::Database::new();
+                      db.load_fonts_dir("/system/fonts");
+                      let family = db.faces().next().and_then(|face| face.families.first()).map(|(name,_)| name.clone());
+                      if let Some(name) = family {
+                          db.set_sans_serif_family(name.clone());
+                          db.set_serif_family(name.clone());
+                          db.set_monospace_family(name);
+                      }
+                      eprintln!("KOS_ANDROID_FONT_FACES={}", db.len());
+                      FontSystem::new_with_locale_and_db("en-US".to_owned(), db)
+                  };"""
+          p.write_text(s.replace(old,new,1))
+          PY
+          mkdir "$RUNNER_TEMP/android-bundle"
+          git diff -- crates/m2-ui/src/text.rs > "$RUNNER_TEMP/android-bundle/font.patch"
+          cargo +1.99.1 metadata --filter-platform x86_64-linux-android --format-version 1 > "$RUNNER_TEMP/android-bundle/metadata.json"
+          git diff -- Cargo.lock > "$RUNNER_TEMP/android-bundle/lock.patch"
+          rustup target add --toolchain 1.99.1 x86_64-linux-android
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;28.0.13004108"
+      - name: Link original Android client executable at API26 required by AAudio
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/openm2"
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.0.13004108"
+          bin="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$bin/x86_64-linux-android26-clang"
+          export CC_x86_64_linux_android="$bin/x86_64-linux-android26-clang"
+          export CXX_x86_64_linux_android="$bin/x86_64-linux-android26-clang++"
+          export AR_x86_64_linux_android="$bin/llvm-ar"
+          test -f "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/x86_64-linux-android/26/libaaudio.so"
+          cargo +1.99.1 build --locked --target x86_64-linux-android -p m2-cli --bin openm2 --features winit/android-native-activity 2>&1 | tee "$RUNNER_TEMP/android-bundle/build.log"
+          dest="$RUNNER_TEMP/android-bundle"
+          cp target/x86_64-linux-android/debug/openm2 "$dest/openm2"
+          "$bin/llvm-readelf" -h -l -d "$dest/openm2" > "$dest/elf.txt"
+          python3 -c 'import sys; p=[int(l.split()[-1],16) for l in open(sys.argv[1]) if l.lstrip().startswith("LOAD ")]; assert p and all(x>=16384 for x in p),p' "$dest/elf.txt"
+          if grep -F 'libc++_shared.so' "$dest/elf.txt"; then cp "$bin/../sysroot/usr/lib/x86_64-linux-android/libc++_shared.so" "$dest/"; fi
+          cp LICENSE-MIT LICENSE-APACHE "$dest/"
+          cp "$RUNNER_TEMP/clipawl/LICENSE-MIT" "$dest/CLIPAWL-LICENSE-MIT"
+          (cd "$dest"; sha256sum openm2 > SHA256SUMS; if test -f libc++_shared.so; then sha256sum libc++_shared.so >> SHA256SUMS; fi)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: openm2-android-font-client
+          path: ${{ runner.temp }}/android-bundle/
+          retention-days: 7
+          if-no-files-found: warn
+
+  actual-graphical-android:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 8d3e8bd10531e8aeacd8872529cbe77bb1f59ef5
+          persist-credentials: false
+      - name: Recover actual host build and repaired Android client
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/host" "$RUNNER_TEMP/android" "$RUNNER_TEMP/native-evidence"
+          cd "$RUNNER_TEMP/host"
+          gh api "repos/$GH_REPO/actions/artifacts/16435935074/zip" > bundle.zip
+          echo "76445069e2d02bda54e05efbcace02ae50e4f27206303cf38a9ffe99e87b10a1  bundle.zip" | sha256sum -c
+          unzip -q bundle.zip
+          sha256sum -c SHA256SUMS
+          tar -xf host.tar
+          gh run download "$GITHUB_RUN_ID" --name openm2-android-font-client --dir "$RUNNER_TEMP/android"
+          (cd "$RUNNER_TEMP/android"; sha256sum -c SHA256SUMS)
+      - name: Reuse the already validated fixture and exact assets check
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libasound2t64 libvulkan1 python3-pil
+          python3 "$GITHUB_WORKSPACE/experiments/openm2/fetch_cc0_mirror.py" "$RUNNER_TEMP/kenney.zip" "$RUNNER_TEMP/native-evidence"
+          /usr/bin/python3 "$GITHUB_WORKSPACE/experiments/openm2/visual_fixture.py" "$RUNNER_TEMP/kenney.zip" "$RUNNER_TEMP/host/content" "$RUNNER_TEMP/assets"
+          "$RUNNER_TEMP/host/openm2" assets check "$RUNNER_TEMP/assets" | tee "$RUNNER_TEMP/native-evidence/assets-check.log"
+      - name: Boot verified Android emulator procedure
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:?}"
+          export PATH="$sdk/platform-tools:$sdk/emulator:$sdk/cmdline-tools/latest/bin:$PATH"
+          test -e /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          sdkmanager --install "emulator" "system-images;android-35;google_apis;x86_64"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/native-android-user"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/native-avd"
+          mkdir -p "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME"
+          printf 'no\n' | avdmanager create avd --force --name kos_native --package "system-images;android-35;google_apis;x86_64" --path "$ANDROID_AVD_HOME/kos_native.avd"
+          emulator -list-avds | grep -Fx kos_native
+          nohup emulator -avd kos_native -no-window -no-audio -no-snapshot -no-boot-anim -gpu swangle > "$RUNNER_TEMP/native-evidence/emulator.log" 2>&1 &
+          emu_pid=$!
+          trap 'tail -100 "$RUNNER_TEMP/native-evidence/emulator.log" || true' ERR
+          for i in $(seq 1 90); do
+            kill -0 "$emu_pid"
+            if adb devices | grep -Eq '^emulator-[0-9]+[[:space:]]+device$'; then break; fi
+            sleep 2
+          done
+          adb devices | grep -E '^emulator-[0-9]+[[:space:]]+device$'
+          for i in $(seq 1 90); do
+            if [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; then break; fi
+            sleep 2
+          done
+          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+      - name: Test full three-screen graphical session and real text
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          adb push "$RUNNER_TEMP/android/openm2" /data/local/tmp/kos-openm2
+          adb shell chmod 700 /data/local/tmp/kos-openm2
+          if test -f "$RUNNER_TEMP/android/libc++_shared.so"; then adb push "$RUNNER_TEMP/android/libc++_shared.so" /data/local/tmp/; fi
+          trap 'adb logcat -d > "$RUNNER_TEMP/native-evidence/logcat.log" || true' EXIT
+          /usr/bin/python3 "$GITHUB_WORKSPACE/experiments/openm2/visual_session.py" "$RUNNER_TEMP/host" "$RUNNER_TEMP/assets" "$RUNNER_TEMP/native-evidence" android
+          grep -E 'KOS_ANDROID_FONT_FACES=[1-9][0-9]*' "$RUNNER_TEMP/native-evidence/login.log"
+          if grep -F 'no fonts found' "$RUNNER_TEMP/native-evidence/"{login,select,game}.log; then exit 1; fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: android-font-graphical-evidence
+          path: ${{ runner.temp }}/native-evidence/
+          retention-days: 7
+          if-no-files-found: warn
