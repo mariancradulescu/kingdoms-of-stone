@@ -1,0 +1,45 @@
+{
+  "commit": "6e50972e3ee46bc0cafb086a2c99ec492843a279",
+  "sheets": 30,
+  "criteria": 482,
+  "unique_criteria": 482,
+  "sources": 313,
+  "unique_sources": 313,
+  "unmatched_source_ids": [],
+  "statuses": {
+    "Documentar": 171,
+    "Parțial": 249,
+    "Neverificat": 55,
+    "Blocat": 4,
+    "Respins": 2,
+    "Testat independent": 1
+  },
+  "parts": [
+    {
+      "path": "research/v14/part-1.txt",
+      "sha": "205152e6dda419316a12ee5dc9a9682013176437",
+      "length": 54055
+    },
+    {
+      "path": "research/v14/part-2.txt",
+      "sha": "fa4d78a7702484249569acc57cf8a6de6b35f649",
+      "length": 82183
+    },
+    {
+      "path": "research/v14/part-3.txt",
+      "sha": "85ac3b28183cdee7448561d70bf4949ad8f1f9c4",
+      "length": 48433
+    },
+    {
+      "path": "research/v14/part-4.txt",
+      "sha": "517a33f56a84f9f348c1ba43129d9b0c99c4a0ff",
+      "length": 37341
+    },
+    {
+      "path": "research/v14/part-5.txt",
+      "sha": "6ef4d8b1c7192343117d9e068c7b7fee54a37604",
+      "length": 25232
+    }
+  ],
+  "scope": "Rendered text structure, not original workbook or validation of assertions"
+}

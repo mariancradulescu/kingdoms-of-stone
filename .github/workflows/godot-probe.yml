@@ -1,0 +1,41 @@
+name: Godot candidate probe
+on:
+  push:
+    branches: [main]
+    paths: ['experiments/godot/**', '.github/workflows/godot-probe.yml']
+  pull_request:
+    branches: [main]
+    paths: ['experiments/godot/**', '.github/workflows/godot-probe.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  headless-scene:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Fetch and verify official pinned Godot archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          asset=Godot_v4.7.2-stable_linux.x86_64.zip
+          curl --fail --silent --show-error --location --retry 2 https://api.github.com/repos/godotengine/godot-builds/releases/tags/4.7.2-stable -o "$RUNNER_TEMP/release.json"
+          jq -e --arg asset "$asset" '.tag_name == "4.7.2-stable" and .prerelease == false and ([.assets[] | select(.name == $asset)] | length == 1)' "$RUNNER_TEMP/release.json"
+          digest=$(jq -er --arg asset "$asset" '.assets[] | select(.name == $asset) | .digest | select(test("^sha256:[0-9a-f]{64}$"))' "$RUNNER_TEMP/release.json")
+          curl --fail --silent --show-error --location --retry 2 "https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/$asset" -o "$RUNNER_TEMP/$asset"
+          printf '%s  %s\n' "${digest#sha256:}" "$RUNNER_TEMP/$asset" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/$asset" -d "$RUNNER_TEMP/godot"
+          chmod +x "$RUNNER_TEMP/godot/Godot_v4.7.2-stable_linux.x86_64"
+      - name: Verify version and load original 3D scene
+        shell: bash
+        run: |
+          set -euo pipefail
+          exe="$RUNNER_TEMP/godot/Godot_v4.7.2-stable_linux.x86_64"
+          "$exe" --version | tee "$RUNNER_TEMP/godot-version.txt"
+          grep -E '^4\.7\.2\.stable' "$RUNNER_TEMP/godot-version.txt"
+          "$exe" --headless --path experiments/godot --script res://probe.gd 2>&1 | tee "$RUNNER_TEMP/probe.log"
+          grep -Fx KOS_GODOT_SCENE_PROBE_PASS "$RUNNER_TEMP/probe.log"
+          if grep -E 'SCRIPT ERROR:|ERROR:' "$RUNNER_TEMP/probe.log"; then exit 1; fi
