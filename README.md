@@ -5,6 +5,7 @@ Independent open-world fantasy MMORPG for Android. Working title; commercial tra
 **Status:** foundation / research; no playable Android client or public server yet.
 
 - [Project charter](docs/CHARTER.md)
+- [OWNER evidence and reuse-first rule](docs/EVIDENCE_AND_REUSE.md)
 - [Architecture and gates](docs/ARCHITECTURE.md)
 - [Research continuity](research/README.md)
 - [Rights and provenance](docs/PROVENANCE.md)
