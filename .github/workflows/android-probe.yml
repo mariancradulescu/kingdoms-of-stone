@@ -18,11 +18,13 @@ jobs:
         with:
           persist-credentials: false
       - name: Fetch and verify matching official engine and templates
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
           tag=4.7.2-stable
-          curl -fsSL --retry 2 "https://api.github.com/repos/godotengine/godot-builds/releases/tags/$tag" -o "$RUNNER_TEMP/release.json"
+          curl -fsSL --retry 2 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/godotengine/godot-builds/releases/tags/$tag" -o "$RUNNER_TEMP/release.json"
           for asset in Godot_v4.7.2-stable_linux.x86_64.zip Godot_v4.7.2-stable_export_templates.tpz; do
             digest=$(jq -er --arg asset "$asset" '.assets[] | select(.name == $asset) | .digest | select(test("^sha256:[0-9a-f]{64}$"))' "$RUNNER_TEMP/release.json")
             curl -fsSL --retry 2 "https://github.com/godotengine/godot-builds/releases/download/$tag/$asset" -o "$RUNNER_TEMP/$asset"
