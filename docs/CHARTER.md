@@ -2,7 +2,7 @@
 Date: 2026-12-10
 
 ## Objective
-Develop a complete independent Android MMORPG with classic action-combat, persistent world, social and economic systems and a target of high functional fidelity to the reference genre experience. Three rival kingdoms and five character archetypes are starting design targets. Mystical destructible stones are a central loop. Original setting, assets, code, UI expression, names, music and branding are required unless specific commercial reuse rights are established.
+Develop the complete Metin2 experience on Android, with Metin2 1:1 as the binding OWNER target for gameplay, systems, world/content, classes, audiovisual fidelity, animations, interface and progression. Android input, lifecycle, performance and platform integration may be adapted without changing the reference experience. Kingdoms of Stone remains the working project name; no claim of official affiliation. Use existing Metin2 implementations, porting tools and assets first where specific rights permit. Do not select substitute art from unrelated games or invented mechanics. Missing rights or version evidence are blockers, not authorization to substitute or copy. No release without documented rights. See [Reference fidelity](REFERENCE_FIDELITY.md).
 
 Owner authorizes ordinary technical work in this repository. This is separate from all MXM finance repositories. No spending, publishing commercial builds, buying domains, signing agreements or transferring rights is assumed from technical authorization. Public repo is not an open-source license. Do not expose secrets or proprietary external material.
 
