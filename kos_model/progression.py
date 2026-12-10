@@ -1,14 +1,23 @@
 """Durable, original experience grant experiment. Trusted server events only."""
 import json
+from hashlib import sha256
 from math import isqrt
 from .encounter import initialize
-from .party import allocate
+from .party import Member, allocate
 
 MAX_TOTAL_XP=10**12
 SCHEMA="""
 CREATE TABLE IF NOT EXISTS progression (
  actor TEXT PRIMARY KEY REFERENCES wallets(id),
  xp INTEGER NOT NULL CHECK(xp BETWEEN 0 AND 1000000000000)
+);
+CREATE TABLE IF NOT EXISTS xp_targets (
+ target TEXT PRIMARY KEY REFERENCES stones(id), pool INTEGER NOT NULL CHECK(pool BETWEEN 0 AND 1000000000000),
+ mode TEXT NOT NULL CHECK(mode IN ('equal','level'))
+);
+CREATE TABLE IF NOT EXISTS xp_party_members (
+ actor TEXT PRIMARY KEY REFERENCES progression(actor), party TEXT NOT NULL,
+ bonus_bp INTEGER NOT NULL DEFAULT 0 CHECK(bonus_bp BETWEEN 0 AND 10000)
 );
 CREATE TABLE IF NOT EXISTS xp_events (
  event TEXT PRIMARY KEY, payload TEXT NOT NULL, receipt TEXT NOT NULL
@@ -65,3 +74,22 @@ def grant(db,event,pool,members,mode="equal"):
     except BaseException:
         db.execute("ROLLBACK")
         raise
+
+
+def grant_stone_experience(db,actor,command,target):
+    """Called only on a newly accepted lethal hit, inside its transaction."""
+    configured=db.execute("SELECT pool,mode FROM xp_targets WHERE target=?",(target,)).fetchone()
+    if configured is None:
+        return None
+    pool,mode=configured
+    party=db.execute("SELECT party FROM xp_party_members WHERE actor=?",(actor,)).fetchone()
+    if party is None:
+        rows=db.execute("SELECT p.actor,p.xp,a.x,a.z,0 FROM progression p JOIN combat_actors a ON a.id=p.actor WHERE p.actor=?",(actor,)).fetchall()
+    else:
+        rows=db.execute("SELECT p.actor,p.xp,a.x,a.z,m.bonus_bp FROM xp_party_members m JOIN progression p ON p.actor=m.actor JOIN combat_actors a ON a.id=p.actor WHERE m.party=?",(party[0],)).fetchall()
+    tx,tz=db.execute("SELECT x,z FROM combat_targets WHERE id=?",(target,)).fetchone()
+    members=[Member(who,level_for(xp),who==actor or (x-tx)**2+(z-tz)**2<=8000**2,bonus) for who,xp,x,z,bonus in rows]
+    if not any(m.id==actor for m in members):
+        raise ValueError("killer lacks progression")
+    identity=json.dumps([actor,command,target],separators=(",",":")).encode()
+    return grant_in_transaction(db,"stone:"+sha256(identity).hexdigest(),pool,members,mode)
