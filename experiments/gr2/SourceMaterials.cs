@@ -57,6 +57,7 @@ internal sealed class SourceMaterials {
                 subFormat=t.SubFormat,layout=t.Layout
             }).ToArray()
         };
-        return JsonValue.Create(JsonSerializer.SerializeToElement(result))!;
+        // Use the generic overload for non-primitive objects, as Ceres AddExtension does.
+        return JsonValue.Create(result)!;
     }
 }
