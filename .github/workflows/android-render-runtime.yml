@@ -1,0 +1,106 @@
+name: Existing renderer on Android
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/android-render-runtime.yml', 'research/v15/android-render-runtime.md']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  renderer:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - backend: vulkan
+            gpu: swiftshader
+          - backend: gl
+            gpu: swangle
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Fetch pinned candidate and NDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          mkdir "$RUNNER_TEMP/openm2" "$RUNNER_TEMP/native-evidence"
+          cd "$RUNNER_TEMP/openm2"
+          git init -q
+          git remote add origin https://github.com/OpenM2-dev/openm2.git
+          git fetch --depth=1 origin 6f6e5710d56439c2212725105d856aef410d007b
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 6f6e5710d56439c2212725105d856aef410d007b
+          test "$(git hash-object LICENSE-MIT)" = f8e47884f6d2f7817c35bf5c6df954c903d859fd
+          test "$(git hash-object docs/source-policy.md)" = 8a5e81d6d642fae720cd40fcf84ad0f2891f3484
+          test "$(git hash-object crates/m2-render/tests/gpu.rs)" = ac1e26704ee90468caac280152a2dbbeb226b71e
+          rustup toolchain install 1.99.1 --profile minimal
+          rustup target add --toolchain 1.99.1 aarch64-linux-android x86_64-linux-android
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;28.0.13004108"
+      - name: Link original offscreen renderer test executables for x86_64 and inspect ELF
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/openm2"
+          bin="$ANDROID_HOME/ndk/28.0.13004108/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$bin/aarch64-linux-android24-clang"
+          export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$bin/x86_64-linux-android24-clang"
+          for target in x86_64-linux-android; do
+            cargo +1.99.1 test --locked --target "$target" -p m2-render --test gpu --no-run --message-format=json > "$RUNNER_TEMP/native-evidence/$target.jsonl"
+            exe=$(jq -er 'select(.reason=="compiler-artifact" and .target.name=="gpu" and .executable!=null)|.executable' "$RUNNER_TEMP/native-evidence/$target.jsonl")
+            test -x "$exe"
+            cp "$exe" "$RUNNER_TEMP/native-evidence/$target-test"
+            "$bin/llvm-readelf" -h -l "$exe" | tee "$RUNNER_TEMP/native-evidence/$target-elf.txt"
+            python3 -c 'import sys; p=[int(l.split()[-1],16) for l in open(sys.argv[1]) if l.lstrip().startswith("LOAD ")]; assert p and all(x>=16384 for x in p),p' "$RUNNER_TEMP/native-evidence/$target-elf.txt"
+          done
+      - name: Boot verified Android emulator procedure
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:?}"
+          export PATH="$sdk/platform-tools:$sdk/emulator:$sdk/cmdline-tools/latest/bin:$PATH"
+          test -e /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          sdkmanager --install "emulator" "system-images;android-35;google_apis;x86_64"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/native-android-user"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/native-avd"
+          mkdir -p "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME"
+          printf 'no\n' | avdmanager create avd --force --name kos_native --package "system-images;android-35;google_apis;x86_64" --path "$ANDROID_AVD_HOME/kos_native.avd"
+          emulator -list-avds | grep -Fx kos_native
+          nohup emulator -avd kos_native -no-window -no-audio -no-snapshot -no-boot-anim -gpu ${{ matrix.gpu }} > "$RUNNER_TEMP/native-evidence/emulator.log" 2>&1 &
+          emu_pid=$!
+          trap 'tail -100 "$RUNNER_TEMP/native-evidence/emulator.log" || true' ERR
+          for i in $(seq 1 90); do
+            kill -0 "$emu_pid"
+            if adb devices | grep -Eq '^emulator-[0-9]+[[:space:]]+device$'; then break; fi
+            sleep 2
+          done
+          adb devices | grep -E '^emulator-[0-9]+[[:space:]]+device$'
+          for i in $(seq 1 90); do
+            if [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; then break; fi
+            sleep 2
+          done
+          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+      - name: Execute the original renderer pixel tests on Android itself
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          adb shell getprop ro.build.version.sdk | tee "$RUNNER_TEMP/native-evidence/device.txt"
+          adb shell getprop ro.product.cpu.abi | tee -a "$RUNNER_TEMP/native-evidence/device.txt"
+          adb shell getconf PAGE_SIZE | tee -a "$RUNNER_TEMP/native-evidence/device.txt"
+          adb push "$RUNNER_TEMP/native-evidence/x86_64-linux-android-test" /data/local/tmp/kos-openm2-gpu
+          adb shell chmod 700 /data/local/tmp/kos-openm2-gpu
+          adb shell 'WGPU_BACKEND=${{ matrix.backend }} /data/local/tmp/kos-openm2-gpu --test-threads=1' 2>&1 | tee "$RUNNER_TEMP/native-evidence/android-test.log"
+          grep -E 'test result: ok\. [1-9][0-9]* passed; 0 failed' "$RUNNER_TEMP/native-evidence/android-test.log"
+      - name: Preserve native execution evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: renderer-android-${{ matrix.backend }}
+          path: |
+            ${{ runner.temp }}/native-evidence/*.txt
+            ${{ runner.temp }}/native-evidence/*.log
+            ${{ runner.temp }}/native-evidence/*.jsonl
+          retention-days: 7
+          if-no-files-found: warn
