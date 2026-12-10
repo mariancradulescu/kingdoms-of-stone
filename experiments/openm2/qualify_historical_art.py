@@ -26,8 +26,9 @@ def get(url,limit):
         data=f.read(limit+1)
     if len(data)>limit: raise ValueError(f"size limit: {url}")
     return data
-meta=json.loads(get(f"{base}/api/datasets/{repo}",10_000_000))
-rev=meta["sha"]
+rev="5e3acf0c239070b5fb82317dab0f60dbc71ed0a4"
+meta=json.loads(get(f"{base}/api/datasets/{repo}/revision/{rev}",10_000_000))
+assert meta["sha"]==rev
 assert re.fullmatch(r"[a-f0-9]{40,64}",rev)
 assert meta.get("cardData",{}).get("license")=="cc-by-sa-3.0",meta.get("cardData")
 (out/"dataset-metadata.json").write_text(json.dumps(meta,indent=2))
