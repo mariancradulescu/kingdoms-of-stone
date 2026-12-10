@@ -8,6 +8,7 @@ import socketserver
 from types import MappingProxyType
 from .encounter import connect
 from .combat import attack
+from .movement import move
 
 MAX_FRAME=1024
 
@@ -37,19 +38,33 @@ class Handler(socketserver.StreamRequestHandler):
                 self.reply({"ok":False,"error":"invalid frame"})
                 return
             body=json.loads(frame)
-            if not isinstance(body,dict) or set(body)!={"session","command","target","skill"}:
+            if not isinstance(body,dict):
                 raise ValueError("invalid intent")
-            if not all(isinstance(s,str) and 0<len(s)<=128 for s in body.values()):
+            keys=set(body)
+            is_attack=keys=={"session","command","target","skill"}
+            is_move=keys=={"session","command","dx","dz"}
+            if not (is_attack or is_move):
+                raise ValueError("invalid intent")
+            names=("session","command","target","skill") if is_attack else ("session","command")
+            if not all(isinstance(body[s],str) and 0<len(body[s])<=128 for s in names):
                 raise ValueError("invalid fields")
+            if is_move and (type(body["dx"]) is not int or type(body["dz"]) is not int):
+                raise ValueError("invalid displacement")
             actor=self.server.sessions.get(body["session"])
             if actor is None:
                 raise ValueError("invalid session")
             db=connect(self.server.path)
             try:
-                hp,reward=attack(db,actor,body["command"],body["target"],body["skill"],self.server.clock())
+                tick=self.server.clock()
+                if is_attack:
+                    hp,reward=attack(db,actor,body["command"],body["target"],body["skill"],tick)
+                    result={"ok":True,"hp":hp,"reward":reward}
+                else:
+                    x,z=move(db,actor,body["command"],body["dx"],body["dz"],tick)
+                    result={"ok":True,"x":x,"z":z}
             finally:
                 db.close()
-            self.reply({"ok":True,"hp":hp,"reward":reward})
+            self.reply(result)
         except (ValueError,TypeError,UnicodeError,RecursionError):
             self.reply({"ok":False,"error":"rejected intent"})
         except (TimeoutError,ConnectionError):
