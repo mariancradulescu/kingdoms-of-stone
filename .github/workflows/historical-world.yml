@@ -1,0 +1,123 @@
+name: Historical world rendering and terrain diagnosis
+on:
+  push:
+    branches: [dev/v15-android-visual-quality]
+    paths: ['.github/workflows/historical-world.yml','experiments/openm2/historical_scene.py']
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/historical-world.yml','experiments/openm2/historical_scene.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  world:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 8d3e8bd10531e8aeacd8872529cbe77bb1f59ef5
+          path: existing-fixture
+          persist-credentials: false
+      - name: Recover already qualified host and existing fixture
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/host" "$RUNNER_TEMP/world-evidence"
+          cd "$RUNNER_TEMP/host"
+          gh api "repos/$GH_REPO/actions/artifacts/16435935074/zip" > bundle.zip
+          echo "76445069e2d02bda54e05efbcace02ae50e4f27206303cf38a9ffe99e87b10a1  bundle.zip" | sha256sum -c
+          unzip -q bundle.zip
+          sha256sum -c SHA256SUMS
+          tar -xf host.tar
+          test -x openm2
+      - name: Read exact texture mirror tree and author license without whole working tree checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/textures"
+          cd "$RUNNER_TEMP/textures"
+          git init -q
+          git remote add origin https://github.com/Calinou/0ad-assets.git
+          git config remote.origin.promisor true
+          git config remote.origin.partialclonefilter blob:none
+          git -c protocol.file.allow=never fetch --depth=1 --filter=blob:none origin dc94c7e4d6fc08130a5f13fdf616801c1943cb27
+          git update-ref refs/heads/pinned FETCH_HEAD
+          git symbolic-ref HEAD refs/heads/pinned
+          test "$(git rev-parse HEAD)" = dc94c7e4d6fc08130a5f13fdf616801c1943cb27
+          test "$(git rev-parse HEAD:LICENSE.txt)" = 78017847c2ef4ce5cb4adedbbde79926eca625d5
+          git show HEAD:LICENSE.txt > "$RUNNER_TEMP/world-evidence/TEXTURE-LICENSE.txt"
+      - name: Reuse the existing map and protocol fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libasound2t64 libvulkan1 libegl1 libgl1 mesa-vulkan-drivers libgl1-mesa-dri xvfb xauth python3-pil
+          fixture="$GITHUB_WORKSPACE/existing-fixture/experiments/openm2"
+          python3 "$fixture/fetch_cc0_mirror.py" "$RUNNER_TEMP/kenney.zip" "$RUNNER_TEMP/world-evidence"
+          /usr/bin/python3 "$fixture/visual_fixture.py" "$RUNNER_TEMP/kenney.zip" "$RUNNER_TEMP/host/content" "$RUNNER_TEMP/assets"
+      - name: Test higher-detail art, actual ground texture, map-only rendering and existing animation path
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +e
+          xvfb-run -a /usr/bin/python3 "$GITHUB_WORKSPACE/experiments/openm2/historical_scene.py" "$RUNNER_TEMP/assets" "$RUNNER_TEMP/textures" "$RUNNER_TEMP/world-evidence" "$RUNNER_TEMP/host/openm2"
+          status=$?
+          set -e
+          printf '%s\n' "$status" > "$RUNNER_TEMP/world-evidence/map-status.txt"
+          # Preserve the actual error, but independently run the game scene if assembly completed.
+          test -f "$RUNNER_TEMP/world-evidence/source-manifest-historical.json"
+          "$RUNNER_TEMP/host/openm2" assets check "$RUNNER_TEMP/assets" | tee "$RUNNER_TEMP/world-evidence/assets-check.log"
+      - name: Run existing graphical session with the historical model and texture fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture="$GITHUB_WORKSPACE/existing-fixture/experiments/openm2"
+          mkdir "$RUNNER_TEMP/world-evidence/with-interface"
+          xvfb-run -a /usr/bin/python3 "$fixture/visual_session.py" "$RUNNER_TEMP/host" "$RUNNER_TEMP/assets" "$RUNNER_TEMP/world-evidence/with-interface" linux
+          # Original client exposes --no-interface. Use the same session harness to isolate UI overlay.
+          python3 - "$fixture/visual_session.py" "$RUNNER_TEMP/no-ui.py" <<'PY'
+          import sys
+          from pathlib import Path
+          s=Path(sys.argv[1]).read_text()
+          old='("game",["--inventory","--walk","2,0"])'
+          assert s.count(old)==1
+          Path(sys.argv[2]).write_text(s.replace(old,'("game",["--no-interface","--walk","2,0"])'))
+          PY
+          mkdir "$RUNNER_TEMP/world-evidence/without-interface"
+          xvfb-run -a /usr/bin/python3 "$RUNNER_TEMP/no-ui.py" "$RUNNER_TEMP/host" "$RUNNER_TEMP/assets" "$RUNNER_TEMP/world-evidence/without-interface" linux
+      - name: Require actual map and game pixels, not merely a successful CLI exit
+        shell: bash
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 - "$RUNNER_TEMP/world-evidence" <<'PY'
+          import sys,json
+          from pathlib import Path
+          from PIL import Image
+          root=Path(sys.argv[1])
+          report={}
+          for kind in ("with-interface","without-interface"):
+              im=Image.open(root/kind/"game.png").convert("RGB")
+              w,h=im.size
+              colors=im.crop((0,h//6,w*3//4,h*4//5)).getcolors(w*h)
+              black=sum(n for n,c in colors if max(c)<=5)/sum(n for n,c in colors)
+              report[kind]={"central_black_fraction":black,"distinct_colors":len(colors)}
+          (root/"scene-comparison.json").write_text(json.dumps(report,indent=2))
+          print(report)
+          assert all(x["central_black_fraction"]<.85 and x["distinct_colors"]>100 for x in report.values()),report
+          PY
+          test "$(cat "$RUNNER_TEMP/world-evidence/map-status.txt")" = 0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: historical-world-evidence
+          path: ${{ runner.temp }}/world-evidence/
+          retention-days: 7
+          if-no-files-found: warn
