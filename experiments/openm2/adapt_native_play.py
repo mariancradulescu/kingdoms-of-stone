@@ -18,9 +18,9 @@ def patch(path,fn):
     p.write_text(fn(p.read_text()))
 
 patch("crates/m2-cli/Cargo.toml",lambda s:one(s,"[dependencies]",'''[lib]
-name = "kos_reference_client"
+name = "m2_cli"
 path = "src/android_lib.rs"
-crate-type = ["cdylib"]
+crate-type = ["rlib"]
 
 [dependencies]'''))
 
@@ -39,8 +39,8 @@ pub(crate) fn take_android_app() -> Option<winit::platform::android::activity::A
 '''
 (cli/"src/main.rs").write_text(main+shared)
 entry='''
-#[unsafe(no_mangle)]
-fn android_main(app: winit::platform::android::activity::AndroidApp) {
+/// Safe native Activity entry, called by the separate platform export crate.
+pub fn android_entry(app: winit::platform::android::activity::AndroidApp) {
     eprintln!("KOS_REFERENCE_NATIVE_ENTRY");
     if let Err(error) = android_play(app) {
         eprintln!("KOS_REFERENCE_NATIVE_ERROR: {error:#}");
@@ -76,6 +76,42 @@ fn android_play(app: winit::platform::android::activity::AndroidApp) -> Result<(
 # Preserve module scope and all original CLI/game functions. The binary path is
 # still present for desktop; library target is Android-only.
 (cli/"src/android_lib.rs").write_text('#![cfg(target_os = "android")]\n'+main+shared+entry)
+
+# Isolate the mandatory external symbol from the game crate, preserving its
+# workspace forbid(unsafe_code). Only this platform shim allows the symbol
+# attribute mandated by android-activity. No unsafe blocks or unsafe functions.
+wrapper=root/"crates/kos-reference-native"
+(wrapper/"src").mkdir(parents=True)
+(wrapper/"Cargo.toml").write_text('''[package]
+name = "kos-reference-native"
+version = "0.0.1"
+edition.workspace = true
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+name = "kos_reference_client"
+crate-type = ["cdylib"]
+
+[dependencies]
+m2-cli = { path = "../m2-cli" }
+winit = { workspace = true, features = ["android-native-activity"] }
+
+[lints.rust]
+unsafe_code = "deny"
+''')
+(wrapper/"src/lib.rs").write_text('''#![cfg(target_os = "android")]
+use winit::platform::android::activity::AndroidApp;
+
+// SAFETY: exactly one android_main symbol in this cdylib; the documented
+// android-activity ABI invokes this Rust function with its own AndroidApp.
+// The game crate still forbids unsafe code; no raw pointers or unsafe calls.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+fn android_main(app: AndroidApp) {
+    m2_cli::android_entry(app);
+}
+''')
 
 def play(s):
     s=one(s,'    let event_loop = EventLoop::new().context("opening a window")?;','''    #[cfg(not(target_os = "android"))]
