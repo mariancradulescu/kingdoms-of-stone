@@ -1,8 +1,8 @@
 # Kingdoms of Stone
 
-Independent open-world fantasy MMORPG for Android. Working title; commercial trademark clearance pending. A classic persistent multiplayer RPG with rival kingdoms, character classes, mystical stones, skill-based progression and a player economy.
+Android MMORPG project targeting the Metin2 experience 1:1. Working title; commercial trademark clearance pending; no claim of official affiliation. See [binding reference fidelity and reuse rules](docs/REFERENCE_FIDELITY.md).
 
-**Status:** foundation / research; no playable Android client or public server yet.
+**Status:** technical Android APK, graphical offscreen client and multiplayer integration tests exist; no complete playable 1:1 Android release or public server yet.
 
 - [Project charter](docs/CHARTER.md)
 - [OWNER evidence and reuse-first rule](docs/EVIDENCE_AND_REUSE.md)
