@@ -4,6 +4,7 @@ All positions, ticks, actor identity and skills are trusted server state.
 Client intent supplies only command ID, target ID and skill ID.
 """
 from .encounter import initialize
+from .progression import initialize_progression, grant_stone_experience
 
 MAX_BALANCE = 10**12
 SKILLS = {"strike": (25, 3000, 5), "bolt": (15, 8000, 8)}
@@ -31,6 +32,7 @@ CREATE TABLE IF NOT EXISTS combat_receipts (
 def initialize_combat(db):
     initialize(db)
     db.executescript(SCHEMA)
+    initialize_progression(db)
 
 
 def attack(db, actor, command, target, skill, tick):
@@ -72,6 +74,8 @@ def attack(db, actor, command, target, skill, tick):
             db.execute("UPDATE wallets SET balance=balance+? WHERE id=?", (reward,actor))
             db.execute("INSERT INTO combat_receipts VALUES (?,?,?,?,?,?)",
                        (actor,command,target,skill,remaining,reward))
+            if remaining == 0:
+                grant_stone_experience(db,actor,command,target)
             result = (remaining,reward)
         db.execute("COMMIT")
         return result
