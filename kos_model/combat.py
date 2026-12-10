@@ -6,6 +6,7 @@ Client intent supplies only command ID, target ID and skill ID.
 from .encounter import initialize
 from .progression import initialize_progression, grant_stone_experience
 from .loadouts import CLASS_SKILLS, initialize_loadouts, resolve_skill
+from .loot import initialize_loot, create_drop_in_transaction
 
 MAX_BALANCE = 10**12
 SKILLS = {"strike": (25, 3000, 5), "bolt": (15, 8000, 8)}
@@ -35,6 +36,7 @@ def initialize_combat(db):
     db.executescript(SCHEMA)
     initialize_progression(db)
     initialize_loadouts(db)
+    initialize_loot(db)
 
 
 def attack(db, actor, command, target, skill, tick):
@@ -78,6 +80,7 @@ def attack(db, actor, command, target, skill, tick):
                        (actor,command,target,skill,remaining,reward))
             if remaining == 0:
                 grant_stone_experience(db,actor,command,target)
+                create_drop_in_transaction(db,actor,command,target)
             result = (remaining,reward)
         db.execute("COMMIT")
         return result
