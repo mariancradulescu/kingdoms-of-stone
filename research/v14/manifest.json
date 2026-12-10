@@ -1,0 +1,51 @@
+{
+  "source": "Registru_MMO_Android_2026-12-10_v14.xlsx",
+  "date": "2026-12-10",
+  "representation": "parsed text; not binary workbook or formula/style fidelity",
+  "rendered_lines": 1309,
+  "sheets": 30,
+  "parts": [
+    {
+      "path": "part-1.txt",
+      "start_line": 1,
+      "end_line": 270,
+      "characters": 54055
+    },
+    {
+      "path": "part-2.txt",
+      "start_line": 271,
+      "end_line": 540,
+      "characters": 82183
+    },
+    {
+      "path": "part-3.txt",
+      "start_line": 541,
+      "end_line": 810,
+      "characters": 48433
+    },
+    {
+      "path": "part-4.txt",
+      "start_line": 811,
+      "end_line": 1080,
+      "characters": 37341
+    },
+    {
+      "path": "part-5.txt",
+      "start_line": 1081,
+      "end_line": 1309,
+      "characters": 25232
+    }
+  ],
+  "reported": {
+    "criteria": 482,
+    "source_ids": 313,
+    "documentary": 171,
+    "partial": 249,
+    "unverified": 55,
+    "blocked": 4,
+    "rejected": 2,
+    "registry_test": 1,
+    "independent_game_tests": 0
+  },
+  "status": "historical snapshot; claims not independently revalidated; publication/provenance screening preliminary"
+}

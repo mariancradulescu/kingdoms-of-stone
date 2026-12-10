@@ -1,0 +1,229 @@
+9,P-10,Progres,"Creare, alegere clasă, specializare, skill levels","Nivel, puncte, restricții",Tranziții și condiții exacte,V-254,Nestabilită,Neexecutat,
+10,P-11,Progres,"EXP solo, diferență de nivel, buff, plafon","EXP, nivel","Vectori calculați independent, exact unde determinist",V-255,Nestabilită,Neexecutat,
+11,P-12,Grup,"Leadership, bonusuri, distribuție EXP","Atribute, EXP, roluri",Tranziții exacte,V-256,Nestabilită,Neexecutat,
+12,P-13,Upgrade,"Succes/eșec, consum, downgrade, protecții","Frecvență, inventar",Tranziții exacte; probabilități testate statistic,V-257,Nestabilită,Neexecutat,
+13,P-14,Economie,"Crafting, drop, rețete, surse și consum","Graf, rate, cost",Fără entități orfane; rate validate,V-258,Nestabilită,Neexecutat,
+14,P-15,Comerț,"Magazin online/offline, concurență, reconectare",Bilanț obiecte/monedă,Zero duplicări; atomicitate,V-259,Nestabilită,Neexecutat,
+15,P-16,Obiective,Cristale destructibile și valuri de inamici,"Praguri HP, valuri, recompense",Secvențe echivalente; conținut propriu,V-260,Nestabilită,Neexecutat,
+16,P-17,Temnițe,"Intrare, instanță, faze, timer, reset/reconnect","Stări, condiții, timp",Condiții exacte; conținut original,V-261,Nestabilită,Neexecutat,
+17,P-18,Lume,"Coliziuni, pante, traversări, rute, portaluri","Erori rutare, timp parcurgere",Zero blocaje în scenariile definite; hărți originale,V-262,Nestabilită,Neexecutat,
+18,P-19,Animații,Tranziții idle/move/attack/hit/death,"Evenimente, ms, foot sliding",Timing echivalent; active originale/autorizate,V-263 V-265,Nestabilită,Neexecutat,
+19,P-20,Grafică,"Densitate, scală, lumină, atmosferă, lizibilitate","FPS, contrast, evaluare umană","Țintă de experiență; artă originală, nu identitate pixel",V-266,Nestabilită,Neexecutat,
+20,P-21,Sunet,"Feedback atac, UI, ambianță, distanță","Latență, audibilitate",Sincronizare măsurată; sunet original,V-267,Nestabilită,Neexecutat,
+21,P-22,UI,"Echipare, skill, interacțiune NPC, shop pe touchscreen","Pași, erori, timp","Sarcini echivalente, design propriu",V-268,Nestabilită,Neexecutat,
+22,P-23,Multiplayer,"Interacțiuni simultane, reconnect, latență, reconciliere","RTT, erori, divergențe",Zero pierderi de stare/duplicări; prag RTT stabilit,V-243 V-259,Nestabilită,Neexecutat,
+23,P-24,Longitudinal,"Progres, economie, PvP și grup pe sesiuni multiple","Timp, traseu, bilanț, blocaje",Fără blocaje; comparație pe versiunea înghețată,V-270,Nestabilită,Neexecutat,
+24,P-25,Proveniență,"Trasabilitate cod, artă, text, muzică, baze de date","Manifest, licențe, hash",Nicio resursă comercială neeligibilă,V-229 V-233 V-235 V-245,Nestabilită,Neexecutat,
+<PARSED TEXT FOR SHEET: 15 / 30 TABS
+TAB NAME: Integritate V7>
+index,Control,Rezultat,Dovadă / limită
+0,Verificări V6 conservate,PASS,"223/223; 222 identice, V-222 revizuit și vechea stare conservată în Istoric V7."
+1,Surse V6 conservate,PASS,161/161 rânduri identice.
+2,Identificatori unici,PASS,272 verificări; 196 ID-uri sursă; zero duplicate ID.
+3,Referințe surse,PASS,Nicio referință S inexistentă în Registru.
+4,Tabele extinse,PASS,Registru A1:J273; Surse A1:E197; Jurnal A1:E8.
+5,Matrice paritate,PASS,25 scenarii propuse; toate Neexecutat; ediția țintă nestabilită.
+6,Independență testare joc,NEEXECUTAT,"CI terț consultat, fără build propriu, fără gameplay pe dispozitiv."
+<PARSED TEXT FOR SHEET: 16 / 30 TABS
+TAB NAME: Paritate V8>
+index,ID,Referință / versiune,Obiectiv,Cazuri de test propuse,Măsură de acceptare,Stare,Surse
+0,P8-01,26.2,Acces instanță solo,Cerințe îndeplinite / lipsă; membru grup; bilet expirat,Decizie de acces și consum conform regulii,Neexecutat,S203
+1,P8-02,26.2,Dificultate și scalare,Niveluri de dificultate × nivel personaj,Distribuții și praguri în referință,Neexecutat,S203
+2,P8-03,26.2,Crafting bilete,"Succes, eșec, inventar plin, cereri concurente",Consum atomic; probabilitate în interval stabilit,Neexecutat,S203
+3,P8-04,26.2,Învieri și timp,"Ultima înviere, expirare, deconectare",Tranziții exacte la limite,Neexecutat,S203
+4,P8-05,26.2,Talente condiționale,Declanșator activ/inactiv; efecte concurente,"Efect, prioritate, stare și durată corecte",Neexecutat,S203
+5,P8-06,26.2,Sigilii și expirare,"Stocare, înlocuire, transfer, reconectare",Fără duplicare; expirare conform regulii,Neexecutat,S203
+6,P8-07,26.2,Transmutare,"Înainte/după, revenire, upgrade ulterior",Statistici conservate; aspect propriu schimbat,Neexecutat,S203
+7,P8-08,26.2,Evenimente,"Zone și niveluri diferite, recompense simultane",Eligibilitate și contorizare corecte,Neexecutat,S203
+8,P8-09,26.2,Stare interfață,"Schimbare hartă, reconnect, reset",Stare păstrată conform regulii,Neexecutat,S203
+9,P8-10,Pe ediție,Damage magic,Variație controlată a rezistenței și bonusurilor,"Reziduuri măsurate, formulă validată pe set separat",Neexecutat,S170
+10,P8-11,Pe ediție,Damage monstru→jucător,"Tip atac, apărare, nivel, rezistență",Distribuții și extreme cu incertitudine cuantificată,Neexecutat,S170
+11,P8-12,Pe ediție,Cristale și grupuri,"Praguri HP, lovituri simultane, reset","Tranziții, număr și ownership conforme",Neexecutat,S176
+12,P8-13,Pe ediție,Grup și experiență,"Niveluri, proximitate, leader, intrări/ieșiri",XP și bonusuri exacte în cazuri deterministe,Neexecutat,S208 S177
+13,P8-14,Pe ediție,Rafinare,Tip upgrade × catalizator × rezultat,Distribuție și stare finală corecte,Neexecutat,S101
+14,P8-15,Pe ediție,Companioni,"Eclozare, evoluție, skill-uri, expirare",Persistență și reguli de activare,Neexecutat,S206
+15,P8-16,Pe ediție,Transformare,"Formă, armă, mișcare, atac",Timpi și distanțe măsurate,Neexecutat,S212
+16,P8-17,Pe ediție,Instanțe grup/breaslă,"Componență, acces, eșec, recompense",Separare corectă a variantelor,Neexecutat,S209 S210
+17,P8-18,Pe ediție,Instanțe multi-etaj,"Tranziții etaj, reset, condiții neîndeplinite",Automat finit conform specificației,Neexecutat,S211
+18,P8-19,Pe ediție,Interacțiuni între sisteme,Buff × echipare × skill × zonă × stare,Rezultate pe combinații și limite,Neexecutat,
+19,P8-20,Pe ediție,Reproducibilitatea observațiilor,"Repetări autorizate, condiții fixate, eșantion holdout",Metadate complete și rezultate reproductibile,Neexecutat,
+<PARSED TEXT FOR SHEET: 17 / 30 TABS
+TAB NAME: Istoric V9>
+index,ID,Stare V8,Stare V9,Rezultat V8,Rezultat V9,Surse
+0,V-001,Parțial,Parțial,Wiki oferă categorii; ediția de referință nu este încă fixată,"OWNER a indicat ultima sau penultima versiune oficială; 26.2 principală, 26.1 secundară. Paritatea integrală rămâne nedemonstrată.",S13 S14 S219 S220 S221
+1,V-158,Neverificat,Documentar,Metin2 actual și versiuni clasice au conținut diferit; niciun baseline ales.,Referințe majore selectate: 26.2 (13.10.2026) și 26.1 (21.07.2026); conform instrucțiunii OWNER.,S219 S221 S220
+2,V-224,Parțial,Parțial,"Changelog secundar arată schimbări 25.2, 26.0, 26.1; wiki descrie 5 clase; rafinarea include catalizatori din 22.4. Nu sunt aceeași versiune implicită.",Versiunile majore fixate; hashul executabilului și hotfixurile exacte nu sunt confirmate.,S167 S174 S101 S219 S222 S225
+3,V-229,Documentar,Parțial,"API MediaWiki documentat; GFDL pentru contribuții declarate, drepturile jocului rezervate.",MediaWiki documentează API și paginarea; încercarea endpointului și AllPages a eșuat. Indexul categorii este accesibil.,S178 S179 S180 S181 S228 S229 S230 S227
+4,V-314,Neverificat,Parțial,Nicio ediție aleasă; 2009–2014 nu coincide cu 26.2.,"26.2/26.1 stabilite; diferențele pe servere, canale și evenimente rămân de reconciliat.",S221 S222 S223 S203
+<PARSED TEXT FOR SHEET: 18 / 30 TABS
+TAB NAME: Acoperire wiki V9>
+index,Categorie / indicator,Membri / număr,Interpretare,Sursă,Stare
+0,Items,2096,"Contor pagini/membri; nu entități unice, nu sumabil.",S227,Index confirmat; membri neauditați
+1,Opponent,1037,"Contor pagini/membri; nu entități unice, nu sumabil.",S227,Index confirmat; membri neauditați
+2,Items/Chest,429,"Contor pagini/membri; nu entități unice, nu sumabil.",S227,Index confirmat; membri neauditați
+3,Items/Upgrade,307,"Contor pagini/membri; nu entități unice, nu sumabil.",S227,Index confirmat; membri neauditați
+4,NPC,263,"Contor pagini/membri; nu entități unice, nu sumabil.",S227,Index confirmat; membri neauditați
+5,Weapons,215,"Contor pagini/membri; nu entități unice, nu sumabil.",S227,Index confirmat; membri neauditați
+6,Quests,210,"Contor pagini/membri; nu entități unice, nu sumabil.",S227,Index confirmat; membri neauditați
+7,Items/Costumes,153,"Contor pagini/membri; nu entități unice, nu sumabil.",S227,Index confirmat; membri neauditați
+8,Armour,151,"Contor pagini/membri; nu entități unice, nu sumabil.",S227,Index confirmat; membri neauditați
+9,Items/Pets,134,"Contor pagini/membri; nu entități unice, nu sumabil.",S227,Index confirmat; membri neauditați
+10,Opponent/Metin Stones,108,"Contor pagini/membri; nu entități unice, nu sumabil.",S227,Index confirmat; membri neauditați
+11,Opponent/Bosses,104,"Contor pagini/membri; nu entități unice, nu sumabil.",S227,Index confirmat; membri neauditați
+12,Items/Mounts,90,"Contor pagini/membri; nu entități unice, nu sumabil.",S227,Index confirmat; membri neauditați
+13,Skills,55,"Contor pagini/membri; nu entități unice, nu sumabil.",S227,Index confirmat; membri neauditați
+14,Areas/neutral,79,"Contor pagini/membri; nu entități unice, nu sumabil.",S227,Index confirmat; membri neauditați
+15,Events,29,"Contor pagini/membri; nu entități unice, nu sumabil.",S227,Index confirmat; membri neauditați
+16,Items/Item-Shop,215,"Contor pagini/membri; nu entități unice, nu sumabil.",S227,Index confirmat; membri neauditați
+17,Pages with broken file links,145,"Contor pagini/membri; nu entități unice, nu sumabil.",S227,Index confirmat; membri neauditați
+18,Pagini conținut,4675,"Statistici wiki, nu total joc.",S226,Documentar
+19,Pagini totale,16618,"Statistici wiki, nu total joc.",S226,Documentar
+20,Fișiere media,9041,"Statistici wiki, nu total joc.",S226,Documentar
+21,Editări,66906,"Statistici wiki, nu total joc.",S226,Documentar
+<PARSED TEXT FOR SHEET: 19 / 30 TABS
+TAB NAME: Paritate V9>
+index,ID,Versiune,Obiectiv,Scenariu propus,Măsură de acceptare,Stare,Surse
+0,P9-01,26.1,Eligibilitate grup,Lider prezent/absent; grup sub/peste limite; membru în alt canal,Rezultatul accesului; consum atomic; motiv refuz,Neexecutat,S223
+1,P9-02,26.1,Sfârșitul instanței,"Timer, obiective eșuate, deconectare","Starea finală, recompense, destinație",Neexecutat,S223
+2,P9-03,26.1,NPC temporar,"Schimbare hartă/canal, zonă restricționată","Stare NPC, cooldown, inventar consistent",Neexecutat,S223
+3,P9-04,26.1,Bare abilități,"Extins/restrâns, moarte, teleport, reconnect",Selecție și scurtături conforme; UX tactil adaptat,Neexecutat,S223
+4,P9-05,26.2,Modificatori instanță,Dificultate × modificator × nivel,"HP, damage, loot și elemente: măsurători comparative",Neexecutat,S203
+5,P9-06,26.2,Recompensă nerevendicată,Două finalizări; reconnect; revendicare repetată,Tranziție corectă și fără duplicare,Neexecutat,S203
+6,P9-07,26.2,Confidențialitate clasament,Opt-in/out; resetare; egalitate,"Vizibilitate, ordonare, recompensă o singură dată",Neexecutat,S203
+7,P9-08,26.2,Efecte condiționale,"Echipament, declanșator, stări concurente","Ordine, durată, cooldown; formulă verificată",Neexecutat,S203
+8,P9-09,26.0+,Bresle și terenuri,"Expirare, plăți simultane, retragere membru",Tranzacții atomice și drepturi corecte,Neexecutat,S224
+9,P9-10,25.1+,Companion campion,"Tranziție, EXP, abilități și resurse",Stări și praguri documentate + observații,Neexecutat,S206 S233
+10,P9-11,25.2+,Progres campion,"Prag nivel, acces, precondiții, atribute",Tranziție și eligibilitate conforme,Neexecutat,S231 S235
+11,P9-12,26.2,Stări regionale,Atribute sub/peste prag; combinații buff/debuff,Reguli și amplitudini măsurate autorizat,Neexecutat,S232 S235
+<PARSED TEXT FOR SHEET: 20 / 30 TABS
+TAB NAME: Istoric V10>
+index,ID,Stare V9,Stare V10,Rezultat V9,Rezultat V10,Surse V10
+0,V-320,Neverificat,Parțial,Versiune majoră nu este hash de build.,26.2.10 confirmat oficial 04.11.2026; buildul curent și hashul rămân necunoscute.,S239 S241
+<PARSED TEXT FOR SHEET: 21 / 30 TABS
+TAB NAME: Reconciliere V10>
+index,Conflict / limită,Dovezi,Tratament,Stare
+0,Atlas: dată pipeline vs. build,S162; S239,Nu atribui datele de bază versiunii 26.2.10 fără verificare punctuală.,Deschis
+1,Atlas: contoare diferite,S162 S163,"Reconciliere după tip, identificator, limbă și revizie; nu însuma.",Deschis
+2,Wiki: necunoscut versus nu,S243,Păstrează stări distincte și proveniența câmpului.,Documentat
+3,Acces canale variabil,S240,"Referința include server, regiune, statut, dată și configurație.",Deschis
+4,Tabel atac istoric,S247,Nu transfera valorile automat la 26.2.10; măsoară controlat.,Deschis
+5,Drop compendiu incomplet,S242,Absența unei intrări nu dovedește imposibilitatea dropului.,Documentat
+6,Surse derivate,S162 S254,Verifică originea; două site-uri cu aceeași sursă nu sunt două probe independente.,Deschis
+<PARSED TEXT FOR SHEET: 22 / 30 TABS
+TAB NAME: Paritate V10>
+index,ID,Obiectiv,Scenariu propus,Măsură,Stare,Surse
+0,P10-01,Sold bresle,"Plăți concurente, fonduri insuficiente, rollback","Sold consistent, fără pierderi sau dublări",Neexecutat,S239
+1,P10-02,Boss mondial,"Ranguri, egalitate, reconectare, revendicare",Recompensă conform regulilor; o singură revendicare,Neexecutat,S239
+2,P10-03,Canale,Conturi cu statut diferit în același server și dată,Matrice de acces conform referinței,Neexecutat,S240
+3,P10-04,Compendiu,"Hartă, monștri, categorii și excepții",Acoperire și diferențe documentate,Neexecutat,S242
+4,P10-05,Atac,Aceleași atribute; tipuri diferite de armă,Lovituri/secundă și distribuție intervale,Neexecutat,S247
+5,P10-06,Damage minim,"Valori în jurul pragului, armă constantă",Distribuție comparată; nu doar medie,Neexecutat,S248
+6,P10-07,Filtru pradă,Obiect eligibil/neeligibil; expirare; reconectare,Decizie de colectare și stare persistentă,Neexecutat,S250
+7,P10-08,Mail,"Limită, atașament, deconectare, repetare cerere",Transfer atomic și fără duplicare,Neexecutat,S252
+8,P10-09,Misiuni,"Declanșare la nivel, obiect, NPC, eveniment",Tranziții și recompensă o singură dată,Neexecutat,S255
+9,P10-10,Drop rar,Observații autorizate în condiții omogene,Interval de încredere și putere raportate,Neexecutat,S253
+<PARSED TEXT FOR SHEET: 23 / 30 TABS
+TAB NAME: Statistica V10>
+index,Probabilitate ipotetică,Țintă detectare,Încercări minime,Interpretare
+0,0.1,0.95,29,"Cel puțin un succes; observații independente, probabilitate constantă. Nu estimează precis p."
+1,0.01,0.95,299,"Cel puțin un succes; observații independente, probabilitate constantă. Nu estimează precis p."
+2,0.001,0.95,2995,"Cel puțin un succes; observații independente, probabilitate constantă. Nu estimează precis p."
+3,0.0001,0.95,29956,"Cel puțin un succes; observații independente, probabilitate constantă. Nu estimează precis p."
+4,,,,
+5,Limită superioară dacă zero succese,n,Nivel încredere,Limită p
+6,Ipoteză binomială,1000,0.95,0.0029912495450953314
+7,,,,
+8,Sursă metodologică,https://www.itl.nist.gov/div898/handbook/prc/section2/prc241.htm,,
+<PARSED TEXT FOR SHEET: 24 / 30 TABS
+TAB NAME: Paritate V11>
+index,ID,Obiectiv,Scenariu propus,Măsură,Stare
+0,P11-01,Tranziții teren,"Scenă sintetică cu materiale proprii, deplasare și zoom","Continuitate, aliasing și frame time",Neexecutat
+1,P11-02,Apă,Suprafețe proprii la unghiuri și distanțe variate,"Transparență, ordine randare, stabilitate",Neexecutat
+2,P11-03,Podele și poduri,"Traversare peste/sub pod, pe rampă și etaj",Poziție corectă și consistență client–server,Neexecutat
+3,P11-04,Iluminare,Scenă sintetică cu lumină și ceață variabile,Răspuns cromatic și stabilitate,Neexecutat
+4,P11-05,Particule,Efecte proprii suprapuse și observate din unghiuri diverse,"Ordine blend, sincronizare și timp GPU",Neexecutat
+5,P11-06,Animații,"Tranziții între repaus, mers, atac și călărie","Timpi și deplasare, fără alunecare evidentă",Neexecutat
+6,P11-07,Retargeting,Aceeași animație proprie pe riguri diferite,Erori ale pozițiilor și contactul picioarelor,Neexecutat
+7,P11-08,Sunet,"Impact sintetic, măsurare pe telefon și căști",Latență și sincronizare audio-vizuală,Neexecutat
+8,P11-09,Comenzi,"Mers, atac, chat, inventar și multitouch",Erori și latență p95 per acțiune,Neexecutat
+9,P11-10,Eveniment temporal,"Simulare trecere de dată, restart și expirare",Stare persistentă și eligibilitate corectă,Neexecutat
+10,P11-11,Conflict EXP,Compară anunțul și wiki; observație autorizată dacă posibil,"Valoare confirmată, condiții și revizie",Neexecutat
+11,P11-12,Performanță susținută,Sesiune Android cu scene sintetice la sarcini progresive,"Frame time p95, temperatură și memorie",Neexecutat
+<PARSED TEXT FOR SHEET: 25 / 30 TABS
+TAB NAME: Contradicții V11>
+index,Conflict / limită,Surse,Tratament,Stare
+0,Bonus EXP set de iarnă: 150% vs 50%,S267 S268,"Nu selecta o valoare fără reconciliere. Verifică revizia, regiunea și observații autorizate.",Deschis
+1,Versiune client vs configurația evenimentului,S267 S270,"Separă build, configurație, server și interval calendaristic.",Deschis
+2,OpenM2 vs motor original,S256 S257 S258 S259,Diferențele declarate nu demonstrează paritate; verificări cu scene proprii.,Deschis
+<PARSED TEXT FOR SHEET: 26 / 30 TABS
+TAB NAME: Paritate V12>
+index,ID,Obiectiv,Scenariu propus,Măsură,Stare
+0,P12-01,Profiluri de server,"Aceeași simulare proprie, profil normal și accelerat",Factorii se aplică separat; fără modificarea datelor de bază,Neexecutat
+1,P12-02,Migrare personaje,Întrerupere înainte și după commit,O singură copie activă; recuperare idempotentă,Neexecutat
+2,P12-03,Companion: expirare,"Ceas virtual, logout și restart",Expirare conform timpului real,Neexecutat
+3,P12-04,Companion: EXP,"Progres prin două surse, surplus și prag",Nicio pierdere sau duplicare a surplusului,Neexecutat
+4,P12-05,Companion: înviere,Înviere după expirare cu metode distincte,"Vârsta, durata și abilitățile conforme regulii",Neexecutat
+5,P12-06,Alchimie,Activare alternativă a două configurații,Exclusivitate; consum de durată doar conform stării,Neexecutat
+6,P12-07,Rafinare,Succes/eșec pentru trei dimensiuni,Conservare inventar și consum atomic,Neexecutat
+7,P12-08,Absorbție,Schimbă rata și echiparea în scene proprii,Recalculare exactă conform formulei validate,Neexecutat
+8,P12-09,Efecte de set,Combină două familii de efecte,"Activare, dezactivare și ordinea corectă",Neexecutat
+9,P12-10,Relicve,Două declanșări la același moment,"Cooldown, prioritate și persistență",Neexecutat
+10,P12-11,Magazin personalizat,Refresh și două cumpărări concurente,Un singur debit și stare ofertă consistentă,Neexecutat
+11,P12-12,Teren de breaslă,"Plată anticipată, expirare și restart",Trezorerie consistentă; starea clădirii verificată,Neexecutat
+12,P12-13,Război de breaslă,"Schimbare rol, hartă, stare război",Beneficii și restricții aplicate doar în context,Neexecutat
+13,P12-14,Yohara,Praguri ale atributului și nivelului,Penalizări și acces conform referinței,Neexecutat
+14,P12-15,Ceasuri,"Timp real, activare, cooldown, calendar",Ceasurile nu se confundă; niciun timp negativ,Neexecutat
+<PARSED TEXT FOR SHEET: 27 / 30 TABS
+TAB NAME: Paritate V13>
+index,ID,Obiectiv,Scenariu propus,Măsură / criteriu,Surse,Stare
+0,P13-01,Reconectare,Deconectare individuală și totală într-o instanță sintetică cu persistență,Aceeași instanță și canal; starea nu se resetează,S284,Neexecutat
+1,P13-02,Reintrare interzisă,Deconectare într-o instanță cu politică terminală,Acces refuzat ulterior la aceeași instanță,S285,Neexecutat
+2,P13-03,Ordine obiective,Rulează cu seed-uri sintetice diferite,"Ordinea obiectivelor variabilă, finalul fix",S285,Neexecutat
+3,P13-04,Checkpoint solo,Termină o etapă și reia după restart,Doar etapele eligibile sunt disponibile,S286,Neexecutat
+4,P13-05,Consumabile,Încearcă obiect permis și interzis,"Se aplică politica instanței, nu regula globală",S286,Neexecutat
+5,P13-06,Calendar,Simulează schimbarea zilei și DST,Disponibilitate conform profilului documentat,S287,Neexecutat
+6,P13-07,Regenerare offline,"Simulează logout, plafon și alimentare manuală",Regenerarea automată și alimentarea manuală au limite distincte,S287,Neexecutat
+7,P13-08,Faze și timeout,Expiră un cronometru de etapă,Tranziție deterministă și fără recompensă dublă,S287 S288,Neexecutat
+8,P13-09,Înviere și progres,Cerere de înviere concurentă cu trecerea la etapa următoare,Rezultat atomic conform regulii măsurate ulterior,S287,Neexecutat
+9,P13-10,Memorie instanță,Persistă o secvență sintetică și relansează serverul,Fazele ulterioare folosesc starea corectă,S289 S290,Neexecutat
+10,P13-11,Extindere timp,"Cerere validă, peste plafon și după faza eligibilă",Consum și extindere atomice; refuz fără pierdere,S289 S290,Neexecutat
+11,P13-12,Lanț misiuni,Încearcă acces anticipat și revendicare repetată,Precondiție și bonus permanent unic,S292,Neexecutat
+12,P13-13,Drop condițional,Schimbă starea misiunii și umple inventarul,Drop eligibil numai în starea documentată; fără pierdere nedetectată,S293,Neexecutat
+13,P13-14,Recompensă exclusivă,Două cereri concurente cu variante diferite,O singură alegere persistată,S294,Neexecutat
+14,P13-15,Respawn contextual,Același arhetip în două zone sintetice,Fiecare zonă folosește profilul său de respawn,S295,Neexecutat
+15,P13-16,Praguri HP,Lovitură peste mai multe praguri; vindecare ulterioară,Ordine și număr de efecte de stabilit prin observații autorizate,S296,Neexecutat
+16,P13-17,Efecte direcționale,Aplică efect în ambele direcții,Imunitatea receptorului nu interzice atacul emitentului,S296,Neexecutat
+17,P13-18,Recompense între instanțe,Activează beneficiu și testează în altă zonă,"Eligibilitate, durată și recompensă unică",S297,Neexecutat
+18,P13-19,Recompensă restantă,Intrare înainte și după revendicare,Acces coerent; fără duplicare,S298,Neexecutat
+19,P13-20,Contribuție comună,Simulează praguri de contribuție și timeout,Recompensă unică per participant eligibil; expirare fără credit dublu,S299,Neexecutat
+<PARSED TEXT FOR SHEET: 28 / 30 TABS
+TAB NAME: Reconciliere V13>
+index,ID,Subiect,Dovezi,Interpretare provizorie,Verificare rămasă
+0,C13-01,Număr etaje Templul Șarpelui,"S289: 7 etaje; S290: 6 niveluri, dar descrie intrarea și nivelul 7.",Probabil 6 etape active plus intrarea; nu confirmat.,Observație autorizată și index explicit hartă/etapă.
+1,C13-02,Interval predare cercetare,"S292: regulă generală zilnică; S294: misiune 92, 6 ore.",Excepție specifică probabilă; nu impune regula globală.,Verificare build/profil și timer efectiv.
+2,C13-03,Compoziție grup Queen Spider,S295: date incomplete despre grup.,Lipsa informației nu înseamnă lipsa membrilor.,"Observații multiple, în condiții autorizate."
+<PARSED TEXT FOR SHEET: 29 / 30 TABS
+TAB NAME: Paritate V14>
+index,ID,Obiectiv,Scenariu propus,Criteriu,Surse,Stare
+0,P14-01,Război: eligibilitate,"Matrice de roluri, niveluri și membri",Refuz sau acceptare conform profilului documentat,S105,Neexecutat
+1,P14-02,Război: punctaj,Aceeași succesiune de acțiuni în toate cele șase moduri,Punctajul respectă obiectivul fiecărui mod,S105,Neexecutat
+2,P14-03,Război: recompense PvE,"Luptă PvE înainte, în timpul și după război",Recompense suspendate doar în modul și perioada aplicabile,S105,Neexecutat
+3,P14-04,Steag: deplasare,"Ridicare, predare, moarte, întrerupere",Limitare temporară și restaurare corectă,S105,Neexecutat
+4,P14-05,Zonă PvP: ieșire,"Ieșire cu puncte, fără puncte, moarte, reconectare","Tranziții, punctaj și timer coerente",S302,Neexecutat
+5,P14-06,Rang: praguri,Teste la toate limitele și cu protecție,"Clasificare, efecte și distribuții conforme",S207,Neexecutat
+6,P14-07,Grup: EXP,Distribuție egală/proporțională cu bonus individual,Conservare și rotunjire documentate,S310,Neexecutat
+7,P14-08,Grup: coeziune,"Schimbare hartă, deconectare, dizolvare",Persistență/resetare conform referinței,S310,Neexecutat
+8,P14-09,Magazin: taxă,"Vânzare normală/offline, prețuri de frontieră","Debit, credit și taxă reconciliate",S103,Neexecutat
+9,P14-10,Magazin: expirare,Expirare în timpul unei achiziții,Un rezultat atomic; activele rămân recuperabile,S103,Neexecutat
+10,P14-11,Căutare: ofertă depășită,Doi cumpărători pentru aceeași ofertă,O singură achiziție; al doilea fără debit,S303 S304,Neexecutat
+11,P14-12,Comerț: fonduri,Fonduri modificate după acceptare,Revalidare la commit; nicio pierdere sau duplicare,S306 S308,Neexecutat
+12,P14-13,Poștă: expirare,"Trimitere, revendicare dublă, expirare",Unicitate și politică de expirare verificată,S307 S308,Neexecutat
+13,P14-14,Conversie: plafon,Conversii la limitele de sold,"Refuz/acceptare conform profilului, fără overflow",S309 S308,Neexecutat
+14,P14-15,Depozit breaslă,Acces simultan și întrerupere,"Excludere concurentă, jurnal și restaurare",S313,Neexecutat
+15,P14-16,Licitație breaslă,"Oferte egale, expirare, debit simultan",Câștigător determinist și fonduri reconciliate,S313,Neexecutat
+<PARSED TEXT FOR SHEET: 30 / 30 TABS
+TAB NAME: Reconciliere V14>
+index,ID,Criteriu,Sursă istorică,Patch 24.0 (28.02.2024),Decizie / limită
+0,C14-01,Deținere Won,S309: 999,S308: 3.000,Valoare ulterioară documentată; reconfirmă 26.2.10.
+1,C14-02,Expediere Won,S307: 99,S308: 3.000,Valoare ulterioară documentată; reconfirmă profilul.
+2,C14-03,Comerț direct Yang,S306: 9.999.999,S308: 99.999.999,Valoare ulterioară documentată; nu confunda cu plafonul deținerii.

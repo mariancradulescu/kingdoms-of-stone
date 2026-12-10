@@ -1,0 +1,270 @@
+223,S224,Gameforge — 26.0,https://board.en.metin2.gameforge.com/index.php?thread%2F103289-update-26-0-enhanced-guild-territories%2F=,Primară; bresle.,2026-12-10
+224,S225,Wiki DE — patchlog 2026,https://de-wiki.metin2.gameforge.com/index.php?title=Patchlog/2026&oldid=279161,Revizie wiki fixată; corelare actualizări.,2026-12-10
+225,S226,Wiki EN — statistici,https://en-wiki.metin2.gameforge.com/index.php/Special:Statistics,Număr pagini și fișiere; nu echivalează cu obiecte joc.,2026-12-10
+226,S227,Wiki EN — index categorii,https://en-wiki.metin2.gameforge.com/index.php?limit=500&offset=&title=Special:Categories,"Contoare categorii; suprapuneri, erori și limite de acoperire.",2026-12-10
+227,S228,MediaWiki — paginare,https://www.mediawiki.org/wiki/API:Continue,Documentație API; nu dovadă acces wiki Metin2.,2026-12-10
+228,S229,Wiki EN — încercare API,https://en-wiki.metin2.gameforge.com/api.php?action=query&meta=siteinfo&siprop=statistics&format=json,Acces eșuat în instrument; disponibilitate generală nedeterminată.,2026-12-10
+229,S230,Wiki EN — AllPages,https://en-wiki.metin2.gameforge.com/index.php/Special:AllPages,Acces eșuat în instrument; indexul categorii funcționează.,2026-12-10
+230,S231,Wiki EN — progres campion,https://en-wiki.metin2.gameforge.com/index.php/Champion_EXP,Wiki comunitar; precondiții și progres.,2026-12-10
+231,S232,Wiki EN — stări,https://en-wiki.metin2.gameforge.com/index.php/Status_Icons,Wiki comunitar; inventar stări și efecte.,2026-12-10
+232,S233,Gameforge — anunțuri 25.1,https://board.en.metin2.gameforge.com/index.php?pageNo=6&user-post-list%2F47866-web%2F=,Primară; evoluția companionilor.,2026-12-10
+233,S234,Gameforge — anunțuri 25.2,https://board.en.metin2.gameforge.com/index.php?pageNo=5&user-post-list%2F47866-web%2F=,Primară; regiune și misiuni noi.,2026-12-10
+234,S235,Wiki EN — Moonshadow Vale,https://en-wiki.metin2.gameforge.com/index.php/Moonshadow_Vale,Wiki comunitar; legături între zone.,2026-12-10
+235,S236,Wiki EN — Depths of Greed,https://en-wiki.metin2.gameforge.com/index.php/Depths_of_Greed,"Wiki comunitar; zona de bază, nu confundată cu instanța solo.",2026-12-10
+236,S237,Wiki EN — misiuni,https://en-wiki.metin2.gameforge.com/index.php/List_of_Quests,Wiki comunitar; inventar nevalidat exhaustiv.,2026-12-10
+237,S238,Gameforge — evenimente decembrie 2026,https://gameforge.com/uk-UA/play/metin2/news/8070c03a-6e2e-43bd-8de1-283aff3585dd,"Primară; evenimente temporare, distincte de build.",2026-12-10
+238,S239,Forum RO — client 26.2.10,https://board.ro.metin2.gameforge.com/index.php?pageNo=1&user-post-list/13872-halfop/=,Anunț oficial 04.11.2026; nu confirmă ultimul build la 10.12.,2026-12-10
+239,S240,Forum EN — anunțuri și acces canale,https://board.en.metin2.gameforge.com/index.php?pageNo=1&user-post-list%2F47866-web%2F=,Anunțuri oficiale; configurații variabile și temporare.,2026-12-10
+240,S241,Forum EN — stare decembrie,https://board.en.metin2.gameforge.com/,Index forum; nu furnizează build exact.,2026-12-10
+241,S242,Wiki DE — compendiu monștri,https://de-wiki.metin2.gameforge.com/index.php/Monster-Kompendium,Documentație comunitară; acces condiționat și drop-uri exceptate.,2026-12-10
+242,S243,Wiki DE — schema monștrilor,https://de-wiki.metin2.gameforge.com/index.php/Vorlage:Monster,Șablon public; câmpuri necompletate nu înseamnă zero.,2026-12-10
+243,S244,Wiki DE — schema misiunilor,https://de-wiki.metin2.gameforge.com/index.php/Vorlage:Quest,"Șablon, nu inventar complet.",2026-12-10
+244,S245,Wiki DE — șabloane,https://de-wiki.metin2.gameforge.com/index.php/Kategorie%3AVorlagen,Index de categorii; nu dovadă de acoperire integrală.,2026-12-10
+245,S246,Wiki DE — schema cristalelor,https://de-wiki.metin2.gameforge.com/index.php/Vorlage%3AMetin,Șablon de documentare.,2026-12-10
+246,S247,Wiki RO — tabel viteză atac,https://ro-wiki.metin2.gameforge.com/index.php/Vitez%C4%83_de_atac_tabel,Măsurători istorice; build 26.2.10 nevalidat.,2026-12-10
+247,S248,Wiki DE — damage,https://de-wiki.metin2.gameforge.com/index.php/Schaden,Reguli comunitare; nu validare independentă.,2026-12-10
+248,S249,Wiki DE — afișarea damage,https://de-wiki.metin2.gameforge.com/index.php/Schadensanzeige,Descriere modificare 26.0; test vizual necesar.,2026-12-10
+249,S250,Wiki RO — filtru pradă,https://ro-wiki.metin2.gameforge.com/index.php/Sistem_Filtru_Prad%C4%83,Sistem documentat de la 22.2.,2026-12-10
+250,S251,Wiki RO — căutare NPC,https://ro-wiki.metin2.gameforge.com/index.php/C%C4%83utare_NPC,Disponibilitate dependentă de server.,2026-12-10
+251,S252,Wiki RO — sistem mail,https://ro-wiki.metin2.gameforge.com/index.php/Sistem_de_Mail,"Reguli documentate, actualitatea limitelor nevalidată.",2026-12-10
+252,S253,NIST — intervale proporții,https://www.itl.nist.gov/div898/handbook/prc/section2/prc241.htm,Metodologie statistică; nu date Metin2.,2026-12-10
+253,S254,Metin2Alerts — catalog RO,https://www.metin2alerts.com/ro/wiki,"Catalog comunitar beta, proveniență și actualitate nevalidate.",2026-12-10
+254,S255,Wiki DE — listă misiuni,https://de-wiki.metin2.gameforge.com/index.php/Liste_der_Quests,Inventar comunitar și categorii de declanșare.,2026-12-10
+255,S256,OpenM2 — specificație randare,https://github.com/OpenM2-dev/openm2/blob/6f6e5710d56439c2212725105d856aef410d007b/docs/specs/render.md,"Revizie fixată; implementare proprie, nu referință oficială.",2026-12-10
+256,S257,OpenM2 — specificație audio,https://github.com/OpenM2-dev/openm2/blob/6f6e5710d56439c2212725105d856aef410d007b/docs/specs/audio.md,Revizie fixată; regulile originale incomplete.,2026-12-10
+257,S258,OpenM2 — specificație interfață,https://github.com/OpenM2-dev/openm2/blob/6f6e5710d56439c2212725105d856aef410d007b/docs/specs/ui.md,Revizie fixată; layout independent.,2026-12-10
+258,S259,OpenM2 — specificație resurse,https://github.com/OpenM2-dev/openm2/blob/6f6e5710d56439c2212725105d856aef410d007b/docs/specs/assets.md,Revizie fixată; importul nu acordă drepturi de distribuție.,2026-12-10
+259,S260,OpenM2 — setări client,https://github.com/OpenM2-dev/openm2/blob/6f6e5710d56439c2212725105d856aef410d007b/docs/specs/client.md,Revizie fixată; setări implementării proprii.,2026-12-10
+260,S261,Khronos — glTF 2.0,https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html,Standard primar; nu comportament Metin2.,2026-12-10
+261,S262,Godot — AnimationTree,https://docs.godotengine.org/en/stable/tutorials/animation/animation_tree.html,"Documentație primară; funcție de motor, fără test local.",2026-12-10
+262,S263,Godot — retargeting,https://docs.godotengine.org/en/stable/tutorials/assets_pipeline/retargeting_3d_skeletons.html,Documentație primară; necesită validarea rigurilor.,2026-12-10
+263,S264,Android — frame pacing,https://developer.android.com/games/sdk/frame-pacing/,Documentație primară; fără profilare locală.,2026-12-10
+264,S265,Android — audio latență mică,https://developer.android.com/games/sdk/oboe/low-latency-audio,Documentație primară; fără măsurători.,2026-12-10
+265,S266,Android — input multiplatformă,https://developer.android.com/games/develop/multiplatform/enable-natural-input-on-all-form-factors,Documentație primară.,2026-12-10
+266,S267,Gameforge RO — evenimente decembrie 2026,https://board.ro.metin2.gameforge.com/index.php?postID=765236&thread/95189-un-cr%C4%83ciun-plin-de-ac%C8%9Biune/=,Anunț oficial; reguli temporare.,2026-12-10
+267,S268,Wiki EN — Snowflake,https://en-wiki.metin2.gameforge.com/index.php/Snowflake_Event,Wiki; conflict bonus EXP cu anunțul RO.,2026-12-10
+268,S269,Wiki EN — index actualizat,https://en-wiki.metin2.gameforge.com/index.php/Main_PageV2,"Index de zone, nu inventar complet.",2026-12-10
+269,S270,Gameforge RO — mentenanță,https://board.ro.metin2.gameforge.com/index.php?pageNo=30&thread/72388-intretinere-servere/=,Confirmă 26.2.10 și remedieri; nu hash curent.,2026-12-10
+270,S271,Wiki RO — ghid începători,https://ro-wiki.metin2.gameforge.com/index.php/Begginers_guide,Comenzi PC; actualitatea integrală nevalidată.,2026-12-10
+271,S272,Android — slow sessions,https://developer.android.com/topic/performance/issues/slow-session,Indicator de performanță; nu paritate.,2026-12-10
+272,S273,Gameforge RO — servere temporare Yohara,https://board.ro.metin2.gameforge.com/index.php?postID=765123&thread/95146-server-de-ajutor-%C3%AEn-yohara-detalii-%C8%99i-faq/=,Anunț oficial; reguli specifice programului 2026–2027.,2026-12-10
+273,S274,"Wiki EN — Pet System, versiune stabilă",https://en-wiki.metin2.gameforge.com/index.php?stable=1&title=Pet_System,Wiki comunitar găzduit oficial; build exact neconfirmat.,2026-12-10
+274,S275,Wiki EN — Aura Outfit System,https://en-wiki.metin2.gameforge.com/index.php/Aura_Outfit_System,Reguli de absorbție și progres; formule complete nevalidate.,2026-12-10
+275,S276,Wiki EN — Shoulder Sash System,https://en-wiki.metin2.gameforge.com/index.php/Shoulder_Sash_System,Reguli de combinare; probabilități incomplete.,2026-12-10
+276,S277,Wiki EN — Set Effect,https://en-wiki.metin2.gameforge.com/index.php?redirect=no&title=Set_Effect,Coexistența efectului cu bonusul de set.,2026-12-10
+277,S278,Wiki EN — Monster Card System,https://en-wiki.metin2.gameforge.com/index.php/Monster_Card_System,Funcții pe nivel; actualitatea nivelului 5 incertă.,2026-12-10
+278,S279,Wiki EN — Relic System,https://en-wiki.metin2.gameforge.com/index.php/Relic_System,"Declanșatoare, durate și cooldown; câmpuri incomplete.",2026-12-10
+279,S280,Wiki EN — Gaya System,https://en-wiki.metin2.gameforge.com/index.php/Gaya_System,Conversie și magazin; profil de server neconfirmat.,2026-12-10
+280,S281,Wiki EN — Abandoned Fortress,https://en-wiki.metin2.gameforge.com/index.php/Abandoned_Fortress,Cerințe de intrare și penalizare de zonă.,2026-12-10
+281,S282,Wiki EN — Book of Precision,https://en-wiki.metin2.gameforge.com/index.php/Book_of_Precision,Cost de experiență campion documentat.,2026-12-10
+282,S283,Wiki EN — Upgrade Items,https://en-wiki.metin2.gameforge.com/index.php/Upgrade_Items,Limite de upgrade distincte după tip.,2026-12-10
+283,S284,Ship Defence,https://en-wiki.metin2.gameforge.com/index.php/Ship_Defence,Wiki EN; reconectare și obiective; verificare live absentă.,2026-12-10
+284,S285,Red Dragon Fortress RX,https://en-wiki.metin2.gameforge.com/index.php/Red_Dragon_Fortress_(RX),"Wiki EN; variantă RX, nu extrapola la normal.",2026-12-10
+285,S286,Sung Mahi Tower,https://en-wiki.metin2.gameforge.com/index.php?stable=1&title=Sung_Mahi_Tower,"Wiki EN; instanță solo, etaje, progres.",2026-12-10
+286,S287,Zodiac Temple,https://en-wiki.metin2.gameforge.com/index.php/Zodiac_Temple,"Wiki EN; calendar, resurse și progres.",2026-12-10
+287,S288,Zodiac floors,https://en-wiki.metin2.gameforge.com/index.php/Zodiac_Temple_Floor_Structure,Wiki EN; inventar de etaje.,2026-12-10
+288,S289,Serpent Temple,https://en-wiki.metin2.gameforge.com/index.php/Serpent_Temple,Wiki EN; numerotare și reguli.,2026-12-10
+289,S290,Serpent Temple guide,https://gameforge.com/en-GB/games/metin2-snake-temple-guide.html,"Gameforge; ghid oficial, numărare diferită a etajelor.",2026-12-10
+290,S291,Devil's Catacomb,https://en-wiki.metin2.gameforge.com/index.php/Devil%27s_Catacomb,Wiki EN; precondiții.,2026-12-10
+291,S292,Biologist overview,https://en-wiki.metin2.gameforge.com/index.php/Biologist_Quests,Wiki EN; lanț și recompense.,2026-12-10
+292,S293,Biologist research herbs,https://de-wiki.metin2.gameforge.com/index.php/Die_Untersuchung_des_Biologen,Wiki DE; drop condiționat.,2026-12-10
+293,S294,Seon-Pyeong research,https://en-wiki.metin2.gameforge.com/index.php/The_research_of_Seon-Pyeong,Wiki EN; cooldown distinct și alegere recompensă.,2026-12-10
+294,S295,Queen Spider,https://en-wiki.metin2.gameforge.com/index.php/Queen_Spider,Wiki EN; spawn dependent de zonă.,2026-12-10
+295,S296,Jotun Thrym,https://en-wiki.metin2.gameforge.com/index.php/Jotun_Thrym,"Wiki EN; praguri HP, efecte și imunități.",2026-12-10
+296,S297,Enigma Temple,https://en-wiki.metin2.gameforge.com/index.php/Enigma_Temple,"Wiki EN; relații între temnițe, poștă.",2026-12-10
+297,S298,Northwind Deeps,https://en-wiki.metin2.gameforge.com/index.php/Northwind_Deeps,Wiki EN; moduri și condiții de intrare.,2026-12-10
+298,S299,Sombre Plateau,https://en-wiki.metin2.gameforge.com/index.php/Sombre_Plateau,Wiki EN; temniță deschisă și contribuții.,2026-12-10
+299,S300,OpenM2 world,https://github.com/OpenM2-dev/openm2/blob/6f6e5710d56439c2212725105d856aef410d007b/docs/specs/server/world.md,"Specificație fixată Git; acces direct GitHub, nu test independent.",2026-12-10
+300,S301,OpenM2 content,https://github.com/OpenM2-dev/openm2/blob/6f6e5710d56439c2212725105d856aef410d007b/docs/specs/server/content.md,"Specificație fixată Git; acces direct GitHub, nu test independent.",2026-12-10
+301,S302,Combat Zone,https://en-wiki.metin2.gameforge.com/index.php/Combat_Zone,"Wiki EN; intrare, ieșire, punctaj, resetare",2026-12-10
+302,S303,Trading Glass,https://en-wiki.metin2.gameforge.com/index.php/Trading_Glass,Wiki EN; cumpărare prin căutare,2026-12-10
+303,S304,Looking Glass,https://en-wiki.metin2.gameforge.com/index.php/Looking_Glass,Wiki EN; căutare fără cumpărare,2026-12-10
+304,S305,Bazaar,https://en-wiki.metin2.gameforge.com/index.php/Bazaar,Wiki EN; acces și restricții,2026-12-10
+305,S306,Handelsfenster,https://de-wiki.metin2.gameforge.com/index.php/Handelsfenster,"Wiki DE; comerț direct, posibil istoric",2026-12-10
+306,S307,Mailing-System,https://de-wiki.metin2.gameforge.com/index.php/Mailing-System,Wiki DE; transfer și limite; contradicție patch 2024,2026-12-10
+307,S308,Patchlog 2024,https://de-wiki.metin2.gameforge.com/index.php/Patchlog/2024,Wiki DE; modificări istorice,2026-12-10
+308,S309,Won,https://de-wiki.metin2.gameforge.com/index.php/Won,Wiki DE; conversie și limită potențial istorică,2026-12-10
+309,S310,Group / Experience,https://en-wiki.metin2.gameforge.com/index.php/Group,Wiki EN; distribuție EXP și bonusuri,2026-12-10
+310,S311,QCX inventar #1,https://github.com/MeikelLP/quantum-core-x/issues/1,Inventar comunitar; nu dovadă de implementare,2026-12-10
+311,S312,Item-Shop,https://en-wiki.metin2.gameforge.com/index.php/Item_Shop,Wiki EN; depozit premium și efecte maritale,2026-12-10
+312,S313,Guild lands,https://de-wiki.metin2.gameforge.com/index.php/Gildenbanner,Wiki DE; chirie și clădiri; valori de reconfirmat,2026-12-10
+<PARSED TEXT FOR SHEET: 4 / 30 TABS
+TAB NAME: Jurnal>
+index,Sesiune,Data,Activitate,Rezultat,Limită / pas următor
+0,1,2026-12-10,"Cercetare web; portări, servere, grafică, Android, piață, juridic, costuri",124 verificări definite; 38 surse în registru,"Fără descărcare de pachete, build, teste fizice sau cheltuieli. Continuă prin audit surse autorizate."
+1,2,2026-12-10,"Audit alternative, licențe, resurse CC0, Android 2027, billing, securitate, CAEN, CI",136 verificări; 62 surse; 19 verificări revizuite și 12 noi; zero teste independente,Fără build sau descărcări de cod/assets; OpenGameArt blocat; urmează benchmark autorizat.
+2,3,2026-12-10,"Audit uMMORPG, Tiny MMO, resurse vizuale, build Android, Test Lab, billing și SBOM","146 verificări; 81 surse (19 adăugate); 16 rânduri revizuite, 10 noi",Zero teste independente; OpenGameArt acces blocat; urmează comparație prin build autorizat.
+3,4,2026-12-10,"Audit AI 3D, mecanici oficiale, Quantum Core X, pipeline grafic, securitate tranzacțională","161 verificări; 106 surse; 16 revizuite, 15 noi",Zero teste independente; Hunyuan3D 2.1 exclus în baza licenței comunitare UE; benchmark practic rămas deschis.
+4,5,2026-12-10,"Restaurare V4/V3, audit OpenM2, alternative MMO, AI, Android, costuri, benchmark.","197 ID verificări; 137 ID surse; 36 noi, 20 revizuite, 31 surse noi.",1 test de integritate registru; zero teste joc. Fără achiziții; motor și baseline nealese.
+5,6,2026-12-10,"Audit OpenM2 manifest/arhitectură, Android, memorie, distribuție, scalare, costuri, securitate","26 criterii suplimentare, 24 surse noi; 2 URL-uri reutilizate","Acces web la crates/workflows eșuat; nu build, nu teste joc, nu cheltuieli."
+6,7,2026-12-10,"Audit paritate completă; documentație mecanici, formule și inventare; drepturi, reverse engineering; GitHub direct","272 verificări; 196 surse; +49 criterii, +35 surse; 1 status revizuit; 25 scenarii de paritate","Nicio compilare sau test joc independent; CI autor 3/4, release success; versiunea țintă nefixată."
+7,8,2026-12-10,"Audit Go clean-room, OpenMT2, cronologie, formule și mecanici actuale 26.2","317 verificări; 218 surse; +45 criterii, +22 surse","Fără build, măsurători joc sau cheltuieli; baseline nefixat."
+8,9,2026-12-10,"Referință OWNER 26.2/26.1; verificare cronologie, reguli moderne, metadate wiki și acces API",349 criterii; 238 ID-uri surse; +32 criterii; +20 surse; 5 revizuiri,Nicio compilare sau test joc; build exact nefixat; acces API și AllPages blocat în instrument; fără cheltuieli.
+9,10,2026-12-10,Build 26.2.10; inventare și proveniență; mecanici și statistică.,"369 verificări; 255 surse; +20 criterii, +17 surse; 1 revizuire; 10 teste propuse.",Niciun test joc executat. Build curent necunoscut. Zero cheltuieli angajate.
+10,11,2026-12-10,Audit specificații OpenM2 randare/audio/UI; standard glTF; Android; evenimente și contradicții,"397 criterii; 272 surse; +28 criterii, +17 surse; 12 teste propuse",Fără build sau teste ale jocului. Conflict EXP deschis; fără cheltuieli.
+11,12,2026-12-10,"Audit profiluri server, progres companion, alchimie, echipamente, relicve, bresle și economie; separarea ceasurilor.","425 criterii; 283 ID-uri surse; +28 criterii, +11 surse noi; +15 teste propuse.","Nicio execuție a jocului. Profil de referință normal propus, nefixat; formule și drepturi încă incomplete. Zero cheltuieli angajate."
+12,13,2026-12-10,"Audit instanțe, quest, AI adversari, documentație OpenM2 fixată; conflicte și scenarii.",30 criterii noi; 18 surse noi; 455 criterii; 301 surse.,Niciun test independent al jocului; reguli wiki neconfirmate în clientul 26.2.10; fără cheltuieli.
+13,14,2026-12-10,"PvP, bresle, grup, comerț, poștă; reconciliere limite monetare din patch 24.0.",27 criterii noi; 12 URL-uri noi; 482 criterii; 313 ID-uri sursă.,Niciun test independent al jocului; 26.2.10 neconfirmat experimental; zero cheltuieli angajate.
+<PARSED TEXT FOR SHEET: 5 / 30 TABS
+TAB NAME: Istoric V3>
+index,ID verificare,Stare V2,Stare V3,Rezultat V2,Rezultat V3,Surse V3
+0,V-031,Neverificat,Parțial,Nicio probă,"Tiny MMO descrie gateway, master, world și instanțe; Godot suportă server headless. Implementarea completă nu este confirmată.","S42, S48"
+1,V-032,Neverificat,Parțial,Nicio probă,Există filtrare vizibilitate Godot și spatial hashing Mirror; Tiny MMO menționează AOI în lista mixtă existent/planificat.,"S64, S65, S42"
+2,V-037,Documentar,Documentar,Pachete și materiale cu CC0 declarat; potrivire stilistică nevalidată.,"Pachetele individuale pot avea CC0; Quaternius are și QAL v1.0, cu neretroactivitate. Nu generaliza CC0 la toate pachetele.","S44, S45, S46, S70"
+3,V-039,Neverificat,Parțial,Niciun catalog propriu,"Pachet arme medievale FBX/OBJ/Blend, utilizare comercială declarată. Nu demonstrează stilul țintă.",S73
+4,V-040,Neverificat,Parțial,Niciun catalog propriu,"Patru monștri animați CC0, resursă de test. Stilul și acoperirea bestiarului nu sunt validate.",S72
+5,V-042,Parțial,Parțial,Animații și rig declarate; nu există test timing și retarget.,"120+ animații humanoide în biblioteca totală; doar o parte este gratuită, CC0 declarat pentru pachet.",S71
+6,V-050,Neverificat,Parțial,Niciun artefact propriu,Documentația Godot confirmă export AAB cu Gradle și configurare keystore.,S67
+7,V-051,Neverificat,Parțial,Niciun benchmark,Mobile/Compatibility/Forward+ documentate; alegerea depinde de dispozitive și efecte.,S66
+8,V-052,Neverificat,Parțial,Nicio măsurătoare,Documentație oficială pentru profilare CPU/GPU și monitorizare termică.,"S68, S69"
+9,V-055,Neverificat,Parțial,Niciun build propriu,"Play Asset Delivery: install-time, fast-follow, on-demand.",S75
+10,V-077,Neverificat,Parțial,Nu s-a executat cod necunoscut,"SCA, SBOM și scanarea licențelor disponibile. Nicio scanare efectivă a proiectelor.","S79, S80"
+11,V-085,Parțial,Parțial,"Google cere verificare token backend; acordare doar la PURCHASED, tratare refund și replay.","Billing Lab și conturi de test pentru plată, anulare, pending; nu a fost implementat.","S54, S55, S76"
+12,V-100,Neverificat,Parțial,Nume propriu încă nedecis,TMview oferă căutare gratuită; numele propriu nu este încă stabilit.,S78
+13,V-116,Neverificat,Parțial,Nicio ofertă,uMMORPG $80 fără taxe; animații/arme/monștri cu opțiuni gratuite. Consultanța și asset-urile finale necuantificate.,"S63, S71, S72, S73"
+14,V-125,Parțial,Parțial,"Cod MIT, arhitectură experimentală; lista amestecă funcții actuale și planificate.","README: arhitectură MMO, SQLite, clase, luptă, bresle, AOI etc. Lista conține funcții existente și planificate; desktop/web explicit, mobil declarat general.",S42
+15,V-135,Neverificat,Parțial,Nu există build propriu și nici runner configurat.,"CLI permite export headless; există defect raportat dacă ETC2/ASTC dezactivat, fără reproducere independentă.","S49, S67, S81"
+<PARSED TEXT FOR SHEET: 6 / 30 TABS
+TAB NAME: Istoric V4>
+index,ID,Stare V3,Stare V4,Rezultat V3,Rezultat V4,Surse noi
+0,V-021,Neverificat,Parțial,Nu s-au executat testele,Roadmap #98 din 2024 și releases confirmă dezvoltarea incrementală; funcțiile prezente în codul actual și CI nu au fost auditate.,"S82, S83"
+1,V-043,Neverificat,Parțial,Niciun set validat,Wiki oficial inventariază controalele și panourile; nu există interfață Android originală validată.,S106
+2,V-045,Neverificat,Parțial,Niciun pipeline testat,TRELLIS 16 GB; TripoSR ~6 GB; UniRig candidat; Hunyuan 2.1 exclus UE prin licența comunitară.,"S84, S85, S86, S87, S88, S89"
+3,V-051,Parțial,Parțial,Mobile/Compatibility/Forward+ documentate; alegerea depinde de dispozitive și efecte.,Documentația Godot distinge opțiunile de randare și optimizare; nu toate sunt suportate identic pe Mobile.,S94
+4,V-052,Parțial,Parțial,Documentație oficială pentru profilare CPU/GPU și monitorizare termică.,LOD și vizibilitate reduc încărcarea potențială; costul real al scenei nu a fost măsurat.,S94
+5,V-060,Neverificat,Parțial,Matrice incompletă,Sistemul de evoluție prin cărți este documentat; inventarul cooldown și formulele rămân deschise.,S99
+6,V-061,Neverificat,Parțial,Reguli nevalidate,"Wiki documentează XP, nivel și puncte de atribute; nu există model numeric independent.",S98
+7,V-062,Neverificat,Parțial,Reguli nevalidate,Wiki confirmă categorii de monștri și reguli de eligibilitate recompense.,S100
+8,V-064,Parțial,Parțial,Categorii wiki,"Rafinare, rețete, consum și catalizatori documentați; sistemul de upgrade nu este implementat.",S101
+9,V-067,Neverificat,Parțial,Niciun inventar per quest,Misiuni cu condiții și recompense documentate.,S102
+10,V-069,Parțial,Parțial,Documentate; Lupus2 cere test complet,Wiki confirmă roluri și permisiuni de breaslă; paritatea nevalidată.,S105
+11,V-070,Parțial,Parțial,Lupus2 declară limitări,Magazin offline și colectare venituri virtuale documentate; tranzacții atomice propuse.,"S103, S96"
+12,V-072,Parțial,Parțial,Categorii wiki,Portalul și alchimia confirmă sisteme de progres secundare; inventarul extins în V4.,"S97, S104"
+13,V-076,Parțial,Parțial,Categorii wiki; versiune țintă nedecisă,"Portalul indică sisteme avansate suplimentare, fără inventar exhaustiv.",S97
+14,V-081,Neverificat,Parțial,Nicio implementare,Izolarea Serializable și retry documentate; nu reprezintă protecție verificată în joc.,S96
+15,V-115,Neverificat,Parțial,Cost marginal necalculat,Necesare 16 GB pentru TRELLIS; TripoSR declară ~6 GB; consum și cost de calcul necuantificate.,"S84, S87"
+<PARSED TEXT FOR SHEET: 7 / 30 TABS
+TAB NAME: Istoric V5>
+index,ID,Stare anterioară,Stare V5,Rezultat anterior,Rezultat V5,Surse
+0,V-025,Parțial,Parțial,"README confirmă Unity 6 LTS, URP/HDRP, import kit și setări; fără build.","OpenMMORPG descrie addon manager, autentificare separată și salvări sharded; capacitatea declarată nu este benchmark.",S61
+1,V-026,Parțial,Parțial,"Asset Store EULA diferă de GitHub; există fișier LICENSE, Third-Party Notices și CREDITS.","README diferențiază licența GitHub, EULA Asset Store și Third-Party Notices/CREDITS. Licențele fiecărei dependențe rămân de auditat.","S61, S116"
+2,V-023,Documentar,Documentar,Documentația confirmă posibilitatea validării server-side,Documentația Nakama confirmă match loop autoritativ; relay nu validează rezultatul jocului.,"S08, S129"
+3,V-031,Parțial,Parțial,"Tiny MMO descrie gateway, master, world și instanțe; Godot suportă server headless. Implementarea completă nu este confirmată.","OpenMMORPG descrie separarea login/game; OpenM2 declară server și PostgreSQL, o lume per bază. Nu există benchmark uniform.","S61, S107, S108"
+4,V-038,Parțial,Parțial,"Candidați cu personaje rigged și animate, stil diferit de țintă.",MakeHuman și MPFB declară activele de bază CC0; Mixamo permite folosirea animațiilor în proiecte comerciale. Niciun personaj reprezentativ validat.,"S117, S118, S119"
+5,V-041,Parțial,Parțial,Terrain3D și materiale CC0 sunt candidați; nu există hartă proprie.,Mint declară colecție de arhitectură medievală CC0; geometria și compatibilitatea artistică nu sunt verificate.,S120
+6,V-042,Parțial,Parțial,"120+ animații humanoide în biblioteca totală; doar o parte este gratuită, CC0 declarat pentru pachet.","Mixamo permite folosire comercială în proiecte, dar nu este confirmată acoperirea tuturor animațiilor de luptă/mount.","S119, S136"
+7,V-036,Blocat,Blocat,OpenGameArt FAQ blocat din nou de robots.txt.,FAQ apare în indexul de căutare; accesul direct rămâne blocat de robots.txt. Nu s-a verificat integral.,S12
+8,V-051,Parțial,Parțial,Documentația Godot distinge opțiunile de randare și optimizare; nu toate sunt suportate identic pe Mobile.,"Godot are mai multe renderere; occlusion culling poate reduce draw calls, dar are cost CPU. Niciun benchmark al scenei noastre.","S127, S66"
+9,V-052,Parțial,Parțial,LOD și vizibilitate reduc încărcarea potențială; costul real al scenei nu a fost măsurat.,"Android documentează Slow Sessions la 20 și 30 FPS, frame pacing, eficiență, termică și RSS/swap. Nu există măsurători ale jocului.","S121, S122, S123, S125, S126"
+10,V-079,Neverificat,Parțial,Nicio implementare,"OpenM2 declară TLS 1.3, OIDC, server autoritativ. DDoS, rate limiting și securitatea deploy-ului nu au fost auditate.","S107, S108"
+11,V-080,Neverificat,Parțial,Nicio implementare,"Play Integrity este semnal anti-abuz complementar, nu anti-cheat complet. Necesare validări server-side.",S130
+12,V-085,Parțial,Parțial,"Billing Lab și conturi de test pentru plată, anulare, pending; nu a fost implementat.","Backend Google Play documentează verificarea, consumul și notificările RTDN; integrare inexistentă.",S132
+13,V-090,Neverificat,Parțial,Necercetate în această sesiune,Mobile2 Brasil declară lipsa autorizării titularilor; Mobile2 Global își descrie produsul în stil Metin2; condițiile nu demonstrează drepturi sau venituri.,"S135, S35"
+14,V-089,Parțial,Parțial,"Termeni identificați, nu analizați complet",Termenii Mytin2 actualizați 7 august 2026 sunt accesibili; relația contractuală cu titularii și veniturile nu sunt demonstrate.,S17
+15,V-111,Parțial,Parțial,Politici generale consultate,Google Play prevede raportare și blocare pentru UGC public; clasificarea și moderarea completă rămân de implementat.,S131
+16,V-113,Documentar,Parțial,"CX23 exemplu 5,49 EUR/lună în tabel tarifar","FAQ Hetzner indică backup +20% din prețul serverului; tariful exact al SKU și costurile totale depind de locație, IP și TVA. Pagina ajustărilor nu s-a deschis integral.","S31, S133"
+17,V-114,Documentar,Parțial,"Cote/costuri în privat, runner standard public și self-hosted gratuit","GitHub documentează exemplul 0,006 USD/min pentru runner Linux; cote private, stocare și cache separate.",S134
+18,V-121,Neverificat,Parțial,Capacitate necunoscută,Politica UGC impune moderare și mecanisme de raportare; operarea solo necesită coadă de incidente și prioritizare.,S131
+19,V-146,Parțial,Parțial,"Propunere: aceeași zonă originală, 10/50/100 clienți simulați, 30 min, p95 latență/tick, RAM și CPU, FPS client.","OpenM2, OpenMMORPG, Tiny MMO și uMMORPG necesită benchmark comun; adăugate criterii de performanță și operare.","S107, S61, S121, S125"
+<PARSED TEXT FOR SHEET: 8 / 30 TABS
+TAB NAME: Integritate V5>
+index,Control,Rezultat,Dovadă / limită
+0,V4 — ID-uri de verificare distincte,146,161 rânduri fizice; 15 duplicate V-147…V-161; V-125…V-139 lipsă.
+1,V4 — ID-uri de sursă distincte,81,106 rânduri fizice; 25 duplicate S82…S106; S39…S63 lipsă.
+2,Restaurare V3/V4,OK,"V3 unice: 146 verificări/81 surse; reconciliere prin ID, V4 prevalează pentru revizii existente."
+3,V4 corectat — verificări,161,"Distribuție corectată: 39 documentare, 85 parțiale, 34 neverificate, 2 blocate, 1 respinsă."
+4,V4 corectat — surse,106,"ID-uri S01–S106, fără goluri."
+5,V5 — verificări distincte,197,"ID-uri V-001–V-197, fără goluri."
+6,V5 — surse distincte ca ID,137,"ID-uri S01–S137, fără goluri; nu echivalează cu 137 domenii sau autori independenți."
+7,Referințe sursă inexistente,0,Verificare regex a tuturor identificatorilor Snn din registru.
+8,Teste practice ale jocului,0,"Nu s-a compilat, lansat sau testat fizic niciun joc."
+9,Test independent,1,Exclusiv integritatea registrului; nu este test al jocului.
+10,Cheltuieli angajate,0,"RON; nicio achiziție, găzduire, publicare, contact comercial sau deploy."
+11,Priorități propuse,P0,"Nu sunt decizii OWNER privind motorul, bugetul sau versiunea de referință."
+<PARSED TEXT FOR SHEET: 9 / 30 TABS
+TAB NAME: Benchmark propus>
+index,ID,Test,Scenariu comun,Prag propus / evidență,Stare
+0,B01,Proveniență,"Revizie fixată, inventar licențe, fișiere terțe, SBOM",Nicio componentă comercială cu drepturi neclarificate,Neexecutat
+1,B02,Build curat,"Runner Linux/Windows, dependențe fixate; log complet","Build reproductibil, hash artefact, nicio eroare",Neexecutat
+2,B03,Android ARM64,APK/AAB semnat de test; verificare ABI și ELF 16 KB,"Instalare, pornire, login; compatibilitate pagini 16 KB",Neexecutat
+3,B04,Scenă vizuală comună,"Sat original, 20 NPC/monștri, 5 personaje, efecte identice",Comparație cadre video și timpi de cadru; evaluare umană,Neexecutat
+4,B05,Control și combat,"Deplasare, cameră, 3 combo-uri, 3 skill-uri, loot","Comenzi corecte, fără input blocat; cazuri de coliziune",Neexecutat
+5,B06,Performanță mobilă,"30 minute continuu, 3 clase de dispozitive","Țintă inițială p95 frame time ≤33,3 ms la profil 30 FPS; monitorizare termică și RAM",Neexecutat
+6,B07,Rețea 10 CCU,"10 clienți sintetici, 15 minute, luptă și deplasare","Nicio deconectare nejustificată; CPU, RAM, p95 RTT, tick și trafic",Neexecutat
+7,B08,Rețea 50/100 CCU,"50, 100 clienți, aceeași logică, 30 min",Compară cost per CCU; p95 tick sub interval configurat,Neexecutat
+8,B09,Rețea 500 CCU,"500 clienți, distribuție pe zone și concentrație în sat",Nu promite capacitate înainte de măsurare; documentează saturația,Neexecutat
+9,B10,Persistență,"Restart server, 1000 operații, întrerupere în timpul tranzacției","Zero obiecte/monedă duplicate, stare reconciliată",Neexecutat
+10,B11,Securitate,"Comenzi invalide, replay, viteză și tranzacții simultane","Server respinge rezultatele imposibile, log fără date sensibile",Neexecutat
+11,B12,Monetizare sandbox,"Achiziție pending, confirmată, token repetat și refund","Exact o acordare pe token, rollback/reconciliere; fără bani reali",Neexecutat
+12,B13,Backup/restore,"Snapshot și backup logic, restaurare izolată",Verificare consistență; RPO/RTO măsurate,Neexecutat
+13,B14,Operare solo,"Raportări chat, blocare, incident, actualizare și rollback",Timp de intervenție măsurat; procedură clară,Neexecutat
+14,B15,Asset pipeline,"Lot: un erou, un monstru, 3 arme, 3 clădiri, 10 animații","Cost și timp/asset, licență, rig, LOD, hash, performanță",Neexecutat
+15,B16,Economie comercială,"Test funnel fără plăți reale, retenție voluntari și cost hosting",Buget OWNER aprobat; fără extrapolare venit din descărcări,Neexecutat
+<PARSED TEXT FOR SHEET: 10 / 30 TABS
+TAB NAME: Buget progresiv>
+index,"BUGET PROGRESIV – scenarii de planificare, RON",Unnamed: 1,Unnamed: 2,Unnamed: 3,Unnamed: 4
+0,Parametru,Local,Alpha online,Lansare restrânsă,Observație
+1,Taxă magazin (rezervă RON),0,0,150,Rezervă ipotetică pentru taxa oficială 25 USD; nu conversie actuală.
+2,Domeniu / configurare,0,0,80,"Ipoteză, ofertă neverificată."
+3,Active și instrumente,0,0,0,Obiectiv: resurse gratuite eligibile; nu garanție.
+4,Formalități / consultanță,0,0,0,NECUNOSCUT: introduce costul real înainte de lansare.
+5,Promovare inițială,0,0,0,Organic; fără buget plătit.
+6,Server lunar,0,40,75,"Ipoteze de scenariu, nu oferte ferme sau capacități validate."
+7,Backup furnizor (%),0,0.2,0.2,Hetzner S133; backup logic separat.
+8,Alte costuri lunare,0,10,75,"Ipoteză: domeniu, stocare, monitorizare, contabilitate etc.; poate fi insuficient."
+9,Luni de operare înainte de încasare,3,6,6,Scenariu fără venit; nu termen de dezvoltare.
+10,Rezervă (%),0.15,0.15,0.2,"Ipoteză de planificare, modificabilă."
+11,Cost inițial subtotal,0,0,230,Exclusiv costuri introduse.
+12,Cost lunar estimat,0,58,165,Server + backup + alte costuri.
+13,Necesar înainte de încasare,0,400.2,1464,Cost inițial + luni × cost lunar + rezervă.
+14,Limită,,,,"Nu include valoarea muncii, licență Metin2, taxe necunoscute, hardware, cost de dezvoltare sau marketing suplimentar."
+<PARSED TEXT FOR SHEET: 11 / 30 TABS
+TAB NAME: Dimensionare V6>
+index,"DIMENSIONARE | Ipoteze modificabile, nu benchmark",Unnamed: 1,Unnamed: 2,Unnamed: 3,Unnamed: 4
+0,,,,,
+1,Texturi,Valoare,Unitate,Ipoteză,Sursă
+2,Număr texturi,100,buc,Scenariu sintetic,
+3,Lățime,1024,px,Scenariu sintetic,
+4,Înălțime,1024,px,Scenariu sintetic,
+5,Octeți per bloc ASTC,16,B,Bloc fix 128 biți,https://developer.android.com/guide/playcore/asset-delivery/texture-compression
+6,,,,,
+7,Format,MiB fără mipmap,MiB cu mipmap (~4/3),Observație,
+8,RGBA8,400,533.3333333333334,4 octeți/pixel,
+9,ASTC 4×4,100,133.33333333333334,16 octeți/bloc,
+10,ASTC 8×8,25,33.333333333333336,16 octeți/bloc,
+11,,,,,
+12,,,,,
+13,Trafic server,Valoare,Unitate,Ipoteză,Sursă / limită
+14,Jucători simultani medii,25,CCU,Nu vârf de trafic,
+15,Trafic ieșire mediu per jucător,10,kB/s,"Ipoteză, de măsurat",
+16,Zile/lună,30,zile,Lună modelată,
+17,Descărcări update/lună,1000,buc,Ipoteză,
+18,Dimensiune update,200,MB,Ipoteză,
+19,Trafic gameplay,648,GB/lună,"Decimal, numai egress gameplay",
+20,Trafic update,200,GB/lună,Dacă livrat prin server propriu,
+21,Total,848,GB/lună,Nu include overhead/backup/ingress,https://docs.hetzner.com/robot/general/traffic/
+22,,,,,
+23,"Nu reprezintă capacitatea serverului. CPU, memorie, tick rate, latență și overhead trebuie măsurate. PAD poate elimina traficul update din serverul jocului.",,,,
+<PARSED TEXT FOR SHEET: 12 / 30 TABS
+TAB NAME: Integritate V6>
+index,Control,Rezultat,Dovadă / limită
+0,Conservarea V5,PASS,197/197 rânduri și 137/137 surse identice cu V5 în memorie.
+1,Identificatori,PASS,223 verificări și 161 surse unice și consecutive.
+2,Intervale tabele,Remediat,"Tabelele Registru, Surse și Jurnal au fost reconstruite pe intervalele complete; append_rows folosea intervale vechi."
+3,Verificări practice joc,0,Nu s-a compilat sau rulat niciun joc; modelele de dimensionare sunt aritmetice.
+<PARSED TEXT FOR SHEET: 13 / 30 TABS
+TAB NAME: Istoric V7>
+index,ID,Stare V6,Stare V7,Rezultat V6,Rezultat V7,Dovezi V7
+0,V-222,Neverificat,Parțial,Accesul web la directoarele crates și workflows a eșuat; manifestul și arhitectura sunt accesibile.,"Arbore Git, revizie, workflow-uri, rezultate și log Ubuntu obținute. Auditul integral al conținutului și build-ul independent rămân deschise.","S186, S187, S190, S194, S195, S196"
+<PARSED TEXT FOR SHEET: 14 / 30 TABS
+TAB NAME: Paritate V7>
+index,ID test,Domeniu,Scenariu,Măsură,Criteriu propus,Verificări legate,Versiune referință,Stare,Rezultat
+0,P-01,Deplasare,"Distanță parcursă într-un interval fix; arme, mers, alergare, montură","m/s, timp, variație",≤5% diferență mediană; verifică unitățile,V-263,Nestabilită,Neexecutat,
+1,P-02,Cameră,"Orbită, zoom, obstrucție, follow, țintire și schimbare direcție","FOV, rază, timp răspuns",Praguri fixate după observație; fără copiere UI,V-264,Nestabilită,Neexecutat,
+2,P-03,Luptă,Combo pe fiecare armă și nivel de combo,"Număr lovituri, intervale ms",Număr exact; intervale ≤5%,V-246 V-247,Nestabilită,Neexecutat,
+3,P-04,Luptă,"Atac fizic normal, nivel/statistici/armă/defensă",Distribuție damage,Vector determinist exact dacă RNG fixat; altfel CI statistic,V-248 V-249,Nestabilită,Neexecutat,
+4,P-05,Luptă,"Critic, piercing, bloc, rezistență și combinații",Frecvențe și cuantile,Ordine verificată; interval de echivalență prestabilit,V-248 V-249,Nestabilită,Neexecutat,
+5,P-06,Skill,"Activare, impact, cooldown, întrerupere","ms, SP, status",Cost și condiții exacte; timing ≤5%,V-250,Nestabilită,Neexecutat,
+6,P-07,Skill,"Buff/debuff, cumul, refresh, expirare","Stare, timp, atribute",Tranziții exacte; timp ≤5%,V-251,Nestabilită,Neexecutat,
+7,P-08,AI monștri,"Aggro, urmărire, abandon, grup, respawn","Rază, timp, secvență",Stări exacte; toleranțe pe distanță/timp,V-252,Nestabilită,Neexecutat,
+8,P-09,Viață,"Regenerare HP/SP, moarte, restart, penalizare","Valori, durată, stări",Efecte deterministe exacte,V-253,Nestabilită,Neexecutat,
