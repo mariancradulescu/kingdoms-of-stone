@@ -40,6 +40,9 @@ jobs:
           test "$(git config -f .gitmodules --get submodule.Neptune.url)" = https://github.com/neptuwunium/neptune.git
           git -c protocol.file.allow=never submodule update --init Neptune
           test "$(git -C Neptune rev-parse HEAD)" = "$(git rev-parse HEAD:Neptune)"
+          test "$(git -C Neptune rev-parse HEAD)" = 7904bdf045ace2f0be0b7c0f87151a9c3fb48490
+          test "$(git rev-parse HEAD:Knit/TypeDefinitions/CurveData.cs)" = 035230288b5d10f3e4e87bc7ddeb41ebee6813bb
+          test "$(git -C Neptune rev-parse HEAD:Ceres/Root.cs)" = 57380b71146e980231254b747c474b4d00426d75
           test -f Neptune/LICENSE
           grep -F 'EUROPEAN UNION PUBLIC LICENCE' Neptune/LICENSE
           git submodule status > "$RUNNER_TEMP/evidence/submodules.txt"
@@ -66,7 +69,12 @@ jobs:
           build/gr2info "$RUNNER_TEMP/fixture.gr2" | tee "$RUNNER_TEMP/evidence/source.log"
           grep -F '6 bones' "$RUNNER_TEMP/evidence/source.log"
           grep -F '629 vertices' "$RUNNER_TEMP/evidence/source.log"
-      - name: Build and execute original converter and diagnostic tool
+      - name: Apply exact observed animation corrections in scratch source
+        run: |
+          set -euo pipefail
+          python3 "$GITHUB_WORKSPACE/experiments/gr2/adapt_knit.py" "$RUNNER_TEMP/knit"
+          git -C "$RUNNER_TEMP/knit" diff > "$RUNNER_TEMP/evidence/animation-adaptation.patch"
+      - name: Build and execute adapted existing converter and original diagnostic tool
         shell: bash
         run: |
           set -euo pipefail
