@@ -1,0 +1,5 @@
+# Two TCP peer experiment — 2026-12-10
+
+Independent branch from main 0d41e7f7d2c3db65a12f67eac3b6132a48b67735; no change to the client or movement branch. Actual localhost TCP connections carry bounded newline-delimited JSON intent. Actor is derived from a fixture-only token mapping, damage/range/cooldown from the existing combat authority, and tick from an injected server clock. Four integration tests exercise simultaneous clients, replay on a new connection, forged actor/tick/damage, malformed and oversized frames.
+
+The clock is a test fixture, and session tokens are not production authentication. Only loopback binding is implemented. No real account data, public service, encryption, global tick lifecycle, movement integration, durable session, application protocol selection, Android network test, or scalability evidence. The returned reward on an idempotent retry is the original receipt, not a new wallet credit. This transport is not chosen as the final protocol. Keep the high-level Godot ENet comparison open.
