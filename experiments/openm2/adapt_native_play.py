@@ -63,7 +63,7 @@ fn android_play(app: winit::platform::android::activity::AndroidApp) -> Result<(
                         assets.to_string_lossy().into_owned()];
     argv.extend(args);
     let parsed = Cli::try_parse_from(argv)?;
-    match parsed.command {
+    match &parsed.command {
         Command::Play(_) => {}
         _ => anyhow::bail!("only graphical play is allowed"),
     }
