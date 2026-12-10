@@ -1,0 +1,5 @@
+# Class and equipment integration — V15
+
+Five provisional archetypes now have distinct server-resolved starter skills with synthetic damage, range and cooldown; warrior has a level-3 ability. Equipping a server-owned item validates ownership, class, XP-derived level, listing state and durable command identity. Combat uses the validated class and equipment data inside its transaction; a successful marketplace sale removes the seller's equipped bonus in the same transaction. Old unclassified fixture actors retain the original two experimental skills. Existing characters receive a class-profile backfill at initialization. Six tests cover class/level gating, equipment effects, ownership, sale and rollback, all five starting skills, and replay.
+
+No final balance or reference-game parity. Items are fixture-seeded; loot, inventory slots, equipment UI, resource costs, skill trees, character stats, PvP roles, progression content and robust production migrations remain open. The duplicate class profile is a provisional projection; future class changes must enforce consistency. No network equipment endpoint or paid/public deployment.
