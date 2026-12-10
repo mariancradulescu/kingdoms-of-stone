@@ -1,0 +1,55 @@
+name: Metin2 ThinBoard source fidelity
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/ui-thinboard-fidelity.yml','experiments/items/**','research/v16/ui-thinboard-fidelity.md']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  existing-thinboard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Fetch exact independent MIT converter and preserve evidence
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/item" "$RUNNER_TEMP/evidence"
+          cd "$RUNNER_TEMP/item"
+          git init -q
+          git remote add origin https://github.com/brokuka/metin2-item-database.git
+          git fetch --depth=1 origin fbafb154a4b14d2f965693b5d53c58e2b8cf022b
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = fbafb154a4b14d2f965693b5d53c58e2b8cf022b
+          test "$(git rev-parse HEAD:LICENSE)" = 5bed10cd93834eaa2988a4185bef79b168585843
+          test "$(git rev-parse HEAD:scripts/convert-icons.mjs)" = 9261050abfa93a85fd2d3fe8f3a31386e00bc174
+          test "$(git rev-parse HEAD:scripts/build-board.mjs)" = 822c285822820ce4ea2e906f81a942624ee5d4da
+          test "$(git rev-parse HEAD:server/db/schema.ts)" = b6cbf40aa5587160099efc47a856207d866b86da
+          cp LICENSE "$RUNNER_TEMP/evidence/"
+          # Upstream ignores lockfiles; isolate only the two actual conversion dependencies.
+          printf '%s\n' '{"private":true,"type":"module","dependencies":{"sharp":"0.35.2","tga":"1.0.7"}}' > package.json
+          npm install --ignore-scripts --no-audit --no-fund
+          cp package-lock.json "$RUNNER_TEMP/evidence/"
+          node --check scripts/convert-icons.mjs
+      - name: Adapt existing nonoverlapping source placements to preserve exact bytes
+        run: |
+          set -euo pipefail
+          python3 "$GITHUB_WORKSPACE/experiments/items/preserve_thinboard.py" "$RUNNER_TEMP/item"
+          git -C "$RUNNER_TEMP/item" diff -- scripts/build-board.mjs > "$RUNNER_TEMP/evidence/assembly.patch"
+      - name: Run existing ThinBoard assembler with exact pixel readback checks
+        run: |
+          set -euo pipefail
+          node "$GITHUB_WORKSPACE/experiments/items/thinboard_fidelity.test.mjs" "$RUNNER_TEMP/item" "$RUNNER_TEMP/fixture" "$RUNNER_TEMP/evidence" | tee "$RUNNER_TEMP/evidence/tests.log"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ui-thinboard-fidelity-evidence
+          path: ${{ runner.temp }}/evidence/
+          retention-days: 7
+          if-no-files-found: warn
