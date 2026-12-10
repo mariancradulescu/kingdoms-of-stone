@@ -1,0 +1,104 @@
+name: Reuse qualification
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/reuse-qualification.yml', 'research/v15/reuse-qualification.md']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  openm2-core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Fetch pinned publicly licensed candidate without credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          mkdir "$RUNNER_TEMP/candidate"
+          cd "$RUNNER_TEMP/candidate"
+          git init -q
+          git remote add origin https://github.com/OpenM2-dev/openm2.git
+          git -c protocol.file.allow=never fetch --depth=1 origin 6f6e5710d56439c2212725105d856aef410d007b
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 6f6e5710d56439c2212725105d856aef410d007b
+          test "$(git hash-object LICENSE-MIT)" = f8e47884f6d2f7817c35bf5c6df954c903d859fd
+          test "$(git hash-object LICENSE-APACHE)" = d645695673349e3947e8e5ae42332d0ac3164cd7
+          test "$(git hash-object docs/source-policy.md)" = 8a5e81d6d642fae720cd40fcf84ad0f2891f3484
+          git ls-files > "$RUNNER_TEMP/candidate-files.txt"
+          git hash-object Cargo.lock rust-toolchain.toml Cargo.toml
+      - name: Inspect scoped test inputs and install declared Rust toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/candidate"
+          test "$(git hash-object rust-toolchain.toml)" = 35440c48c9e69d34a72a2882f2cdd7bf9ba631f3
+          test "$(git hash-object Cargo.toml)" = 2faa980513380ba493c7035d5f050df5100e1b59
+          rustup toolchain install 1.99.1 --profile minimal
+          cargo +1.99.1 --version
+          rustc +1.99.1 --version
+          cargo +1.99.1 metadata --locked --no-deps --format-version 1 > "$RUNNER_TEMP/candidate-metadata.json"
+      - name: Run existing upstream protocol, content and deterministic server-core tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/candidate"
+          cargo +1.99.1 test --locked -p m2-protocol -p m2-content -p m2-server-core 2>&1 | tee "$RUNNER_TEMP/openm2-tests.log"
+      - name: Preserve qualification results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: openm2-core-qualification
+          path: |
+            ${{ runner.temp }}/candidate-files.txt
+            ${{ runner.temp }}/candidate-metadata.json
+            ${{ runner.temp }}/openm2-tests.log
+          retention-days: 7
+          if-no-files-found: warn
+
+  qcx-server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Fetch pinned MPL-2.0 candidate without credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          mkdir "$RUNNER_TEMP/qcx"
+          cd "$RUNNER_TEMP/qcx"
+          git init -q
+          git remote add origin https://github.com/MeikelLP/quantum-core-x.git
+          git -c protocol.file.allow=never fetch --tags origin '+refs/heads/*:refs/remotes/origin/*'
+          git checkout -B main b814054847d0f0be1b78a225da807f42bd0fe40c
+          test "$(git rev-parse --is-shallow-repository)" = false
+          test "$(git rev-parse HEAD)" = b814054847d0f0be1b78a225da807f42bd0fe40c
+          test "$(git hash-object LICENSE)" = a612ad9813b006ce81d1ee438dd784da99a54007
+          test "$(git hash-object src/global.json)" = 8e1c474c084d70f4b7860788cc372cadc88a64ea
+          test "$(git hash-object src/QuantumCore.slnx)" = ec0fbcd487a997716986713f5acb7c839957d754
+          git ls-files > "$RUNNER_TEMP/qcx-files.txt"
+      - name: Install exact SDK declared by pinned source
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          dotnet-version: '11.0.100'
+      - name: Run existing upstream build and tests (no publish or deployment)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/qcx/src"
+          dotnet --info
+          test "$(dotnet --version)" = 11.0.100
+          dotnet build --verbosity minimal QuantumCore.slnx 2>&1 | tee "$RUNNER_TEMP/qcx-build.log"
+          dotnet test --no-build QuantumCore.slnx 2>&1 | tee "$RUNNER_TEMP/qcx-tests.log"
+      - name: Preserve qualification results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: qcx-server-qualification
+          path: |
+            ${{ runner.temp }}/qcx-files.txt
+            ${{ runner.temp }}/qcx-build.log
+            ${{ runner.temp }}/qcx-tests.log
+          retention-days: 7
+          if-no-files-found: warn
