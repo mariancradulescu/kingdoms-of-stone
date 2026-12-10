@@ -14,6 +14,8 @@ jobs:
         include:
           - backend: vulkan
             gpu: swiftshader
+          - backend: vulkan
+            gpu: swangle
           - backend: gl
             gpu: swangle
     runs-on: ubuntu-latest
@@ -91,13 +93,20 @@ jobs:
           adb shell getconf PAGE_SIZE | tee -a "$RUNNER_TEMP/native-evidence/device.txt"
           adb push "$RUNNER_TEMP/native-evidence/x86_64-linux-android-test" /data/local/tmp/kos-openm2-gpu
           adb shell chmod 700 /data/local/tmp/kos-openm2-gpu
+          adb logcat -c
+          set +e
           adb shell 'WGPU_BACKEND=${{ matrix.backend }} /data/local/tmp/kos-openm2-gpu --test-threads=1' 2>&1 | tee "$RUNNER_TEMP/native-evidence/android-test.log"
-          grep -E 'test result: ok\. [1-9][0-9]* passed; 0 failed' "$RUNNER_TEMP/native-evidence/android-test.log"
+          status=${PIPESTATUS[0]}
+          set -e
+          adb logcat -d > "$RUNNER_TEMP/native-evidence/logcat.log" || true
+          printf 'adb_exit=%s\n' "$status" | tee "$RUNNER_TEMP/native-evidence/exit.txt"
+          test "$status" = 0
+          grep -E 'test result: ok\. 9 passed; 0 failed' "$RUNNER_TEMP/native-evidence/android-test.log"
       - name: Preserve native execution evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: renderer-android-${{ matrix.backend }}
+          name: renderer-android-${{ matrix.backend }}-${{ matrix.gpu }}
           path: |
             ${{ runner.temp }}/native-evidence/*.txt
             ${{ runner.temp }}/native-evidence/*.log
