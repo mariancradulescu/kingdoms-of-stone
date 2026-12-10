@@ -1,0 +1,265 @@
+name: OpenM2 Android gameplay and concurrent real clients
+on:
+  push:
+    branches: [dev/v15-android-real-gameplay]
+    paths: ['.github/workflows/openm2-gameplay.yml', 'experiments/openm2/**', 'research/v15/android-gameplay.md']
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/openm2-gameplay.yml', 'experiments/openm2/android_gameplay.py', 'experiments/openm2/export_fixture.py', 'experiments/openm2/load_screen.py', 'research/v15/android-gameplay.md']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_DEV_STRIP: symbols
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Fetch pinned upstream and verify committed source
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          mkdir "$RUNNER_TEMP/openm2"
+          cd "$RUNNER_TEMP/openm2"
+          git init -q
+          git remote add origin https://github.com/OpenM2-dev/openm2.git
+          git fetch --depth=1 origin 6f6e5710d56439c2212725105d856aef410d007b
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 6f6e5710d56439c2212725105d856aef410d007b
+          test "$(git hash-object LICENSE-MIT)" = f8e47884f6d2f7817c35bf5c6df954c903d859fd
+          test "$(git hash-object docs/source-policy.md)" = 8a5e81d6d642fae720cd40fcf84ad0f2891f3484
+          rustup toolchain install 1.99.1 --profile minimal
+      - name: Compile original server and client and export exact upstream test world
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config libvulkan1 mesa-vulkan-drivers
+          cd "$RUNNER_TEMP/openm2"
+          for file in crates/m2-cli/tests/own_server.rs crates/m2-server/src/store/file.rs; do
+            test "$(git hash-object "$file")" = "$(git rev-parse "HEAD:$file")"
+          done
+          python3 "$GITHUB_WORKSPACE/experiments/openm2/export_fixture.py" "$PWD"
+          cargo +1.99.1 build --locked -p m2-server -p m2-cli --bin openm2-server --bin openm2
+          mkdir "$RUNNER_TEMP/host-bundle"
+          dest="$RUNNER_TEMP/host-bundle"
+          cargo +1.99.1 run --locked -p m2-server --example kos_fixture -- "$dest/content"
+          cp target/debug/openm2 target/debug/openm2-server "$dest/"
+          "$dest/openm2-server" content check "$dest/content"
+          cp LICENSE-MIT LICENSE-APACHE "$dest/"
+          (cd "$dest"; tar -cf host.tar openm2 openm2-server content LICENSE-MIT LICENSE-APACHE; sha256sum host.tar > SHA256SUMS; rm openm2 openm2-server LICENSE-MIT LICENSE-APACHE; rm -r content)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: openm2-host-fixture
+          path: ${{ runner.temp }}/host-bundle/
+          retention-days: 7
+          if-no-files-found: warn
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_DEV_STRIP: symbols
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 8506dac614576aaab04ef37b50fb24aa5fe1362c
+          persist-credentials: false
+      - name: Fetch pinned upstream and verify committed source
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          mkdir "$RUNNER_TEMP/openm2"
+          cd "$RUNNER_TEMP/openm2"
+          git init -q
+          git remote add origin https://github.com/OpenM2-dev/openm2.git
+          git fetch --depth=1 origin 6f6e5710d56439c2212725105d856aef410d007b
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 6f6e5710d56439c2212725105d856aef410d007b
+          test "$(git hash-object LICENSE-MIT)" = f8e47884f6d2f7817c35bf5c6df954c903d859fd
+          test "$(git hash-object docs/source-policy.md)" = 8a5e81d6d642fae720cd40fcf84ad0f2891f3484
+          rustup toolchain install 1.99.1 --profile minimal
+      - name: Fetch exact verified clipboard backend and apply previously qualified adapter
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          cd "$RUNNER_TEMP"
+          git init -q clipawl
+          cd clipawl
+          git remote add origin https://github.com/mlm-games/clipawl.git
+          git fetch --depth=1 origin 110e82c3d178b1c80a2d312fb85ce4995216bc94
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 110e82c3d178b1c80a2d312fb85ce4995216bc94
+          test "$(git hash-object LICENSE-MIT)" = eca88b4c689de6aedfd27f39ce4c1975038d8797
+          cd "$RUNNER_TEMP/openm2"
+          python3 "$GITHUB_WORKSPACE/experiments/openm2/adapt_clipboard.py" "$PWD" "$RUNNER_TEMP/clipawl"
+          mkdir "$RUNNER_TEMP/android-bundle"
+          cargo +1.99.1 metadata --filter-platform x86_64-linux-android --format-version 1 > "$RUNNER_TEMP/android-bundle/metadata.json"
+          git diff -- Cargo.lock > "$RUNNER_TEMP/android-bundle/lock.patch"
+          rustup target add --toolchain 1.99.1 x86_64-linux-android
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;28.0.13004108"
+      - name: Link original Android client executable at API26 required by AAudio
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/openm2"
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.0.13004108"
+          bin="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$bin/x86_64-linux-android26-clang"
+          export CC_x86_64_linux_android="$bin/x86_64-linux-android26-clang"
+          export CXX_x86_64_linux_android="$bin/x86_64-linux-android26-clang++"
+          export AR_x86_64_linux_android="$bin/llvm-ar"
+          test -f "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/x86_64-linux-android/26/libaaudio.so"
+          cargo +1.99.1 build --locked --target x86_64-linux-android -p m2-cli --bin openm2 --features winit/android-native-activity 2>&1 | tee "$RUNNER_TEMP/android-bundle/build.log"
+          dest="$RUNNER_TEMP/android-bundle"
+          cp target/x86_64-linux-android/debug/openm2 "$dest/openm2"
+          "$bin/llvm-readelf" -h -l -d "$dest/openm2" > "$dest/elf.txt"
+          python3 -c 'import sys; p=[int(l.split()[-1],16) for l in open(sys.argv[1]) if l.lstrip().startswith("LOAD ")]; assert p and all(x>=16384 for x in p),p' "$dest/elf.txt"
+          if grep -F 'libc++_shared.so' "$dest/elf.txt"; then cp "$bin/../sysroot/usr/lib/x86_64-linux-android/libc++_shared.so" "$dest/"; fi
+          cp LICENSE-MIT LICENSE-APACHE "$dest/"
+          cp "$RUNNER_TEMP/clipawl/LICENSE-MIT" "$dest/CLIPAWL-LICENSE-MIT"
+          (cd "$dest"; sha256sum openm2 > SHA256SUMS; if test -f libc++_shared.so; then sha256sum libc++_shared.so >> SHA256SUMS; fi)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: openm2-android-bot
+          path: ${{ runner.temp }}/android-bundle/
+          retention-days: 7
+          if-no-files-found: warn
+
+  android-gameplay:
+    needs: [host, android]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Download host bundle from this run and verify exact digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/host"
+          gh run download "$GITHUB_RUN_ID" --name openm2-host-fixture --dir "$RUNNER_TEMP/host"
+          cd "$RUNNER_TEMP/host"
+          sha256sum -c SHA256SUMS
+          tar -xf host.tar
+          test -x openm2 && test -x openm2-server
+      - name: Read back verified Android binary
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/android" "$RUNNER_TEMP/native-evidence"
+          gh run download "$GITHUB_RUN_ID" --name openm2-android-bot --dir "$RUNNER_TEMP/android"
+          (cd "$RUNNER_TEMP/android"; sha256sum -c SHA256SUMS)
+      - name: Boot verified Android emulator procedure
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:?}"
+          export PATH="$sdk/platform-tools:$sdk/emulator:$sdk/cmdline-tools/latest/bin:$PATH"
+          test -e /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          sdkmanager --install "emulator" "system-images;android-35;google_apis;x86_64"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/native-android-user"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/native-avd"
+          mkdir -p "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME"
+          printf 'no\n' | avdmanager create avd --force --name kos_native --package "system-images;android-35;google_apis;x86_64" --path "$ANDROID_AVD_HOME/kos_native.avd"
+          emulator -list-avds | grep -Fx kos_native
+          nohup emulator -avd kos_native -no-window -no-audio -no-snapshot -no-boot-anim -gpu swangle > "$RUNNER_TEMP/native-evidence/emulator.log" 2>&1 &
+          emu_pid=$!
+          trap 'tail -100 "$RUNNER_TEMP/native-evidence/emulator.log" || true' ERR
+          for i in $(seq 1 90); do
+            kill -0 "$emu_pid"
+            if adb devices | grep -Eq '^emulator-[0-9]+[[:space:]]+device$'; then break; fi
+            sleep 2
+          done
+          adb devices | grep -E '^emulator-[0-9]+[[:space:]]+device$'
+          for i in $(seq 1 90); do
+            if [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; then break; fi
+            sleep 2
+          done
+          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+      - name: Run existing native Android client against actual persistent server
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libasound2t64 libvulkan1
+          adb push "$RUNNER_TEMP/android/openm2" /data/local/tmp/kos-openm2
+          adb shell chmod 700 /data/local/tmp/kos-openm2
+          if test -f "$RUNNER_TEMP/android/libc++_shared.so"; then adb push "$RUNNER_TEMP/android/libc++_shared.so" /data/local/tmp/; fi
+          adb shell 'LD_LIBRARY_PATH=/data/local/tmp /data/local/tmp/kos-openm2 --help'
+          trap 'adb logcat -d > "$RUNNER_TEMP/native-evidence/logcat.log" || true' EXIT
+          python3 "$GITHUB_WORKSPACE/experiments/openm2/android_gameplay.py" "$RUNNER_TEMP/host" "$RUNNER_TEMP/native-evidence"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: android-gameplay-evidence
+          path: ${{ runner.temp }}/native-evidence/
+          retention-days: 7
+          if-no-files-found: warn
+
+  concurrent-clients:
+    needs: host
+    strategy:
+      fail-fast: false
+      matrix:
+        players: [10, 50, 100]
+        topology: [distributed-loopback]
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Download host bundle from this run and verify exact digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/host"
+          gh run download "$GITHUB_RUN_ID" --name openm2-host-fixture --dir "$RUNNER_TEMP/host"
+          cd "$RUNNER_TEMP/host"
+          sha256sum -c SHA256SUMS
+          tar -xf host.tar
+          test -x openm2 && test -x openm2-server
+      - name: Screen actual concurrent clients and record measured entry times, traffic and memory
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libasound2t64 libvulkan1
+          python3 "$GITHUB_WORKSPACE/experiments/openm2/load_screen.py" "$RUNNER_TEMP/host" "$RUNNER_TEMP/load-evidence" "${{ matrix.players }}" "${{ matrix.topology }}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: load-screen-${{ matrix.players }}
+          path: ${{ runner.temp }}/load-evidence/
+          retention-days: 7
+          if-no-files-found: warn
+
