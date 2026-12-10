@@ -1,0 +1,91 @@
+name: Metin2-specific existing tools qualification
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/metin2-specific-reuse.yml', 'research/v16/metin2-port-audit.md', 'docs/REFERENCE_FIDELITY.md']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  existing-importer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Fetch and verify exact licensed OpenM2 code only
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          mkdir "$RUNNER_TEMP/openm2"
+          cd "$RUNNER_TEMP/openm2"
+          git init -q
+          git remote add origin https://github.com/OpenM2-dev/openm2.git
+          git fetch --depth=1 origin 6f6e5710d56439c2212725105d856aef410d007b
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 6f6e5710d56439c2212725105d856aef410d007b
+          test "$(git rev-parse HEAD:LICENSE-MIT)" = f8e47884f6d2f7817c35bf5c6df954c903d859fd
+          test "$(git rev-parse HEAD:LICENSE-APACHE)" = d645695673349e3947e8e5ae42332d0ac3164cd7
+          test "$(git rev-parse HEAD:docs/source-policy.md)" = 8a5e81d6d642fae720cd40fcf84ad0f2891f3484
+          test "$(git rev-parse HEAD:crates/m2-cli/src/assets.rs)" = 99ab768dad4b48ad2a6275b105e921275a2ff1c8
+          rustup toolchain install 1.99.1 --profile minimal
+      - name: Run existing game-format and asset-reader tests; preserve no-assets gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/openm2"
+          cargo +1.99.1 test --locked -p m2-formats -p m2-assets 2>&1 | tee "$RUNNER_TEMP/importer-tests.log"
+          cargo +1.99.1 run --locked -p xtask -- no-assets 2>&1 | tee -a "$RUNNER_TEMP/importer-tests.log"
+      - name: Preserve authentic result
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: metin2-importer-tests
+          path: ${{ runner.temp }}/importer-tests.log
+          if-no-files-found: warn
+          retention-days: 7
+  existing-webclient-kit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.13'
+      - name: Fetch only independently licensed kit; no game source or packs
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          mkdir "$RUNNER_TEMP/webkit"
+          cd "$RUNNER_TEMP/webkit"
+          git init -q
+          git remote add origin https://github.com/nairoad/Metin2-WebClient.git
+          git fetch --depth=1 origin 01364c9553d6267869b969eb95f97f781fb35c2c
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 01364c9553d6267869b969eb95f97f781fb35c2c
+          test "$(git rev-parse HEAD:LICENSE)" = 9efa6fbc962836e243e20f7f23db062e2c077d28
+          test "$(git rev-parse HEAD:NOTICE)" = eec3c81f890cf6d15c9ab3525e7ad7c9be374b19
+          test "$(git rev-parse HEAD:.github/workflows/tests.yml)" = 55f490e991714b98b9f781c78a957bf8fee33589
+      - name: Repeat existing upstream tests on isolated local fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/webkit"
+          node --version
+          python --version
+          (cd bridge; npm ci; npm test) 2>&1 | tee "$RUNNER_TEMP/webkit-tests.log"
+          node compat/tests/runtime_options_test.js 2>&1 | tee -a "$RUNNER_TEMP/webkit-tests.log"
+          for f in compat/runtime.js site/*.js bridge/src/*.js tools/browser/*.js; do
+            node --check "$f"
+          done
+          python -m compileall -q tools webclient.py
+      - name: Preserve authentic result
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: metin2-webclient-kit-tests
+          path: ${{ runner.temp }}/webkit-tests.log
+          if-no-files-found: warn
+          retention-days: 7
