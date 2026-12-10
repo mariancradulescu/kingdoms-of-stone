@@ -1,0 +1,7 @@
+# Group experience continuity (V14 P14-07/08) — 2026-12-10
+
+Reference documentation checked: https://en-wiki.metin2.gameforge.com/index.php?stable=1&title=Experience (Group section) describes equal and level-proportional allocation, individual item bonuses, group bonus by size and a cohesion effect. https://en-wiki.metin2.gameforge.com/index.php/Leadership describes proximity-dependent roles and reflection. These sources document mechanics but do not establish the live client rounding, eligibility radius, exact multiplication order or reconnect behavior in a controlled trial. P14-07/08 remain open for reference parity.
+
+KOS independent executable allocation experiment: integer base pool, equal or proportional weights, eligibility supplied from trusted context, deterministic largest-remainder tie break by character ID, individual bonus credited separately. These are provisional original choices, not claimed reference values. Five tests address input validity, weighting, eligibility, bonus isolation, deterministic order and conservation across many pools. No party persistence, map or distance eligibility, actual EXP/level update, kill-event replay protection or production content added yet.
+
+Next: define trusted party membership snapshot at kill, map/proximity rules, durable transaction across XP recipients, progression curve and class kit. Preserve existing reference registry; no new claim of current build parity.
