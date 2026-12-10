@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import assert from "node:assert/strict";
 import {spawnSync} from "node:child_process";
+import {createRequire} from "node:module";
 import {preflight} from "./icon_preflight.mjs";
 const upstream=path.resolve(process.argv[2]),root=path.resolve(process.argv[3]),out=path.resolve(process.argv[4]);
 fs.mkdirSync(root,{recursive:true});fs.mkdirSync(out,{recursive:true});
@@ -23,7 +24,7 @@ check("exact source path",()=>assert.equal(manifest[0].path.replaceAll("\\","/")
 const result=spawnSync(process.execPath,[path.join(upstream,"scripts/convert-icons.mjs"),pack],{cwd:upstream,env:{...process.env,M2_ITEM_LIST:list},encoding:"utf8"});
 fs.writeFileSync(path.join(out,"converter.log"),(result.stdout??"")+(result.stderr??""));
 check("actual upstream converter successful",()=>{assert.equal(result.status,0);assert.match(result.stdout,/done: 1 ok, 0 no-file, 0 failed/)});
-const sharp=(await import(path.join(upstream,"node_modules/sharp/lib/index.js"))).default;
+const sharp=createRequire(path.join(upstream,"package.json"))("sharp");
 const image=await sharp(path.join(upstream,"public/icons/items/fixture.webp")).raw().ensureAlpha().toBuffer({resolveWithObject:true});
 check("lossless pixel and alpha preservation",()=>{assert.equal(image.info.width,2);assert.equal(image.info.height,2);assert.deepEqual(image.data,rgba)});
 const dup=path.join(pack,"patch/icon/item");
