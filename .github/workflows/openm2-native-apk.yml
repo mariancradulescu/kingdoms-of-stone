@@ -111,28 +111,30 @@ jobs:
             sleep 2
           done
           test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+      - name: Install host screenshot inspection dependency
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends python3-pil
       - name: Install native APK, prove rendered pixels, touch and lifecycle
         shell: bash
         run: |
           set -euo pipefail
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
           evidence="$RUNNER_TEMP/native-evidence"
+          trap 'adb logcat -d > "$evidence/logcat.log" || true' EXIT
+          /usr/bin/python3 -c 'from PIL import Image'
           adb shell input keyevent 82
           adb shell settings put secure immersive_mode_confirmations confirmed
           adb install "$evidence/kos-native-probe.apk"
           adb logcat -c
           adb shell am start -n org.kos.nativeprobe/android.app.NativeActivity
-          python3 -c 'from PIL import Image'
           capture() {
             local name="$1" color="$2"
             for i in $(seq 1 30); do
               adb exec-out screencap -p > "$evidence/$name.png"
-              if python3 "$GITHUB_WORKSPACE/experiments/openm2/native_activity/check_pixels.py" "$evidence/$name.png" "$color"; then return 0; fi
+              if /usr/bin/python3 "$GITHUB_WORKSPACE/experiments/openm2/native_activity/check_pixels.py" "$evidence/$name.png" "$color"; then return 0; fi
               sleep 2
             done
             return 1
           }
-          trap 'adb logcat -d > "$evidence/logcat.log" || true' EXIT
           capture before blue
           read -r w h < <(python3 -c 'import struct,sys; print(*struct.unpack(">II",open(sys.argv[1],"rb").read(24)[16:24]))' "$evidence/before.png")
           adb shell input tap "$((w/4))" "$((h/2))"
