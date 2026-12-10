@@ -1,0 +1,112 @@
+name: Existing graphical gameplay on Linux and Android
+on:
+  push:
+    branches: [dev/v15-licensed-asset-qualification]
+    paths: ['.github/workflows/openm2-graphical-session.yml', 'experiments/openm2/visual_*.py', 'experiments/openm2/fetch_cc0_mirror.py']
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/openm2-graphical-session.yml', 'experiments/openm2/visual_*.py', 'experiments/openm2/fetch_cc0_mirror.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  graphical-play:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [linux, android]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Recover actual successful host and Android builds with digest readback
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/host" "$RUNNER_TEMP/android" "$RUNNER_TEMP/native-evidence"
+          cd "$RUNNER_TEMP/host"
+          gh api "repos/$GH_REPO/actions/artifacts/16435935074/zip" > bundle.zip
+          echo "76445069e2d02bda54e05efbcace02ae50e4f27206303cf38a9ffe99e87b10a1  bundle.zip" | sha256sum -c
+          unzip -q bundle.zip
+          sha256sum -c SHA256SUMS
+          tar -xf host.tar
+          test -x openm2 && test -x openm2-server
+          cd "$RUNNER_TEMP/android"
+          gh api "repos/$GH_REPO/actions/artifacts/16433548617/zip" > bundle.zip
+          echo "80da730a25dd6083818a5028dfe3069103311c29558a2836e9f4e315d962683f  bundle.zip" | sha256sum -c
+          unzip -q bundle.zip
+          sha256sum -c SHA256SUMS
+      - name: Prepare existing licensed visual fixture and validate with original asset checker
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libasound2t64 libvulkan1 libegl1 libgl1 mesa-vulkan-drivers libgl1-mesa-dri xvfb xauth python3-pil
+          python3 "$GITHUB_WORKSPACE/experiments/openm2/fetch_cc0_mirror.py" "$RUNNER_TEMP/kenney.zip" "$RUNNER_TEMP/native-evidence"
+          /usr/bin/python3 "$GITHUB_WORKSPACE/experiments/openm2/visual_fixture.py" "$RUNNER_TEMP/kenney.zip" "$RUNNER_TEMP/host/content" "$RUNNER_TEMP/assets"
+          "$RUNNER_TEMP/host/openm2" assets check "$RUNNER_TEMP/assets" 2>&1 | tee "$RUNNER_TEMP/native-evidence/assets-check.log"
+          cp "$RUNNER_TEMP/assets/SOURCE-LICENSE.txt" "$RUNNER_TEMP/native-evidence/"
+      - name: Boot verified Android emulator procedure
+        if: matrix.mode == 'android'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:?}"
+          export PATH="$sdk/platform-tools:$sdk/emulator:$sdk/cmdline-tools/latest/bin:$PATH"
+          test -e /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          sdkmanager --install "emulator" "system-images;android-35;google_apis;x86_64"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/native-android-user"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/native-avd"
+          mkdir -p "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME"
+          printf 'no\n' | avdmanager create avd --force --name kos_native --package "system-images;android-35;google_apis;x86_64" --path "$ANDROID_AVD_HOME/kos_native.avd"
+          emulator -list-avds | grep -Fx kos_native
+          nohup emulator -avd kos_native -no-window -no-audio -no-snapshot -no-boot-anim -gpu swangle > "$RUNNER_TEMP/native-evidence/emulator.log" 2>&1 &
+          emu_pid=$!
+          trap 'tail -100 "$RUNNER_TEMP/native-evidence/emulator.log" || true' ERR
+          for i in $(seq 1 90); do
+            kill -0 "$emu_pid"
+            if adb devices | grep -Eq '^emulator-[0-9]+[[:space:]]+device$'; then break; fi
+            sleep 2
+          done
+          adb devices | grep -E '^emulator-[0-9]+[[:space:]]+device$'
+          for i in $(seq 1 90); do
+            if [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; then break; fi
+            sleep 2
+          done
+          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+      - name: Install existing linked Android client executable
+        if: matrix.mode == 'android'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          adb push "$RUNNER_TEMP/android/openm2" /data/local/tmp/kos-openm2
+          adb shell chmod 700 /data/local/tmp/kos-openm2
+          if test -f "$RUNNER_TEMP/android/libc++_shared.so"; then adb push "$RUNNER_TEMP/android/libc++_shared.so" /data/local/tmp/; fi
+          adb shell 'LD_LIBRARY_PATH=/data/local/tmp /data/local/tmp/kos-openm2 --help'
+      - name: Exercise actual graphical play, character selection, inventory and movement
+        shell: bash
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          if [ "$MODE" = android ]; then
+            trap 'adb logcat -d > "$RUNNER_TEMP/native-evidence/logcat.log" || true' EXIT
+            adb logcat -c
+          fi
+          xvfb-run -a /usr/bin/python3 "$GITHUB_WORKSPACE/experiments/openm2/visual_session.py" "$RUNNER_TEMP/host" "$RUNNER_TEMP/assets" "$RUNNER_TEMP/native-evidence" "$MODE"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: graphical-session-${{ matrix.mode }}
+          path: ${{ runner.temp }}/native-evidence/
+          retention-days: 7
+          if-no-files-found: warn
