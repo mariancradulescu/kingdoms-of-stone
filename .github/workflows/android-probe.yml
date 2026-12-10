@@ -1,0 +1,80 @@
+name: Android candidate export
+on:
+  pull_request:
+    branches: [main]
+    paths: ['experiments/godot/**', '.github/workflows/android-probe.yml']
+  push:
+    branches: [main]
+    paths: ['experiments/godot/**', '.github/workflows/android-probe.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  debug-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Fetch and verify matching official engine and templates
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=4.7.2-stable
+          curl -fsSL --retry 2 "https://api.github.com/repos/godotengine/godot-builds/releases/tags/$tag" -o "$RUNNER_TEMP/release.json"
+          for asset in Godot_v4.7.2-stable_linux.x86_64.zip Godot_v4.7.2-stable_export_templates.tpz; do
+            digest=$(jq -er --arg asset "$asset" '.assets[] | select(.name == $asset) | .digest | select(test("^sha256:[0-9a-f]{64}$"))' "$RUNNER_TEMP/release.json")
+            curl -fsSL --retry 2 "https://github.com/godotengine/godot-builds/releases/download/$tag/$asset" -o "$RUNNER_TEMP/$asset"
+            printf '%s  %s\n' "${digest#sha256:}" "$RUNNER_TEMP/$asset" | sha256sum --check
+          done
+          unzip -q "$RUNNER_TEMP/Godot_v4.7.2-stable_linux.x86_64.zip" -d "$RUNNER_TEMP/godot"
+          exe="$RUNNER_TEMP/godot/Godot_v4.7.2-stable_linux.x86_64"
+          chmod +x "$exe"
+          "$exe" --version | tee "$RUNNER_TEMP/version"
+          grep -E '^4\.7\.2\.stable' "$RUNNER_TEMP/version"
+          dest="$HOME/.local/share/godot/export_templates/4.7.2.stable"
+          mkdir -p "$dest"
+          unzip -j "$RUNNER_TEMP/Godot_v4.7.2-stable_export_templates.tpz" 'templates/android_debug.apk' 'templates/android_release.apk' -d "$dest"
+      - name: Configure isolated Android debug toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:?}"
+          java_home="${JAVA_HOME_17_X64:?}"
+          "$java_home/bin/java" -version
+          test -d "$sdk/platform-tools"
+          if ! test -x "$sdk/build-tools/35.0.1/apksigner"; then
+            "$sdk/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk" "build-tools;35.0.1" "platforms;android-35"
+          fi
+          mkdir -p "$HOME/.config/godot" "$RUNNER_TEMP/kos-apk"
+          key="$RUNNER_TEMP/kos-debug.keystore"
+          "$java_home/bin/keytool" -genkeypair -keystore "$key" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 365 -dname "CN=KOS CI Debug"
+          printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "%s"\nexport/android/debug_keystore = "%s"\nexport/android/debug_keystore_user = "androiddebugkey"\nexport/android/debug_keystore_pass = "android"\n' "$sdk" "$java_home" "$key" > "$HOME/.config/godot/editor_settings-4.7.tres"
+          echo "GODOT_ANDROID_KEYSTORE_DEBUG_PATH=$key" >> "$GITHUB_ENV"
+          echo "GODOT_ANDROID_KEYSTORE_DEBUG_USER=androiddebugkey" >> "$GITHUB_ENV"
+          echo "GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=android" >> "$GITHUB_ENV"
+      - name: Export and inspect debug APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          exe="$RUNNER_TEMP/godot/Godot_v4.7.2-stable_linux.x86_64"
+          apk="$RUNNER_TEMP/kos-apk/kos-probe.apk"
+          "$exe" --headless --path experiments/godot --editor --import --quit 2>&1 | tee "$RUNNER_TEMP/import.log"
+          "$exe" --headless --path experiments/godot --export-debug "Android Probe" "$apk" 2>&1 | tee "$RUNNER_TEMP/export.log"
+          test -s "$apk"
+          tools="$ANDROID_HOME/build-tools/35.0.1"
+          "$tools/apksigner" verify --verbose --print-certs "$apk"
+          "$tools/aapt" dump badging "$apk" | tee "$RUNNER_TEMP/kos-apk/badging.txt"
+          grep -F "package: name='org.kos.prototype'" "$RUNNER_TEMP/kos-apk/badging.txt"
+          grep -F "android.permission.INTERNET" "$RUNNER_TEMP/kos-apk/badging.txt"
+          unzip -Z1 "$apk" | grep -E '^lib/arm64-v8a/.*\.so$' > "$RUNNER_TEMP/kos-apk/arm64.txt"
+          unzip -Z1 "$apk" | grep -E '^lib/x86_64/.*\.so$' > "$RUNNER_TEMP/kos-apk/x86_64.txt"
+          "$tools/zipalign" -c -P 16 4 "$apk"
+          (cd "$RUNNER_TEMP/kos-apk"; sha256sum kos-probe.apk > SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: kos-android-debug-probe
+          path: ${{ runner.temp }}/kos-apk/
+          retention-days: 7
+          if-no-files-found: error
