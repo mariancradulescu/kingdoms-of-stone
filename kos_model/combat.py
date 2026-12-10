@@ -5,6 +5,7 @@ Client intent supplies only command ID, target ID and skill ID.
 """
 from .encounter import initialize
 from .progression import initialize_progression, grant_stone_experience
+from .loadouts import CLASS_SKILLS, initialize_loadouts, resolve_skill
 
 MAX_BALANCE = 10**12
 SKILLS = {"strike": (25, 3000, 5), "bolt": (15, 8000, 8)}
@@ -33,6 +34,7 @@ def initialize_combat(db):
     initialize(db)
     db.executescript(SCHEMA)
     initialize_progression(db)
+    initialize_loadouts(db)
 
 
 def attack(db, actor, command, target, skill, tick):
@@ -40,9 +42,8 @@ def attack(db, actor, command, target, skill, tick):
     if not all(isinstance(s, str) and 0 < len(s) <= 128
                for s in (actor, command, target, skill)):
         raise ValueError("invalid identifiers")
-    if skill not in SKILLS or type(tick) is not int or not 0 <= tick <= 2**63-10:
+    if (skill not in SKILLS and skill not in CLASS_SKILLS) or type(tick) is not int or not 0 <= tick <= 2**63-10:
         raise ValueError("invalid skill or server tick")
-    damage, radius, cooldown = SKILLS[skill]
     db.execute("BEGIN IMMEDIATE")
     try:
         prior = db.execute(
@@ -61,6 +62,7 @@ def attack(db, actor, command, target, skill, tick):
                 "JOIN stones s ON s.id=t.id WHERE t.id=?", (target,)).fetchone()
             if player is None or stone is None:
                 raise ValueError("unknown actor or target")
+            damage,radius,cooldown = resolve_skill(db,actor,skill,SKILLS)
             x,z,next_tick,balance = player
             tx,tz,hp,bounty = stone
             if hp <= 0 or tick < next_tick or (x-tx)**2+(z-tz)**2 > radius**2:
