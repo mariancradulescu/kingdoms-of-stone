@@ -45,6 +45,8 @@ def initialize_loadouts(db):
     from .market import initialize_market
     initialize_market(db)
     db.executescript(SCHEMA)
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='characters'").fetchone():
+        db.execute("INSERT OR IGNORE INTO actor_classes SELECT id,archetype FROM characters")
 
 
 def resolve_skill(db,actor,skill,base_skills):
