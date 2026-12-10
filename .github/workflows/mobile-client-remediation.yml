@@ -1,0 +1,91 @@
+name: Mobile client remediation and license inventory
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/mobile-client-remediation.yml', 'research/v15/mobile-client-remediation.md']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  cli-feature:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Fetch pinned source and configure Android toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          mkdir "$RUNNER_TEMP/openm2"
+          cd "$RUNNER_TEMP/openm2"
+          git init -q
+          git remote add origin https://github.com/OpenM2-dev/openm2.git
+          git fetch --depth=1 origin 6f6e5710d56439c2212725105d856aef410d007b
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 6f6e5710d56439c2212725105d856aef410d007b
+          test "$(git hash-object LICENSE-MIT)" = f8e47884f6d2f7817c35bf5c6df954c903d859fd
+          rustup toolchain install 1.99.1 --profile minimal
+          rustup target add --toolchain 1.99.1 aarch64-linux-android
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;28.0.13004108"
+      - name: Test documented Winit Android NativeActivity feature
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/openm2"
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.0.13004108"
+          bin="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$bin/aarch64-linux-android24-clang"
+          export CC_aarch64_linux_android="$bin/aarch64-linux-android24-clang"
+          export CXX_aarch64_linux_android="$bin/aarch64-linux-android24-clang++"
+          export AR_aarch64_linux_android="$bin/llvm-ar"
+          cargo +1.99.1 tree --locked --target aarch64-linux-android -p m2-cli --features winit/android-native-activity > "$RUNNER_TEMP/cli-feature-tree.txt"
+          cargo +1.99.1 check --locked --target aarch64-linux-android -p m2-cli --features winit/android-native-activity 2>&1 | tee "$RUNNER_TEMP/cli-feature-check.log"
+      - name: Preserve exact diagnostics
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: cli-feature-evidence
+          path: |
+            ${{ runner.temp }}/cli-feature-tree.txt
+            ${{ runner.temp }}/cli-feature-check.log
+          retention-days: 7
+          if-no-files-found: warn
+  mobile-license-inventory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Fetch pinned source and configure Android toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          mkdir "$RUNNER_TEMP/openm2"
+          cd "$RUNNER_TEMP/openm2"
+          git init -q
+          git remote add origin https://github.com/OpenM2-dev/openm2.git
+          git fetch --depth=1 origin 6f6e5710d56439c2212725105d856aef410d007b
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 6f6e5710d56439c2212725105d856aef410d007b
+          test "$(git hash-object LICENSE-MIT)" = f8e47884f6d2f7817c35bf5c6df954c903d859fd
+          rustup toolchain install 1.99.1 --profile minimal
+          rustup target add --toolchain 1.99.1 aarch64-linux-android
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;28.0.13004108"
+      - name: Generate exact mobile-target dependency and declared-license inventories
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/openm2"
+          mkdir "$RUNNER_TEMP/mobile-inventory"
+          for target in aarch64-linux-android x86_64-linux-android; do
+            cargo +1.99.1 metadata --locked --filter-platform "$target" --format-version 1 > "$RUNNER_TEMP/mobile-inventory/$target-metadata.json"
+            cargo +1.99.1 tree --locked --target "$target" -p m2-core -p m2-net -p m2-render -p m2-ui -p m2-audio -p m2-assets --prefix none --format '{p} | {l}' > "$RUNNER_TEMP/mobile-inventory/$target-licenses.txt"
+          done
+          git diff --exit-code
+      - name: Preserve inventory for per-dependency review
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mobile-dependency-license-inventory
+          path: ${{ runner.temp }}/mobile-inventory/
+          retention-days: 7
+          if-no-files-found: warn
