@@ -136,6 +136,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          command -v adb
+          adb devices
           adb install "$RUNNER_TEMP/kos-device/kos-probe.apk"
           adb logcat -c
           adb shell monkey -p org.kos.prototype -c android.intent.category.LAUNCHER 1
