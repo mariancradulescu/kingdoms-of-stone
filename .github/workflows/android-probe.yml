@@ -114,7 +114,7 @@ jobs:
           printf 'no\n' | avdmanager create avd --force --name kos_probe --package "system-images;android-35;google_apis;x86_64" --path "$ANDROID_AVD_HOME/kos_probe.avd"
           test -s "$ANDROID_AVD_HOME/kos_probe.ini"
           emulator -list-avds | grep -Fx kos_probe
-          nohup emulator -avd kos_probe -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader > "$RUNNER_TEMP/kos-device/emulator.log" 2>&1 &
+          nohup emulator -avd kos_probe -no-window -no-audio -no-snapshot -no-boot-anim -gpu swangle > "$RUNNER_TEMP/kos-device/emulator.log" 2>&1 &
           emu_pid=$!
           trap 'tail -100 "$RUNNER_TEMP/kos-device/emulator.log" || true' ERR
           for i in $(seq 1 90); do
