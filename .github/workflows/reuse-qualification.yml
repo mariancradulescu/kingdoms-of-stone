@@ -70,8 +70,9 @@ jobs:
           cd "$RUNNER_TEMP/qcx"
           git init -q
           git remote add origin https://github.com/MeikelLP/quantum-core-x.git
-          git -c protocol.file.allow=never fetch --depth=1 origin b814054847d0f0be1b78a225da807f42bd0fe40c
-          git checkout --detach FETCH_HEAD
+          git -c protocol.file.allow=never fetch --tags origin '+refs/heads/*:refs/remotes/origin/*'
+          git checkout -B main b814054847d0f0be1b78a225da807f42bd0fe40c
+          test "$(git rev-parse --is-shallow-repository)" = false
           test "$(git rev-parse HEAD)" = b814054847d0f0be1b78a225da807f42bd0fe40c
           test "$(git hash-object LICENSE)" = a612ad9813b006ce81d1ee438dd784da99a54007
           test "$(git hash-object src/global.json)" = 8e1c474c084d70f4b7860788cc372cadc88a64ea
