@@ -25,7 +25,7 @@ jobs:
           test "$(git rev-parse HEAD)" = 6f6e5710d56439c2212725105d856aef410d007b
           test "$(git hash-object LICENSE-MIT)" = f8e47884f6d2f7817c35bf5c6df954c903d859fd
           test "$(git hash-object LICENSE-APACHE)" = d645695673349e3947e8e5ae42332d0ac3164cd7
-          git hash-object docs/source-policy.md
+          test "$(git hash-object docs/source-policy.md)" = 8a5e81d6d642fae720cd40fcf84ad0f2891f3484
           git ls-files > "$RUNNER_TEMP/candidate-files.txt"
           git hash-object Cargo.lock rust-toolchain.toml Cargo.toml
       - name: Inspect scoped test inputs and install declared Rust toolchain
