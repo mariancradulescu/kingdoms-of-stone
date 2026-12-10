@@ -32,11 +32,11 @@ jobs:
           sha256sum -c SHA256SUMS
           tar -xf host.tar
           test -x openm2
-      - name: Obtain official CC0 archive and preserve its actual SHA256
+      - name: Obtain pinned licensed CC0 mirror after official archive returned HTTP403
         shell: bash
         run: |
           set -euo pipefail
-          curl --fail --location --retry 2 --max-time 120 'https://kenney.nl/media/pages/assets/mini-dungeon/6cd72dc849-1785314274/kenney_mini-dungeon.zip' -o "$RUNNER_TEMP/kenney.zip"
+          python3 "$GITHUB_WORKSPACE/experiments/openm2/fetch_cc0_mirror.py" "$RUNNER_TEMP/kenney.zip" "$RUNNER_TEMP/asset-evidence"
           sha256sum "$RUNNER_TEMP/kenney.zip" | tee "$RUNNER_TEMP/asset-evidence/archive.sha256"
           unzip -l "$RUNNER_TEMP/kenney.zip" > "$RUNNER_TEMP/asset-evidence/archive-list.txt"
       - name: Install runtime dependencies and render delivered models with the existing CLI
