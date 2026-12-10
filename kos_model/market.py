@@ -63,6 +63,8 @@ def buy(db, buyer, request, listing, expected_price, now):
                 raise ValueError("ownership changed")
             db.execute("UPDATE wallets SET balance=balance-? WHERE id=?",(price,buyer))
             db.execute("UPDATE wallets SET balance=balance+? WHERE id=?",(price,seller))
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='equipped_weapon'").fetchone():
+                db.execute("DELETE FROM equipped_weapon WHERE item=?",(item,))
             db.execute("UPDATE items SET owner=? WHERE id=?",(buyer,item))
             db.execute("UPDATE listings SET state='sold' WHERE id=?",(listing,))
             db.execute("INSERT INTO purchases VALUES (?,?,?,?,?)",(buyer,request,listing,item,price))
