@@ -2,6 +2,9 @@
 
 Permanent project rule: ZERO ASSUMPTIONS. No inferred reference-game values, rules, formulas, probabilities, limits, architecture capabilities, legal rights or completion claims may be represented as established facts. Search existing official sources, public repositories, documented Android ports, forums and version-specific evidence before recreating a component. Reuse verified eligible work instead of rebuilding it unnecessarily. A public file or private server proves availability or reported existence, not copyright authorization. The project charter and provenance controls remain active; no unauthorized code/assets copied, no paid purchase or commercial release without approval.
 
+## Binding OWNER clarification — Metin2 1:1
+See [Reference fidelity](REFERENCE_FIDELITY.md). Do not use any unrelated game or generic art as the product's visual direction. The previous technical fixtures, tests, and source audits are not product content or parity proof. Prefer existing Metin2 ports, data interfaces and conversion tools; establish component-specific rights and reference-version compatibility. No guessing or synthetic substitution for missing reference evidence.
+
 ## Evidence classes
 - DOCUMENTED: exact source, edition/revision, relevant statement, date, limitations.
 - OBSERVED: reproducible authorized run and actual output, not merely a README claim.
@@ -14,7 +17,7 @@ Permanent project rule: ZERO ASSUMPTIONS. No inferred reference-game values, rul
 2. Reuse-first architecture: pin candidate repositories, inspect license and dependencies, compare build, functionality and Android viability. Do not select Godot or the Python prototype as final without evidence. Avoid repeating finished research or isolated tests that do not address a named gate.
 3. Android: reproduce clean emulator render/touch, then physical ARM64, lifecycle, network, memory, frame-time and package qualification. Emulation is not a physical device.
 4. Integration: each implementation task has evidence IDs, explicit remaining uncertainty, tests for behavior and interaction, CI on exact revision. Preserve test fixtures as fixtures and prevent them from becoming production config by accident.
-5. Content: reference inventory of mechanics, entities and interactions; original or explicitly licensed expression/assets; no copying unlicensed proprietary game files. 
+5. Content: reference inventory of mechanics, entities and interactions; only reference-appropriate assets with verified rights; no unrelated artwork as a substitute and no copying unlicensed proprietary game files. 
 6. Completion: no percentage of final game inferred from unit-test count or documentary coverage. Report verified result, blocker and next concrete gate. No forced restart. No spending.
 
 ## Pinned port candidate inventory, inspected 2026-12-10
