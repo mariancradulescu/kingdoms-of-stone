@@ -56,3 +56,48 @@ jobs:
             ${{ runner.temp }}/openm2-tests.log
           retention-days: 7
           if-no-files-found: warn
+
+  qcx-server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Fetch pinned MPL-2.0 candidate without credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          mkdir "$RUNNER_TEMP/qcx"
+          cd "$RUNNER_TEMP/qcx"
+          git init -q
+          git remote add origin https://github.com/MeikelLP/quantum-core-x.git
+          git -c protocol.file.allow=never fetch --depth=1 origin b814054847d0f0be1b78a225da807f42bd0fe40c
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = b814054847d0f0be1b78a225da807f42bd0fe40c
+          test "$(git hash-object LICENSE)" = a612ad9813b006ce81d1ee438dd784da99a54007
+          test "$(git hash-object src/global.json)" = 8e1c474c084d70f4b7860788cc372cadc88a64ea
+          test "$(git hash-object src/QuantumCore.slnx)" = ec0fbcd487a997716986713f5acb7c839957d754
+          git ls-files > "$RUNNER_TEMP/qcx-files.txt"
+      - name: Install exact SDK declared by pinned source
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          dotnet-version: '11.0.100'
+      - name: Run existing upstream build and tests (no publish or deployment)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/qcx/src"
+          dotnet --info
+          test "$(dotnet --version)" = 11.0.100
+          dotnet build --verbosity minimal QuantumCore.slnx 2>&1 | tee "$RUNNER_TEMP/qcx-build.log"
+          dotnet test --no-build QuantumCore.slnx 2>&1 | tee "$RUNNER_TEMP/qcx-tests.log"
+      - name: Preserve qualification results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: qcx-server-qualification
+          path: |
+            ${{ runner.temp }}/qcx-files.txt
+            ${{ runner.temp }}/qcx-build.log
+            ${{ runner.temp }}/qcx-tests.log
+          retention-days: 7
+          if-no-files-found: warn
