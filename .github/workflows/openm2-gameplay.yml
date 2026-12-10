@@ -108,17 +108,18 @@ jobs:
           git diff -- Cargo.lock > "$RUNNER_TEMP/android-bundle/lock.patch"
           rustup target add --toolchain 1.99.1 x86_64-linux-android
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;28.0.13004108"
-      - name: Link original Android client executable
+      - name: Link original Android client executable at API26 required by AAudio
         shell: bash
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/openm2"
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.0.13004108"
           bin="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$bin/x86_64-linux-android24-clang"
-          export CC_x86_64_linux_android="$bin/x86_64-linux-android24-clang"
-          export CXX_x86_64_linux_android="$bin/x86_64-linux-android24-clang++"
+          export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$bin/x86_64-linux-android26-clang"
+          export CC_x86_64_linux_android="$bin/x86_64-linux-android26-clang"
+          export CXX_x86_64_linux_android="$bin/x86_64-linux-android26-clang++"
           export AR_x86_64_linux_android="$bin/llvm-ar"
+          test -f "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/x86_64-linux-android/26/libaaudio.so"
           cargo +1.99.1 build --locked --target x86_64-linux-android -p m2-cli --bin openm2 --features winit/android-native-activity 2>&1 | tee "$RUNNER_TEMP/android-bundle/build.log"
           dest="$RUNNER_TEMP/android-bundle"
           cp target/x86_64-linux-android/debug/openm2 "$dest/openm2"
@@ -224,6 +225,7 @@ jobs:
       fail-fast: false
       matrix:
         players: [10, 50, 100]
+        topology: [distributed-loopback]
     runs-on: ubuntu-latest
     timeout-minutes: 12
     permissions:
@@ -252,7 +254,7 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libasound2t64 libvulkan1
-          python3 "$GITHUB_WORKSPACE/experiments/openm2/load_screen.py" "$RUNNER_TEMP/host" "$RUNNER_TEMP/load-evidence" "${{ matrix.players }}"
+          python3 "$GITHUB_WORKSPACE/experiments/openm2/load_screen.py" "$RUNNER_TEMP/host" "$RUNNER_TEMP/load-evidence" "${{ matrix.players }}" "${{ matrix.topology }}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
