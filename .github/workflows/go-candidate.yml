@@ -1,0 +1,57 @@
+name: Go candidate qualification
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/go-candidate.yml', 'research/v15/upstream-evidence.md']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  go-candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Fetch and verify pinned independently licensed server
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          mkdir "$RUNNER_TEMP/go-candidate"
+          cd "$RUNNER_TEMP/go-candidate"
+          git init -q
+          git remote add origin https://github.com/MikelCalvo/go-metin2-server.git
+          git -c protocol.file.allow=never fetch --depth=1 origin bced45fd3b6118581a0b94113d487c78d1b5fe5d
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = bced45fd3b6118581a0b94113d487c78d1b5fe5d
+          test "$(git hash-object LICENSE)" = 460107fb38c79515ccfd6ccebe0584b2e9af079e
+          test "$(git hash-object go.mod)" = bb3b452da00e4eb86380a0a99226bf89dbfaaecd
+          test "$(git hash-object docs/clean-room-policy.md)" = 167a53c6f75ba2a8fe6df22c060b4c3c4afdd4d8
+          git ls-files > "$RUNNER_TEMP/go-candidate-files.txt"
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: ${{ runner.temp }}/go-candidate/go.mod
+          cache: false
+      - name: Run existing upstream tests and static checks
+        shell: bash
+        env:
+          GOFLAGS: -mod=readonly
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/go-candidate"
+          go version
+          go mod verify
+          test -z "$(gofmt -l .)"
+          go test ./... 2>&1 | tee "$RUNNER_TEMP/go-candidate-tests.log"
+          go vet ./... 2>&1 | tee "$RUNNER_TEMP/go-candidate-vet.log"
+          go build ./cmd/authd ./cmd/gamed ./cmd/metin2-migrate
+      - name: Preserve qualification results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: go-candidate-qualification
+          path: |
+            ${{ runner.temp }}/go-candidate-files.txt
+            ${{ runner.temp }}/go-candidate-tests.log
+            ${{ runner.temp }}/go-candidate-vet.log
+          retention-days: 7
+          if-no-files-found: warn
