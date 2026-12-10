@@ -62,6 +62,7 @@ def create_character(db,account,command,name,kingdom,archetype):
             db.execute("INSERT INTO progression VALUES (?,0)",(actor,))
             db.execute("INSERT INTO combat_actors(id,x,z) VALUES (?,?,?)",(actor,x,z))
             db.execute("INSERT INTO characters VALUES (?,?,?,?,?,?)",(actor,account,name,name.lower(),kingdom,archetype))
+            db.execute("INSERT INTO actor_classes VALUES (?,?)",(actor,archetype))
             db.execute("INSERT INTO character_requests VALUES (?,?,?,?,?,?)",(account,command,name,kingdom,archetype,actor))
         result={"id":actor,"name":name,"kingdom":kingdom,"class":archetype}
         db.execute("COMMIT")
