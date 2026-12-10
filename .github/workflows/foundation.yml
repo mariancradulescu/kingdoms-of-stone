@@ -1,0 +1,27 @@
+name: Foundation checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  model-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Run engine-independent rule tests
+        run: python3 -m unittest discover -s tests -v
+      - name: Verify project foundation files
+        run: |
+          test -s docs/CHARTER.md
+          test -s docs/ARCHITECTURE.md
+          test -s docs/PROVENANCE.md
+          test -s docs/ROADMAP.md
+          test -s research/README.md
+          test -s research/rights-register.csv
