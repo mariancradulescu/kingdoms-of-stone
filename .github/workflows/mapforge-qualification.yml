@@ -1,0 +1,42 @@
+name: Metin2 complementary map source qualification
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/mapforge-qualification.yml','experiments/mapforge/**','research/v16/multi-source-completion.md']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mapforge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Fetch pinned MIT map tool and verify exact sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/mapforge" "$RUNNER_TEMP/evidence"
+          cd "$RUNNER_TEMP/mapforge"
+          git init -q
+          git remote add origin https://github.com/martysama0134/M2-MapForge.git
+          git fetch --depth=1 origin ef0b8cecd73af7c9822db2cb77e7cf9db5a0dfcb
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = ef0b8cecd73af7c9822db2cb77e7cf9db5a0dfcb
+          test "$(git rev-parse HEAD:LICENSE)" = ad4b7b73f5f98773bb22cf8669f90c66dcf99565
+          test "$(git rev-parse HEAD:index.html)" = 4cb82654524e74b6e1c4b369938083ba964e14b4
+          test "$(git rev-parse HEAD:docs/mapformat/README.md)" = 3f04e9af722e4fab3bd38ddea489239e57c289c1
+          cp LICENSE "$RUNNER_TEMP/evidence/"
+      - name: Exercise existing map parser; detect loss instead of assuming parity
+        run: |
+          set -euo pipefail
+          node "$GITHUB_WORKSPACE/experiments/mapforge/qualify.mjs" "$RUNNER_TEMP/mapforge/index.html" "$RUNNER_TEMP/evidence/result.json" | tee "$RUNNER_TEMP/evidence/test.log"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: mapforge-format-evidence
+          path: ${{ runner.temp }}/evidence/
+          retention-days: 7
+          if-no-files-found: warn
