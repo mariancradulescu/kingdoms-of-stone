@@ -1,5 +1,8 @@
 name: OpenM2 Android gameplay and concurrent real clients
 on:
+  push:
+    branches: [dev/v15-android-real-gameplay]
+    paths: ['.github/workflows/openm2-gameplay.yml', 'experiments/openm2/**', 'research/v15/android-gameplay.md']
   pull_request:
     branches: [main]
     paths: ['.github/workflows/openm2-gameplay.yml', 'experiments/openm2/android_gameplay.py', 'experiments/openm2/export_fixture.py', 'experiments/openm2/load_screen.py', 'research/v15/android-gameplay.md']
