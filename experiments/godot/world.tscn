@@ -1,4 +1,6 @@
-[gd_scene load_steps=4 format=3]
+[gd_scene load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://touch_world.gd" id="1_touch"]
 
 [sub_resource type="BoxMesh" id="Ground"]
 size = Vector3(20, 0.2, 20)
@@ -9,6 +11,7 @@ size = Vector3(1.2, 2.4, 1.2)
 [sub_resource type="CapsuleMesh" id="Player"]
 
 [node name="World" type="Node3D"]
+script = ExtResource("1_touch")
 
 [node name="Ground" type="MeshInstance3D" parent="."]
 position = Vector3(0, -0.1, 0)
