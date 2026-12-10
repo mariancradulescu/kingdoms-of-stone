@@ -26,11 +26,11 @@ class EncounterTests(unittest.TestCase):
 
     def test_replay_after_reconnect(self):
         self.assertEqual(hit(self.db,'a','1','s',10),(0,7))
-        with connect(self.path) as db:
-            try:
-                self.assertEqual(hit(db,'a','1','s',10),(0,7))
-            finally:
-                db.close()
+        db = connect(self.path)
+        try:
+            self.assertEqual(hit(db,'a','1','s',10),(0,7))
+        finally:
+            db.close()
         self.assertEqual(self.total(),7)
 
     def test_reused_id_conflict(self):
