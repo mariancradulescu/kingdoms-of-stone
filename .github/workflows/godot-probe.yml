@@ -2,10 +2,10 @@ name: Godot candidate probe
 on:
   push:
     branches: [main]
-    paths: ['experiments/godot/**', '.github/workflows/godot-probe.yml']
+    paths: ['experiments/godot/**', 'kos_model/**', '.github/workflows/godot-probe.yml']
   pull_request:
     branches: [main]
-    paths: ['experiments/godot/**', '.github/workflows/godot-probe.yml']
+    paths: ['experiments/godot/**', 'kos_model/**', '.github/workflows/godot-probe.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -41,3 +41,8 @@ jobs:
           "$exe" --headless --path experiments/godot --script res://probe.gd 2>&1 | tee "$RUNNER_TEMP/probe.log"
           grep -Fx KOS_GODOT_SCENE_PROBE_PASS "$RUNNER_TEMP/probe.log"
           if grep -E 'SCRIPT ERROR:|ERROR:' "$RUNNER_TEMP/probe.log"; then exit 1; fi
+      - name: Exercise cross-runtime wire and persistent server state
+        shell: bash
+        run: |
+          set -euo pipefail
+          PYTHONPATH=. python3 experiments/godot/run_network_probe.py "$RUNNER_TEMP/godot/Godot_v4.7.2-stable_linux.x86_64"
