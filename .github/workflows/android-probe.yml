@@ -108,9 +108,109 @@ jobs:
           test -e /dev/kvm
           sudo chmod a+rw /dev/kvm
           sdkmanager --install "emulator" "system-images;android-35;google_apis;x86_64"
-          echo no | avdmanager create avd --force --name kos_probe --package "system-images;android-35;google_apis;x86_64"
-          nohup emulator -avd kos_probe -no-window -no-audio -no-snapshot -gpu swiftshader > "$RUNNER_TEMP/kos-device/emulator.log" 2>&1 &
-          timeout 180 adb wait-for-device
+          export ANDROID_USER_HOME="$RUNNER_TEMP/kos-android-user"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/kos-avd"
+          mkdir -p "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME"
+          printf 'no\n' | avdmanager create avd --force --name kos_probe --package "system-images;android-35;google_apis;x86_64" --path "$ANDROID_AVD_HOME/kos_probe.avd"
+          test -s "$ANDROID_AVD_HOME/kos_probe.ini"
+          emulator -list-avds | grep -Fx kos_probe
+          nohup emulator -avd kos_probe -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader > "$RUNNER_TEMP/kos-device/emulator.log" 2>&1 &
+          emu_pid=$!
+          trap 'tail -100 "$RUNNER_TEMP/kos-device/emulator.log" || true' ERR
+          for i in $(seq 1 90); do
+            kill -0 "$emu_pid"
+            if adb devices | grep -Eq '^emulator-[0-9]+[[:space:]]+device
+          for i in $(seq 1 90); do
+            if [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; then break; fi
+            sleep 2
+          done
+          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+          adb shell input keyevent 82
+          adb shell getprop ro.build.version.sdk
+          adb shell getprop ro.product.cpu.abi
+          adb shell getconf PAGE_SIZE
+      - name: Install, start and exercise touch
+        shell: bash
+        run: |
+          set -euo pipefail
+          adb install "$RUNNER_TEMP/kos-device/kos-probe.apk"
+          adb logcat -c
+          adb shell monkey -p org.kos.prototype -c android.intent.category.LAUNCHER 1
+          for i in $(seq 1 30); do
+            adb logcat -d > "$RUNNER_TEMP/kos-device/logcat.txt"
+            if grep -Fq KOS_ANDROID_SCENE_READY "$RUNNER_TEMP/kos-device/logcat.txt"; then break; fi
+            sleep 2
+          done
+          grep -F KOS_ANDROID_SCENE_READY "$RUNNER_TEMP/kos-device/logcat.txt"
+          adb exec-out screencap -p > "$RUNNER_TEMP/kos-device/before.png"
+          read -r w h < <(python3 -c 'import struct,sys; print(*struct.unpack(">II",open(sys.argv[1],"rb").read(24)[16:24]))' "$RUNNER_TEMP/kos-device/before.png")
+          adb shell input swipe "$((w/5))" "$((h/2))" "$((w*2/5))" "$((h/2))" 1500
+          sleep 2
+          adb exec-out screencap -p > "$RUNNER_TEMP/kos-device/after.png"
+          adb logcat -d > "$RUNNER_TEMP/kos-device/logcat.txt"
+          grep -F KOS_ANDROID_TOUCH_MOVEMENT "$RUNNER_TEMP/kos-device/logcat.txt"
+          adb shell pidof org.kos.prototype
+          if grep -E 'SCRIPT ERROR:|FATAL EXCEPTION' "$RUNNER_TEMP/kos-device/logcat.txt"; then exit 1; fi
+      - name: Preserve device evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: kos-android-emulator-evidence
+          path: |
+            ${{ runner.temp }}/kos-device/emulator.log
+            ${{ runner.temp }}/kos-device/logcat.txt
+            ${{ runner.temp }}/kos-device/before.png
+            ${{ runner.temp }}/kos-device/after.png
+          retention-days: 7
+          if-no-files-found: warn
+; then break; fi
+            sleep 2
+          done
+          adb devices | grep -E '^emulator-[0-9]+[[:space:]]+device
+          for i in $(seq 1 90); do
+            if [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; then break; fi
+            sleep 2
+          done
+          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+          adb shell input keyevent 82
+          adb shell getprop ro.build.version.sdk
+          adb shell getprop ro.product.cpu.abi
+          adb shell getconf PAGE_SIZE
+      - name: Install, start and exercise touch
+        shell: bash
+        run: |
+          set -euo pipefail
+          adb install "$RUNNER_TEMP/kos-device/kos-probe.apk"
+          adb logcat -c
+          adb shell monkey -p org.kos.prototype -c android.intent.category.LAUNCHER 1
+          for i in $(seq 1 30); do
+            adb logcat -d > "$RUNNER_TEMP/kos-device/logcat.txt"
+            if grep -Fq KOS_ANDROID_SCENE_READY "$RUNNER_TEMP/kos-device/logcat.txt"; then break; fi
+            sleep 2
+          done
+          grep -F KOS_ANDROID_SCENE_READY "$RUNNER_TEMP/kos-device/logcat.txt"
+          adb exec-out screencap -p > "$RUNNER_TEMP/kos-device/before.png"
+          read -r w h < <(python3 -c 'import struct,sys; print(*struct.unpack(">II",open(sys.argv[1],"rb").read(24)[16:24]))' "$RUNNER_TEMP/kos-device/before.png")
+          adb shell input swipe "$((w/5))" "$((h/2))" "$((w*2/5))" "$((h/2))" 1500
+          sleep 2
+          adb exec-out screencap -p > "$RUNNER_TEMP/kos-device/after.png"
+          adb logcat -d > "$RUNNER_TEMP/kos-device/logcat.txt"
+          grep -F KOS_ANDROID_TOUCH_MOVEMENT "$RUNNER_TEMP/kos-device/logcat.txt"
+          adb shell pidof org.kos.prototype
+          if grep -E 'SCRIPT ERROR:|FATAL EXCEPTION' "$RUNNER_TEMP/kos-device/logcat.txt"; then exit 1; fi
+      - name: Preserve device evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: kos-android-emulator-evidence
+          path: |
+            ${{ runner.temp }}/kos-device/emulator.log
+            ${{ runner.temp }}/kos-device/logcat.txt
+            ${{ runner.temp }}/kos-device/before.png
+            ${{ runner.temp }}/kos-device/after.png
+          retention-days: 7
+          if-no-files-found: warn
+
           for i in $(seq 1 90); do
             if [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; then break; fi
             sleep 2
