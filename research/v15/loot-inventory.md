@@ -1,0 +1,7 @@
+# Loot and inventory integration — V15
+
+Configured lethal stone hits now create a server-owned pending loot record atomically with HP, currency, cooldown, XP and the combat receipt. Claim checks recipient, single-use identity, durable request and capacity, then creates the same owned item and gear trait used by combat and market. A full inventory preserves the pending claim rather than rejecting a kill. Marketplace purchases use the same synthetic 24-item limit. Six tests include actual kill/claim/equip/attack, replay, ownership, concurrent claims, full inventory and rollback.
+
+This is a deterministic one-item fixture, not a reference loot table or final inventory design. No random drops, expiry, spatial pickup, party loot distribution, stacking, grid sizes, item destruction, bag expansion, or client UI. Pending rewards need a bounded retention and recovery policy. All newly implemented numerical parameters are provisional; no production deployment or engine choice.
+
+Android evidence separately: run 48563101637 confirmed installation, scene ready and real touch movement marker but failed on GLES shader linking; artifact 16412643951 preserves screenshots and logs. Exact error GL_MAX_FRAGMENT_UNIFORM_VECTORS (261) reproduced; upstream https://github.com/godotengine/godot/issues/109550 documents the same issue on 4.7.2. Compare swangle emulator backend (https://developer.android.com/studio/run/emulator-acceleration) without relaxing render error gate. No physical device claim.
