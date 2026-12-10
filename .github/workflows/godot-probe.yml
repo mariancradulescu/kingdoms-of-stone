@@ -18,11 +18,13 @@ jobs:
         with:
           persist-credentials: false
       - name: Fetch and verify official pinned Godot archive
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
           asset=Godot_v4.7.2-stable_linux.x86_64.zip
-          curl --fail --silent --show-error --location --retry 2 https://api.github.com/repos/godotengine/godot-builds/releases/tags/4.7.2-stable -o "$RUNNER_TEMP/release.json"
+          curl --fail --silent --show-error --location --retry 2 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" https://api.github.com/repos/godotengine/godot-builds/releases/tags/4.7.2-stable -o "$RUNNER_TEMP/release.json"
           jq -e --arg asset "$asset" '.tag_name == "4.7.2-stable" and .prerelease == false and ([.assets[] | select(.name == $asset)] | length == 1)' "$RUNNER_TEMP/release.json"
           digest=$(jq -er --arg asset "$asset" '.assets[] | select(.name == $asset) | .digest | select(test("^sha256:[0-9a-f]{64}$"))' "$RUNNER_TEMP/release.json")
           curl --fail --silent --show-error --location --retry 2 "https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/$asset" -o "$RUNNER_TEMP/$asset"
