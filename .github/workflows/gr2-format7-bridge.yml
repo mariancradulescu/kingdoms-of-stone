@@ -1,0 +1,128 @@
+name: Complementary format 7 GR2 conversion
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/gr2-format7-bridge.yml','experiments/gr2/**','research/v16/gr2-format7-bridge.md']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  format7-conversion:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          dotnet-version: '11.0.100'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Fetch exact independent converter and its recorded gitlink
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          mkdir "$RUNNER_TEMP/knit" "$RUNNER_TEMP/evidence" "$RUNNER_TEMP/gr2"
+          cd "$RUNNER_TEMP/knit"
+          git init -q
+          git remote add origin https://github.com/neptuwunium/Knit.git
+          git fetch --depth=1 origin 30c0b48255bd3e8c845dd6de77aefded1eb7fd4e
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 30c0b48255bd3e8c845dd6de77aefded1eb7fd4e
+          test "$(git rev-parse HEAD:LICENSE)" = 4153cd377537ff81e00f8a6453dc278600f4ef2b
+          test "$(git rev-parse HEAD:.gitmodules)" = 1dcebfc1c07cc98367a382f3d59d5158da14b793
+          test "$(git rev-parse HEAD:Knit.Convert/Program.cs)" = c07d0f9be0769ecf6a2a9c5195d7e63604a1e73a
+          test "$(git rev-parse HEAD:Knit.glTF/GrannyGLTF.cs)" = cf067b5fba8036e9c10252c5dd34f1c7d512142e
+          test "$(git config -f .gitmodules --get submodule.Neptune.url)" = https://github.com/neptuwunium/neptune.git
+          git -c protocol.file.allow=never submodule update --init Neptune
+          test "$(git -C Neptune rev-parse HEAD)" = "$(git rev-parse HEAD:Neptune)"
+          test "$(git -C Neptune rev-parse HEAD)" = 7904bdf045ace2f0be0b7c0f87151a9c3fb48490
+          test "$(git rev-parse HEAD:Knit/TypeDefinitions/CurveData.cs)" = 035230288b5d10f3e4e87bc7ddeb41ebee6813bb
+          test "$(git -C Neptune rev-parse HEAD:Ceres/Root.cs)" = 57380b71146e980231254b747c474b4d00426d75
+          test -f Neptune/LICENSE
+          grep -F 'EUROPEAN UNION PUBLIC LICENCE' Neptune/LICENSE
+          git submodule status > "$RUNNER_TEMP/evidence/submodules.txt"
+          git ls-tree -r --name-only HEAD > "$RUNNER_TEMP/evidence/knit-tree.txt"
+          git -C Neptune ls-tree -r --name-only HEAD > "$RUNNER_TEMP/evidence/neptune-tree.txt"
+          cp LICENSE "$RUNNER_TEMP/evidence/KNIT-LICENSE"
+          cp Neptune/LICENSE "$RUNNER_TEMP/evidence/NEPTUNE-LICENSE"
+      - name: Reproduce the exact author-generated format 7 input
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/gr2"
+          git init -q
+          git remote add origin https://github.com/cemreefe/OpenGr2ndma.git
+          git fetch --depth=1 origin de364b5669e3dc899956ce6c18632b7bc053bcb0
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = de364b5669e3dc899956ce6c18632b7bc053bcb0
+          test "$(git rev-parse HEAD:LICENSE)" = a612ad9813b006ce81d1ee438dd784da99a54007
+          test "$(git rev-parse HEAD:examples/make_yarn_worm.py)" = 9b477616e756d535ae8cacd35eeeb2a0797e9b36
+          python3 examples/make_yarn_worm.py "$RUNNER_TEMP/fixture.gr2"
+          sha256sum "$RUNNER_TEMP/fixture.gr2" | tee "$RUNNER_TEMP/evidence/fixture.sha256"
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel 2 --target gr2info
+          build/gr2info "$RUNNER_TEMP/fixture.gr2" | tee "$RUNNER_TEMP/evidence/source.log"
+          grep -F '6 bones' "$RUNNER_TEMP/evidence/source.log"
+          grep -F '629 vertices' "$RUNNER_TEMP/evidence/source.log"
+      - name: Apply exact observed animation corrections in scratch source
+        run: |
+          set -euo pipefail
+          python3 "$GITHUB_WORKSPACE/experiments/gr2/adapt_knit.py" "$RUNNER_TEMP/knit"
+          git -C "$RUNNER_TEMP/knit" diff > "$RUNNER_TEMP/evidence/animation-adaptation.patch"
+      - name: Build and execute adapted existing converter and original diagnostic tool
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/knit"
+          test "$(dotnet --version)" = 11.0.100
+          dotnet build -c Release Knit.Convert/Knit.Convert.csproj 2>&1 | tee "$RUNNER_TEMP/evidence/convert-build.log"
+          dotnet build -c Release Knit.Diagnostics/Knit.Diagnostics.csproj 2>&1 | tee "$RUNNER_TEMP/evidence/diagnostic-build.log"
+          dotnet run --no-build -c Release --project Knit.Diagnostics/Knit.Diagnostics.csproj -- "$RUNNER_TEMP/fixture.gr2" 2>&1 | tee "$RUNNER_TEMP/evidence/diagnostic.log"
+          dotnet run --no-build -c Release --project Knit.Convert/Knit.Convert.csproj -- "$RUNNER_TEMP/fixture.gr2" 2>&1 | tee "$RUNNER_TEMP/evidence/convert.log"
+          test -s "$RUNNER_TEMP/fixture.gltf"
+          test -s "$RUNNER_TEMP/fixture.bin"
+          if grep -F 'Failed to convert' "$RUNNER_TEMP/evidence/convert.log"; then exit 1; fi
+          cp "$RUNNER_TEMP/fixture.gltf" "$RUNNER_TEMP/evidence/"
+      - name: Package using existing glTF Transform and measure structural preservation
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/gltf"
+          cd "$RUNNER_TEMP/gltf"
+          npm init -y >/dev/null
+          npm install --save-exact @gltf-transform/cli@4.5.1
+          cp package-lock.json "$RUNNER_TEMP/evidence/gltf-tool-lock.json"
+          ./node_modules/.bin/gltf-transform --version
+          ./node_modules/.bin/gltf-transform copy "$RUNNER_TEMP/fixture.gltf" "$RUNNER_TEMP/fixture.glb" 2>&1 | tee "$RUNNER_TEMP/evidence/glb-pack.log"
+          python3 "$GITHUB_WORKSPACE/experiments/gr2/verify_bridge.py" "$RUNNER_TEMP/fixture.gltf" "$RUNNER_TEMP/fixture.glb" "$RUNNER_TEMP/evidence/structure.json"
+      - name: Recover actual prior renderer, test import and animation without new art
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/host"
+          cd "$RUNNER_TEMP/host"
+          gh api "repos/$GH_REPO/actions/artifacts/16435935074/zip" > bundle.zip
+          echo "76445069e2d02bda54e05efbcace02ae50e4f27206303cf38a9ffe99e87b10a1  bundle.zip" | sha256sum -c
+          unzip -q bundle.zip
+          sha256sum -c SHA256SUMS
+          tar -xf host.tar
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libasound2t64 libvulkan1 libegl1 libgl1 libgl1-mesa-dri xvfb xauth python3-pil
+          export WGPU_BACKEND=gl LIBGL_ALWAYS_SOFTWARE=1
+          xvfb-run -a ./openm2 view model "$RUNNER_TEMP/fixture.glb" --anim "$RUNNER_TEMP/fixture.glb" --frames 4 --software --size 384x384 --screenshot "$RUNNER_TEMP/pose.png" 2>&1 | tee "$RUNNER_TEMP/evidence/renderer.log"
+          /usr/bin/python3 -c 'from PIL import Image; import sys; im=Image.open(sys.argv[1]).convert("RGB"); print("internal animation grid",im.size,len(im.getcolors(im.width*im.height))); assert len(im.getcolors(im.width*im.height))>16' "$RUNNER_TEMP/pose.png" | tee "$RUNNER_TEMP/evidence/render-pixels.log"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: format7-bridge-evidence
+          path: ${{ runner.temp }}/evidence/
+          retention-days: 7
+          if-no-files-found: warn
