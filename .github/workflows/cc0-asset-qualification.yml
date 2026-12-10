@@ -1,0 +1,55 @@
+name: Licensed existing asset qualification
+on:
+  push:
+    branches: [dev/v15-licensed-asset-qualification]
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/cc0-asset-qualification.yml', 'experiments/openm2/qualify_cc0_assets.py', 'research/v15/cc0-assets.md']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  existing-models:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Recover already qualified host binary and original fixture
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/host" "$RUNNER_TEMP/asset-evidence"
+          cd "$RUNNER_TEMP/host"
+          gh api "repos/$GH_REPO/actions/artifacts/16430969459/zip" > bundle.zip
+          echo "129a35831e88b00a173893d15b0adbba3fa0ed3356d1c5d90b88f16848c0c9fa  bundle.zip" | sha256sum -c
+          unzip -q bundle.zip
+          sha256sum -c SHA256SUMS
+          tar -xf host.tar
+          test -x openm2
+      - name: Obtain official CC0 archive and preserve its actual SHA256
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 2 --max-time 120 'https://kenney.nl/media/pages/assets/mini-dungeon/6cd72dc849-1785314274/kenney_mini-dungeon.zip' -o "$RUNNER_TEMP/kenney.zip"
+          sha256sum "$RUNNER_TEMP/kenney.zip" | tee "$RUNNER_TEMP/asset-evidence/archive.sha256"
+          unzip -l "$RUNNER_TEMP/kenney.zip" > "$RUNNER_TEMP/asset-evidence/archive-list.txt"
+      - name: Install runtime dependencies and render delivered models with the existing CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libasound2t64 libvulkan1 libegl1 libgl1 mesa-vulkan-drivers libgl1-mesa-dri xvfb xauth python3-pil
+          xvfb-run -a /usr/bin/python3 "$GITHUB_WORKSPACE/experiments/openm2/qualify_cc0_assets.py" "$RUNNER_TEMP/kenney.zip" "$RUNNER_TEMP/host/openm2" "$RUNNER_TEMP/asset-evidence"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: cc0-model-qualification
+          path: ${{ runner.temp }}/asset-evidence/
+          retention-days: 7
+          if-no-files-found: warn
