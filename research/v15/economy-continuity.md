@@ -1,0 +1,10 @@
+# V15 economy continuity — 2026-12-10
+
+V14 C14-01..03 remain open for the current reference build. Re-read official Gameforge 24.0 change announcement (2024-02-28): https://board.en.metin2.gameforge.com/index.php?pageNo=11&user-post-list%2F47866-web%2F= . Historically recorded caps: holding, shop price and mailed Won 3,000 each; direct trade Yang 99,999,999. These values do not prove the December 2026 state. The English mailbox wiki https://en-wiki.metin2.gameforge.com/index.php?title=Mailbox&oldid=61368 confirms the documented level 20 gate, one attached item and message fee but does not state currency caps. September 2026 Turkish forum user report https://board.tr.metin2.gameforge.com/index.php?pageNo=2&thread%2F631461-sorular%C4%B1z%C4%B1-g%C3%B6ndermeden-%C3%B6nce-buray%C4%B1-okuyun%2F= refers to 3,000 Won but is not official confirmation of the live configuration. The December 9 maintenance event https://board.en.metin2.gameforge.com/index.php?postID=787344&thread%2F103818-maintenance-riddle-december-09-2026%2F= establishes forum activity, not a build number. Do not mark reference values as measured or current.
+
+P14-09/10/11/12: generic independent market experiment now added in kos_model/market.py. No reference-game economic rates or limits adopted. The test addresses stale offers, two competing purchasers, replay, insufficient balances, cap, expiry, failure rollback. Exact reference parity remains untested. No public game access, proprietary assets, network credentials or paid service used.
+
+## Prior evidence
+- 2741b344115ad49dba825a5fe4bd7615151a1e67, Godot probe #48553576864: SUCCESS, SHA-256 verified official archive, runtime 4.7.2.stable.official.ed1daf0bf, KOS_GODOT_SCENE_PROBE_PASS.
+- Same revision foundation #48553576702: FAILURE (9 tests passed, reconnect test closed sqlite connection before context exit).
+- 0dd0975322c800554f5d8b55c2aef7ef36bfb37a, foundation #48553695003: SUCCESS, 10/10 tests. Correction changes test lifetime, not production behavior.
