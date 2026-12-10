@@ -140,6 +140,7 @@ jobs:
           command -v adb
           adb devices
           adb install "$RUNNER_TEMP/kos-device/kos-probe.apk"
+          adb shell settings put secure immersive_mode_confirmations confirmed
           adb logcat -c
           adb shell monkey -p org.kos.prototype -c android.intent.category.LAUNCHER 1
           for i in $(seq 1 30); do
@@ -156,7 +157,8 @@ jobs:
           adb logcat -d > "$RUNNER_TEMP/kos-device/logcat.txt"
           grep -F KOS_ANDROID_TOUCH_MOVEMENT "$RUNNER_TEMP/kos-device/logcat.txt"
           adb shell pidof org.kos.prototype
-          if grep -E 'SCRIPT ERROR:|FATAL EXCEPTION' "$RUNNER_TEMP/kos-device/logcat.txt"; then exit 1; fi
+          if grep -E 'SCRIPT ERROR:|FATAL EXCEPTION| E godot[[:space:]]*: ERROR:' "$RUNNER_TEMP/kos-device/logcat.txt"; then exit 1; fi
+          if cmp -s "$RUNNER_TEMP/kos-device/before.png" "$RUNNER_TEMP/kos-device/after.png"; then echo 'Unchanged rendered output'; exit 1; fi
       - name: Preserve device evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
