@@ -1,0 +1,238 @@
+name: Existing full play client NativeActivity
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/native-reference-client.yml','experiments/openm2/adapt_native_play.py','research/v16/native-reference-client.md']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-linux-android
+            abi: arm64-v8a
+            prefix: aarch64_linux_android
+            linker_env: CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER
+          - target: x86_64-linux-android
+            abi: x86_64
+            prefix: x86_64_linux_android
+            linker_env: CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_DEV_STRIP: symbols
+      TARGET: ${{ matrix.target }}
+      ABI: ${{ matrix.abi }}
+      PREFIX: ${{ matrix.prefix }}
+      LINKER_ENV: ${{ matrix.linker_env }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 8506dac614576aaab04ef37b50fb24aa5fe1362c
+          path: verified-adapter
+          persist-credentials: false
+      - name: Fetch pinned upstream and verify committed source
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          mkdir "$RUNNER_TEMP/openm2"
+          cd "$RUNNER_TEMP/openm2"
+          git init -q
+          git remote add origin https://github.com/OpenM2-dev/openm2.git
+          git fetch --depth=1 origin 6f6e5710d56439c2212725105d856aef410d007b
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 6f6e5710d56439c2212725105d856aef410d007b
+          test "$(git hash-object LICENSE-MIT)" = f8e47884f6d2f7817c35bf5c6df954c903d859fd
+          test "$(git hash-object docs/source-policy.md)" = 8a5e81d6d642fae720cd40fcf84ad0f2891f3484
+          rustup toolchain install 1.99.1 --profile minimal
+      - name: Fetch exact verified clipboard backend and apply previously qualified adapter
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          cd "$RUNNER_TEMP"
+          git init -q clipawl
+          cd clipawl
+          git remote add origin https://github.com/mlm-games/clipawl.git
+          git fetch --depth=1 origin 110e82c3d178b1c80a2d312fb85ce4995216bc94
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 110e82c3d178b1c80a2d312fb85ce4995216bc94
+          test "$(git hash-object LICENSE-MIT)" = eca88b4c689de6aedfd27f39ce4c1975038d8797
+          cd "$RUNNER_TEMP/openm2"
+          python3 "$GITHUB_WORKSPACE/verified-adapter/experiments/openm2/adapt_clipboard.py" "$PWD" "$RUNNER_TEMP/clipawl"
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("crates/m2-ui/src/text.rs")
+          s=p.read_text()
+          old="        let system = FontSystem::new();"
+          assert s.count(old)==1
+          new="""        #[cfg(not(target_os = "android"))]
+                  let system = FontSystem::new();
+                  #[cfg(target_os = "android")]
+                  let system = {
+                      let mut db = cosmic_text::fontdb::Database::new();
+                      db.load_fonts_dir("/system/fonts");
+                      let family = db.faces().next().and_then(|face| face.families.first()).map(|(name,_)| name.clone());
+                      if let Some(name) = family {
+                          db.set_sans_serif_family(name.clone());
+                          db.set_serif_family(name.clone());
+                          db.set_monospace_family(name);
+                      }
+                      eprintln!("KOS_ANDROID_FONT_FACES={}", db.len());
+                      FontSystem::new_with_locale_and_db("en-US".to_owned(), db)
+                  };"""
+          p.write_text(s.replace(old,new,1))
+          PY
+          python3 "$GITHUB_WORKSPACE/experiments/openm2/adapt_native_play.py" "$PWD"
+          mkdir "$RUNNER_TEMP/android-bundle"
+          git diff > "$RUNNER_TEMP/android-bundle/platform.patch"
+          cp crates/m2-cli/src/android_lib.rs "$RUNNER_TEMP/android-bundle/"
+          git diff -- crates/m2-ui/src/text.rs > "$RUNNER_TEMP/android-bundle/font.patch"
+          cargo +1.99.1 metadata --filter-platform "$TARGET" --format-version 1 > "$RUNNER_TEMP/android-bundle/metadata.json"
+          git diff -- Cargo.lock > "$RUNNER_TEMP/android-bundle/lock.patch"
+          rustup target add --toolchain 1.99.1 "${TARGET}"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;28.0.13004108"
+      - name: Link complete existing graphical play as Android library
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/openm2"
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.0.13004108"
+          bin="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export "$LINKER_ENV=$bin/${TARGET}26-clang"
+          export "CC_$PREFIX=$bin/${TARGET}26-clang"
+          export "CXX_$PREFIX=$bin/${TARGET}26-clang++"
+          export "AR_$PREFIX=$bin/llvm-ar"
+          cargo +1.99.1 build --locked --target "$TARGET" -p m2-cli --lib --features winit/android-native-activity 2>&1 | tee "$RUNNER_TEMP/android-bundle/build.log"
+          dest="$RUNNER_TEMP/android-bundle"
+          mkdir "$dest/lib"
+          cp "target/$TARGET/debug/libkos_reference_client.so" "$dest/lib/"
+          "$bin/llvm-readelf" -h -l -d -Ws "$dest/lib/libkos_reference_client.so" > "$dest/elf.txt"
+          grep -F ANativeActivity_onCreate "$dest/elf.txt"
+          if grep -F 'libc++_shared.so' "$dest/elf.txt"; then
+            cp "$bin/../sysroot/usr/lib/$TARGET/libc++_shared.so" "$dest/lib/"
+          fi
+          for so in "$dest/lib/"*.so; do
+            "$bin/llvm-readelf" -l "$so" > "$dest/$(basename "$so").alignment.txt"
+            python3 -c 'import sys; p=[int(l.split()[-1],16) for l in open(sys.argv[1]) if l.lstrip().startswith("LOAD ")]; assert p and all(x>=16384 for x in p),p' "$dest/$(basename "$so").alignment.txt"
+          done
+          cp LICENSE-MIT LICENSE-APACHE "$dest/"
+          cp "$RUNNER_TEMP/clipawl/LICENSE-MIT" "$dest/CLIPAWL-LICENSE-MIT"
+          (cd "$dest"; sha256sum lib/*.so > SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: reference-native-${{ matrix.abi }}
+          path: ${{ runner.temp }}/android-bundle/
+          retention-days: 7
+          if-no-files-found: warn
+  package-and-entry:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Recover both native builds and package code-only debug APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/native-evidence" "$RUNNER_TEMP/stage/lib" "$RUNNER_TEMP/stage/assets/licenses"
+          for abi in arm64-v8a x86_64; do
+            mkdir "$RUNNER_TEMP/$abi"
+            gh run download "$GITHUB_RUN_ID" --name "reference-native-$abi" --dir "$RUNNER_TEMP/$abi"
+            (cd "$RUNNER_TEMP/$abi"; sha256sum -c SHA256SUMS)
+            cp -r "$RUNNER_TEMP/$abi/lib" "$RUNNER_TEMP/stage/lib/$abi"
+          done
+          cp "$RUNNER_TEMP/x86_64/"*LICENSE* "$RUNNER_TEMP/stage/assets/licenses/"
+          cat > "$RUNNER_TEMP/AndroidManifest.xml" <<'XML'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.kos.referenceclient" android:versionCode="1" android:versionName="0.0.1">
+            <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36"/>
+            <uses-permission android:name="android.permission.INTERNET"/>
+            <uses-feature android:glEsVersion="0x00030000" android:required="true"/>
+            <application android:label="KOS Reference Client Test" android:hasCode="false" android:extractNativeLibs="false" android:debuggable="true">
+              <activity android:name="android.app.NativeActivity" android:exported="true" android:screenOrientation="landscape" android:configChanges="orientation|screenSize|keyboardHidden">
+                <meta-data android:name="android.app.lib_name" android:value="kos_reference_client"/>
+                <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          XML
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;35.0.1"
+          tools="$ANDROID_HOME/build-tools/35.0.1"
+          evidence="$RUNNER_TEMP/native-evidence"
+          "$tools/aapt" package -f -M "$RUNNER_TEMP/AndroidManifest.xml" -I "$ANDROID_HOME/platforms/android-36/android.jar" -F "$RUNNER_TEMP/unsigned.apk"
+          (cd "$RUNNER_TEMP/stage"; zip -q -0 -r "$RUNNER_TEMP/unsigned.apk" lib assets)
+          "$tools/zipalign" -f -P 16 4 "$RUNNER_TEMP/unsigned.apk" "$RUNNER_TEMP/aligned.apk"
+          "$JAVA_HOME_17_X64/bin/keytool" -genkeypair -keystore "$RUNNER_TEMP/debug.keystore" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 365 -dname "CN=KOS CI Debug"
+          "$tools/apksigner" sign --ks "$RUNNER_TEMP/debug.keystore" --ks-pass pass:android --key-pass pass:android --out "$evidence/kos-reference-client-test.apk" "$RUNNER_TEMP/aligned.apk"
+          "$tools/apksigner" verify --verbose "$evidence/kos-reference-client-test.apk"
+          "$tools/zipalign" -c -P 16 4 "$evidence/kos-reference-client-test.apk"
+          "$tools/aapt" dump badging "$evidence/kos-reference-client-test.apk" | tee "$evidence/badging.txt"
+          unzip -Z1 "$evidence/kos-reference-client-test.apk" | tee "$evidence/apk-inventory.txt"
+          python3 -c 'import sys; a=open(sys.argv[1]).read().splitlines(); assert all(x.startswith(("lib/","assets/licenses/","META-INF/")) or x in ("AndroidManifest.xml","resources.arsc","assets/") for x in a),a' "$evidence/apk-inventory.txt"
+          (cd "$evidence"; sha256sum kos-reference-client-test.apk > SHA256SUMS)
+      - name: Boot verified Android emulator procedure
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:?}"
+          export PATH="$sdk/platform-tools:$sdk/emulator:$sdk/cmdline-tools/latest/bin:$PATH"
+          test -e /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          sdkmanager --install "emulator" "system-images;android-35;google_apis;x86_64"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/native-android-user"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/native-avd"
+          mkdir -p "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME"
+          printf 'no\n' | avdmanager create avd --force --name kos_native --package "system-images;android-35;google_apis;x86_64" --path "$ANDROID_AVD_HOME/kos_native.avd"
+          emulator -list-avds | grep -Fx kos_native
+          nohup emulator -avd kos_native -no-window -no-audio -no-snapshot -no-boot-anim -gpu swangle > "$RUNNER_TEMP/native-evidence/emulator.log" 2>&1 &
+          emu_pid=$!
+          trap 'tail -100 "$RUNNER_TEMP/native-evidence/emulator.log" || true' ERR
+          for i in $(seq 1 90); do
+            kill -0 "$emu_pid"
+            if adb devices | grep -Eq '^emulator-[0-9]+[[:space:]]+device$'; then break; fi
+            sleep 2
+          done
+          adb devices | grep -E '^emulator-[0-9]+[[:space:]]+device$'
+          for i in $(seq 1 90); do
+            if [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; then break; fi
+            sleep 2
+          done
+          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+      - name: Prove actual NativeActivity entrypoint and reject missing reference content
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          evidence="$RUNNER_TEMP/native-evidence"
+          adb install "$evidence/kos-reference-client-test.apk"
+          adb logcat -c
+          trap 'adb logcat -d > "$evidence/logcat.log" || true' EXIT
+          adb shell am start -n org.kos.referenceclient/android.app.NativeActivity
+          for i in $(seq 1 30); do
+            adb logcat -d > "$evidence/logcat.log"
+            if grep -Fq KOS_REFERENCE_CONTENT_REQUIRED "$evidence/logcat.log"; then break; fi
+            sleep 2
+          done
+          grep -F KOS_REFERENCE_NATIVE_ENTRY "$evidence/logcat.log"
+          grep -F KOS_REFERENCE_CONTENT_REQUIRED "$evidence/logcat.log"
+          if grep -E 'FATAL EXCEPTION|Fatal signal|UnsatisfiedLinkError|KOS_REFERENCE_SCREEN:' "$evidence/logcat.log"; then exit 1; fi
+          echo "KOS_NATIVE_REFERENCE_ENTRY_PASS_NO_CONTENT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: native-reference-client-evidence
+          path: ${{ runner.temp }}/native-evidence/
+          retention-days: 7
+          if-no-files-found: warn
