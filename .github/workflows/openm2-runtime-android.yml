@@ -1,0 +1,178 @@
+name: OpenM2 runtime and Android qualification
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/openm2-runtime-android.yml', 'research/v15/openm2-runtime-android.md']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:18-alpine@sha256:77f585114c32fbca283dc835b0596f4e52b51b4c6662d7810b2f4084f60a1873
+        env:
+          POSTGRES_PASSWORD: openm2-ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    env:
+      OPENM2_TEST_DATABASE_URL: postgres://postgres:openm2-ci@127.0.0.1:5432/postgres
+    steps:
+      - name: Fetch exact audited source and verify license and policy
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          mkdir "$RUNNER_TEMP/openm2"
+          cd "$RUNNER_TEMP/openm2"
+          git init -q
+          git remote add origin https://github.com/OpenM2-dev/openm2.git
+          git -c protocol.file.allow=never fetch --depth=1 origin 6f6e5710d56439c2212725105d856aef410d007b
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 6f6e5710d56439c2212725105d856aef410d007b
+          test "$(git hash-object LICENSE-MIT)" = f8e47884f6d2f7817c35bf5c6df954c903d859fd
+          test "$(git hash-object LICENSE-APACHE)" = d645695673349e3947e8e5ae42332d0ac3164cd7
+          test "$(git hash-object docs/source-policy.md)" = 8a5e81d6d642fae720cd40fcf84ad0f2891f3484
+          test "$(git hash-object rust-toolchain.toml)" = 35440c48c9e69d34a72a2882f2cdd7bf9ba631f3
+          rustup toolchain install 1.99.1 --profile minimal
+      - name: Execute the existing service and Postgres tests and no-assets gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/openm2"
+          cargo +1.99.1 test --locked -p m2-server 2>&1 | tee "$RUNNER_TEMP/openm2-postgres.log"
+          cargo +1.99.1 run --locked -p xtask -- no-assets 2>&1 | tee -a "$RUNNER_TEMP/openm2-postgres.log"
+      - name: Preserve diagnostic and test output
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: openm2-postgres
+          path: ${{ runner.temp }}/openm2-postgres.log
+          retention-days: 7
+          if-no-files-found: warn
+
+  real-wire-bots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Fetch exact audited source and verify license and policy
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          mkdir "$RUNNER_TEMP/openm2"
+          cd "$RUNNER_TEMP/openm2"
+          git init -q
+          git remote add origin https://github.com/OpenM2-dev/openm2.git
+          git -c protocol.file.allow=never fetch --depth=1 origin 6f6e5710d56439c2212725105d856aef410d007b
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 6f6e5710d56439c2212725105d856aef410d007b
+          test "$(git hash-object LICENSE-MIT)" = f8e47884f6d2f7817c35bf5c6df954c903d859fd
+          test "$(git hash-object LICENSE-APACHE)" = d645695673349e3947e8e5ae42332d0ac3164cd7
+          test "$(git hash-object docs/source-policy.md)" = 8a5e81d6d642fae720cd40fcf84ad0f2891f3484
+          test "$(git hash-object rust-toolchain.toml)" = 35440c48c9e69d34a72a2882f2cdd7bf9ba631f3
+          rustup toolchain install 1.99.1 --profile minimal
+      - name: Install same Linux packages as upstream tests
+        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends libasound2-dev pkg-config libvulkan1 mesa-vulkan-drivers
+      - name: Run existing network integration tests with isolated server and fake provider
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/openm2"
+          test "$(git hash-object crates/m2-cli/tests/own_server.rs)" = a4518425fb3b014fedabcd2a803630ce1e6a893e
+          test "$(git hash-object crates/m2-cli/tests/bot_transcript.rs)" = 7e992358781e0b92fe20abf0545e7f50e8a5b14f
+          cargo +1.99.1 test --locked -p m2-cli --test bot_transcript 2>&1 | tee "$RUNNER_TEMP/openm2-wire.log"
+          cargo +1.99.1 test --locked -p m2-cli --test own_server the_bot 2>&1 | tee -a "$RUNNER_TEMP/openm2-wire.log"
+          cargo +1.99.1 test --locked -p m2-cli --test own_server two_bots_whisper 2>&1 | tee -a "$RUNNER_TEMP/openm2-wire.log"
+      - name: Preserve diagnostic and test output
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: openm2-wire
+          path: ${{ runner.temp }}/openm2-wire.log
+          retention-days: 7
+          if-no-files-found: warn
+
+  android-core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Fetch exact audited source and verify license and policy
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          mkdir "$RUNNER_TEMP/openm2"
+          cd "$RUNNER_TEMP/openm2"
+          git init -q
+          git remote add origin https://github.com/OpenM2-dev/openm2.git
+          git -c protocol.file.allow=never fetch --depth=1 origin 6f6e5710d56439c2212725105d856aef410d007b
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 6f6e5710d56439c2212725105d856aef410d007b
+          test "$(git hash-object LICENSE-MIT)" = f8e47884f6d2f7817c35bf5c6df954c903d859fd
+          test "$(git hash-object LICENSE-APACHE)" = d645695673349e3947e8e5ae42332d0ac3164cd7
+          test "$(git hash-object docs/source-policy.md)" = 8a5e81d6d642fae720cd40fcf84ad0f2891f3484
+          test "$(git hash-object rust-toolchain.toml)" = 35440c48c9e69d34a72a2882f2cdd7bf9ba631f3
+          rustup toolchain install 1.99.1 --profile minimal
+      - name: Cross-check reusable platform-independent crates for Android ABIs
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/openm2"
+          rustup target add --toolchain 1.99.1 aarch64-linux-android x86_64-linux-android
+          for target in aarch64-linux-android x86_64-linux-android; do
+            cargo +1.99.1 check --locked --target "$target" -p m2-core -p m2-protocol -p m2-content -p m2-assets 2>&1 | tee -a "$RUNNER_TEMP/openm2-android-core.log"
+          done
+      - name: Preserve diagnostic and test output
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: openm2-android-core
+          path: ${{ runner.temp }}/openm2-android-core.log
+          retention-days: 7
+          if-no-files-found: warn
+
+  android-render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Fetch exact audited source and verify license and policy
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          mkdir "$RUNNER_TEMP/openm2"
+          cd "$RUNNER_TEMP/openm2"
+          git init -q
+          git remote add origin https://github.com/OpenM2-dev/openm2.git
+          git -c protocol.file.allow=never fetch --depth=1 origin 6f6e5710d56439c2212725105d856aef410d007b
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 6f6e5710d56439c2212725105d856aef410d007b
+          test "$(git hash-object LICENSE-MIT)" = f8e47884f6d2f7817c35bf5c6df954c903d859fd
+          test "$(git hash-object LICENSE-APACHE)" = d645695673349e3947e8e5ae42332d0ac3164cd7
+          test "$(git hash-object docs/source-policy.md)" = 8a5e81d6d642fae720cd40fcf84ad0f2891f3484
+          test "$(git hash-object rust-toolchain.toml)" = 35440c48c9e69d34a72a2882f2cdd7bf9ba631f3
+          rustup toolchain install 1.99.1 --profile minimal
+      - name: Diagnose existing renderer and UI cross-target compile support
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/openm2"
+          rustup target add --toolchain 1.99.1 aarch64-linux-android
+          cargo +1.99.1 check --locked --target aarch64-linux-android -p m2-render -p m2-ui 2>&1 | tee "$RUNNER_TEMP/openm2-android-render.log"
+      - name: Preserve diagnostic and test output
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: openm2-android-render
+          path: ${{ runner.temp }}/openm2-android-render.log
+          retention-days: 7
+          if-no-files-found: warn
+
