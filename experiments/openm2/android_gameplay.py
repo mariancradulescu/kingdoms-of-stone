@@ -54,7 +54,7 @@ def adb(*args, timeout=120):
     return sp.check_output(["adb",*args],stderr=sp.STDOUT,timeout=timeout,text=True)
 
 def bot(pin, name, args):
-    base=["/data/local/tmp/kos-openm2","bot","--host","127.0.0.1",
+    base=["env","LD_LIBRARY_PATH=/data/local/tmp","/data/local/tmp/kos-openm2","bot","--host","127.0.0.1",
           "--auth-port","11002","--game-port","13001","--server-key",pin,
           "--provider","key","--device-key","/data/local/tmp/kos-device.pem",
           "--capture",f"/data/local/tmp/{name}.m2cap"]
