@@ -50,8 +50,16 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/openm2"
-          test "$(git hash-object crates/m2-cli/src/clipboard.rs)" = 1d70ddf7d2792b1c15af43d7e35925435c1ed8b3
-          test "$(git hash-object crates/m2-cli/Cargo.toml)" = c2d2cd0750e0adfb8c367bc7b6c5fdb7df5832b
+          for file in crates/m2-cli/src/clipboard.rs crates/m2-cli/Cargo.toml; do
+            committed=$(git rev-parse "HEAD:$file")
+            actual=$(git hash-object "$file")
+            printf '%s committed=%s worktree=%s\n' "$file" "$committed" "$actual"
+            test "$committed" = "$actual"
+          done
+          test "$(git rev-parse HEAD)" = 6f6e5710d56439c2212725105d856aef410d007b
+          git status --porcelain
+          test -z "$(git status --porcelain)"
+          test -s "$GITHUB_WORKSPACE/experiments/openm2/adapt_clipboard.py"
           python3 "$GITHUB_WORKSPACE/experiments/openm2/adapt_clipboard.py" "$RUNNER_TEMP/openm2" "$RUNNER_TEMP/clipawl"
           git diff > "$RUNNER_TEMP/clipboard-source.patch"
           cargo +1.99.1 metadata --filter-platform aarch64-linux-android --format-version 1 > "$RUNNER_TEMP/clipboard-metadata.json"
