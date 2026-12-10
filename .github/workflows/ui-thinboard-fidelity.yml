@@ -37,6 +37,11 @@ jobs:
           npm install --ignore-scripts --no-audit --no-fund
           cp package-lock.json "$RUNNER_TEMP/evidence/"
           node --check scripts/convert-icons.mjs
+      - name: Adapt existing nonoverlapping source placements to preserve exact bytes
+        run: |
+          set -euo pipefail
+          python3 "$GITHUB_WORKSPACE/experiments/items/preserve_thinboard.py" "$RUNNER_TEMP/item"
+          git -C "$RUNNER_TEMP/item" diff -- scripts/build-board.mjs > "$RUNNER_TEMP/evidence/assembly.patch"
       - name: Run existing ThinBoard assembler with exact pixel readback checks
         run: |
           set -euo pipefail
