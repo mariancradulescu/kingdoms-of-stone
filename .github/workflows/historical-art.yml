@@ -1,0 +1,47 @@
+name: Historical art quality qualification
+on:
+  push:
+    branches: [dev/v15-android-visual-quality]
+    paths: ['.github/workflows/historical-art.yml','experiments/openm2/qualify_historical_art.py']
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/historical-art.yml','experiments/openm2/qualify_historical_art.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  historical-models:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Recover actual validated host renderer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/host" "$RUNNER_TEMP/art-evidence"
+          cd "$RUNNER_TEMP/host"
+          gh api "repos/$GH_REPO/actions/artifacts/16435935074/zip" > bundle.zip
+          echo "76445069e2d02bda54e05efbcace02ae50e4f27206303cf38a9ffe99e87b10a1  bundle.zip" | sha256sum -c
+          unzip -q bundle.zip
+          sha256sum -c SHA256SUMS
+          tar -xf host.tar
+          test -x openm2
+      - name: Qualify existing historical art with real renderer
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libasound2t64 libvulkan1 libegl1 libgl1 mesa-vulkan-drivers libgl1-mesa-dri xvfb xauth python3-pil
+          xvfb-run -a /usr/bin/python3 "$GITHUB_WORKSPACE/experiments/openm2/qualify_historical_art.py" "$RUNNER_TEMP/host/openm2" "$RUNNER_TEMP/art-evidence"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: historical-art-evidence
+          path: ${{ runner.temp }}/art-evidence/
+          retention-days: 7
+          if-no-files-found: warn
