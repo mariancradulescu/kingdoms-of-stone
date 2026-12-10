@@ -58,6 +58,9 @@ def buy(db, buyer, request, listing, expected_price, now):
             balances=dict(balances)
             if set(balances)!={buyer,seller} or balances[buyer]<price or balances[seller]+price>MAX_BALANCE:
                 raise ValueError("wallet constraints")
+            from .loot import CAPACITY
+            if db.execute("SELECT count(*) FROM items WHERE owner=?",(buyer,)).fetchone()[0]>=CAPACITY:
+                raise ValueError("inventory full")
             owner=db.execute("SELECT owner FROM items WHERE id=?",(item,)).fetchone()
             if owner!=(seller,):
                 raise ValueError("ownership changed")
