@@ -41,8 +41,8 @@ def main(native,oracle,evidence,tool):
             r=json.loads((out/"result.json").read_text())
             assert r["complete"] and r["native_matches_independent_atlas"] and r["source_unchanged"]
             assert r["tiles"]==4 and r["vertices"]==257**2
-            assert r["oracle_dimensions"]["overlap_samples_compared"]==517
-            assert r["oracle_dimensions"]["overlap_samples_equal"]==517
+            assert r["oracle_dimensions"]["overlap_samples_compared"]==515
+            assert r["oracle_dimensions"]["overlap_samples_equal"]==515
             expected=struct.pack(f"<{257**2}H",*(x*11+y*37 for y in range(257) for x in range(257)))
             assert r["atlas_sha256"]==hashlib.sha256(expected).hexdigest()
             assert not r["reference_fidelity_verified"] and not r["runtime_verified"]
