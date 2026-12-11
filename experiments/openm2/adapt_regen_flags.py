@@ -42,7 +42,7 @@ patch("crates/m2-content/src/write.rs",'''    let _ = writeln!(out, "respawn = {
     if let Some(rotation) = g.rotation''')
 content="crates/m2-cli/src/content.rs"
 # A new server content layout requires reimport from the same source.
-patch(content,"pub const IMPORT: u32 = 10001;","pub const IMPORT: u32 = 10002;")
+patch(content,"pub const IMPORT: u32 = 10001;","pub const IMPORT: u32 = 10003;")
 patch(content,'''    tally.chances += usize::from(line.chance < 100);''','''    tally.chances += usize::from(line.chance != 100);''')
 patch(content,'''    file.groups.push(Group {
         map: map.name.clone(),''','''    file.groups.push(Group {

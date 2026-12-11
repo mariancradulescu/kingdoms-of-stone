@@ -115,3 +115,54 @@ patch(content,'''    write(&content, &args.out, args.force)?;
     }
 
     println!(''')
+
+# The historic Metin2 category 7 plus source WOLFMAN descriptor and known
+# classic group IDs establish scoped identity; no automatic modern skill
+# mapping, no copied formulas, and no authorization to create a character.
+patch(model,'''    Shaman,
+    /// Every job's: support skills that work by themselves.''','''    Shaman,
+    /// The Lycan's classic single specialization (race 8).
+    Lycan,
+    /// Every job's: support skills that work by themselves.''')
+patch(model,"pub const ALL: [(SkillJob, &'static str); 6]","pub const ALL: [(SkillJob, &'static str); 7]")
+patch(model,'        (SkillJob::Shaman, "shaman"),','        (SkillJob::Shaman, "shaman"),\n        (SkillJob::Lycan, "lycan"),')
+patch(model,"            SkillJob::Shaman => Some(3),","            SkillJob::Shaman => Some(3),\n            SkillJob::Lycan => Some(4),")
+patch(content,'''    for line in &table {
+        let job = match line.category {''','''    for line in &table {
+        let wolfman = descriptions.as_ref().and_then(|d| d.get(line.vnum))
+            .is_some_and(|d| d.job.as_bytes() == b"WOLFMAN");
+        // Preserve only the mutually corroborating classic source identity.
+        // Unknown/contradictory categories remain counted as losses.
+        let classic_lycan = (170..=175).contains(&line.vnum);
+        if (wolfman || classic_lycan || line.category == 7)
+            && !(wolfman && classic_lycan && line.category == 7) {
+            tally.skipped_skills += 1;
+            continue;
+        }
+        let job = match line.category {''')
+patch(content,"            5 => SkillJob::Horse,","            5 => SkillJob::Horse,\n            7 => SkillJob::Lycan,")
+# A candidate-specific data table may name a Lycan teacher. It must not
+# silently authorize a second specialization. Actual quest NPCs remain unknown.
+patch(valid,"    if !matches!(t.group, 1 | 2) {","""    if t.job == crate::model::SkillJob::Lycan && t.group != 1 {
+        ctx.error(loc, format!("group {}: Lycan has only group 1", t.group));
+        ok = false;
+    } else if !matches!(t.group, 1 | 2) {""")
+patch("crates/m2-content/tests/parse.rs",'''#[test]
+fn teachers_are_npcs_of_a_job_without_a_shop() {''','''#[test]
+fn kos_lycan_skill_and_teacher_schema_roundtrip() {
+    let mut sources = folder();
+    sources.insert("skills.toml", SKILLS.replace("vnum = 1\\n", "vnum = 170\\n")
+        .replacen("job = \\"warrior\\"", "job = \\"lycan\\"", 1)).unwrap();
+    // NPC 1004 is the existing upstream teacher fixture, not a real NPC ID.
+    sources.insert("teachers.toml", "format = 1\\n[[teacher]]\\nnpc = 1004\\njob = \\"lycan\\"\\ngroup = 1\\n").unwrap();
+    let content = parse(&sources).unwrap();
+    assert_eq!(content.skill(170).unwrap().job.job(), Some(4));
+    assert_eq!(content.skill(170).unwrap().job.name(), "lycan");
+    assert_eq!(content.teacher(1004).unwrap().group, 1);
+    sources.insert("teachers.toml", "format = 1\\n[[teacher]]\\nnpc = 1004\\njob = \\"lycan\\"\\ngroup = 2\\n").unwrap();
+    assert!(errors(&sources).contains("Lycan has only group 1"));
+    println!("KOS_LYCAN_SKILL_TEACHER_SCHEMA_PASS");
+}
+
+#[test]
+fn teachers_are_npcs_of_a_job_without_a_shop() {''')

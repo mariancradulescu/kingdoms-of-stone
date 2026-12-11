@@ -13,8 +13,17 @@ fn kos_server_import_preserves_lycan_run_motion_and_reports_losses() {
     assert_eq!(content.race(0).unwrap().run_speed,4.5);
     assert_eq!(content.race(8).unwrap().run_speed,5.0);
     assert!(content.race(9).is_none());
+    let lycan = content.skill(170).unwrap();
+    assert_eq!(lycan.job, SkillJob::Lycan);
+    assert_eq!(lycan.job.job(), Some(4));
+    assert!(lycan.amount.is_some());
+    for id in [171,172,176] {
+        assert!(content.skill(id).is_none(), "unqualified Lycan identity {id}");
+    }
+    assert!(content.skill(1).is_some());
+    println!("KOS_LYCAN_SKILL_SOURCE_READBACK_PASS");
     let json:serde_json::Value=serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    assert_eq!(json["content_import_revision"],10002);
+    assert_eq!(json["content_import_revision"],10003);
     assert_eq!(json["official_fidelity_verified"],false);
     assert_eq!(json["converted"]["races"][8]["source_motion_found"],true);
     assert_eq!(json["converted"]["races"][8]["run_speed"],5.0);
