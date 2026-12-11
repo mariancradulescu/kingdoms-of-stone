@@ -92,7 +92,16 @@ try:
                 "unique_colors":len(hist),
                 "top_colors":sorted(hist,reverse=True)[:12],
                 "internal_fixture_only":True}
-    baseline=stats(desktop.read_bytes())
+    # This script only receives the upstream authored regression fixture.
+    # Preserve exact raw captures, never label them as real Metin2 art.
+    frames=evidence/"INTERNAL_FIXTURE_ONLY"
+    frames.mkdir()
+    (frames/"SCOPE.txt").write_text(
+        "Technical test-only captures. Not authentic Metin2 art, not visual acceptance.\n"
+        "Native desktop and Android emulator frames; no synthetic image generation.\n")
+    desktop_raw=desktop.read_bytes()
+    baseline=stats(desktop_raw)
+    (frames/"desktop-reference.png").write_bytes(desktop_raw)
     (evidence/"desktop-reference-frame.json").write_text(json.dumps(baseline,indent=2))
     if baseline["green_fraction"]<0.01:
         raise RuntimeError("desktop reference terrain not visible: "+str(baseline))
@@ -144,6 +153,7 @@ try:
             result=stats(raw)
             (evidence/(label+"-frame.json")).write_text(json.dumps(result,indent=2))
             if result["green_fraction"]>=0.01:
+                (frames/(label+".png")).write_bytes(raw)
                 break
             time.sleep(1)
         else:
@@ -184,6 +194,12 @@ try:
     time.sleep(2)
     require_clean_gl(adb("logcat","-d").decode(errors="replace"))
     check_frame("resumed")
+    for filename,label in [("desktop-reference.png","desktop-reference"),("before.png","before"),("resumed.png","resumed")]:
+        saved=frames/filename
+        metadata=json.loads((evidence/(label+"-frame.json")).read_text())
+        assert hashlib.sha256(saved.read_bytes()).hexdigest()==metadata["sha256"]
+        assert metadata["internal_fixture_only"] is True
+    print("KOS_INTERNAL_FIXTURE_FRAME_BYTES_RETAINED_PASS",flush=True)
     print("KOS_NATIVE_GRAPHICAL_REAL_SERVER_TOUCH_RESUME_PASS",flush=True)
     (evidence/"graphical-result.json").write_text(json.dumps({
         "native_activity":True,"same_patched_server":True,
