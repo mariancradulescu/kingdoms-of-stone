@@ -47,21 +47,31 @@ def read_toml(root,rel):
     with p.open("rb") as f:
         return tomllib.load(f)
 
-def unique_ids(records,key):
-    ids=[row[key] for row in records]
-    if any(type(x) is not int or x<0 for x in ids) or len(set(ids))!=len(ids):
-        raise ValueError(f"invalid or duplicate {key} identities")
+def identity_set(ids,label):
+    if not isinstance(ids,list) or any(type(x) is not int or x<0 for x in ids) or len(set(ids))!=len(ids):
+        raise ValueError(f"invalid or duplicate {label} identities")
     return set(ids)
+
+def unique_ids(records,key):
+    return identity_set([row[key] for row in records],key)
 
 def difference(a,b):
     return {"both":sorted(a&b),"client_only":sorted(a-b),"server_only":sorted(b-a)}
 
+def numeric_pair(values,label,positive=False):
+    if (not isinstance(values,list) or len(values)!=2 or
+            any(type(v) not in (int,float) or not math.isfinite(v) or
+                (positive and v<=0) for v in values)):
+        raise ValueError(f"invalid {label} coordinates or dimensions")
+    return values
+
 def close_pair(a,b):
-    return len(a)==len(b)==2 and all(math.isclose(x,y,abs_tol=0.005,rel_tol=0) for x,y in zip(a,b))
+    return all(math.isclose(x,y,abs_tol=0.005,rel_tol=0) for x,y in zip(a,b))
 
 def map_key(name):
-    parts=PurePosixPath(name.replace("\\","/")).parts
-    if not parts or ".." in parts or name.startswith("/"):
+    normalized=name.replace("\\","/")
+    parts=PurePosixPath(normalized).parts
+    if not parts or normalized.startswith("/") or ":" in normalized or "\x00" in normalized or ".." in parts:
         raise ValueError("invalid map identity")
     return "/".join(parts).lower()
 
@@ -75,11 +85,22 @@ def reconcile(assets,graphic,server):
         raise ValueError("asset manifest revision mismatch")
     converted=server["converted"]
     races=unique_ids(folder.get("player",[]),"race")
+    unique_ids(graphic["player_races"],"race")
+    if any(type(r["imported"]) is not bool for r in graphic["player_races"]):
+        raise ValueError("invalid player import status")
     if races != {r["race"] for r in graphic["player_races"] if r["imported"]}:
         raise ValueError("player report disagrees with imported manifest")
-    motion={r["race"] for r in converted["races"] if r["run_speed"] is not None}
+    server_races=unique_ids(converted["races"],"race")
+    motion=set()
+    for r in converted["races"]:
+        speed=r["run_speed"]
+        if speed is not None:
+            if type(speed) not in (int,float) or not math.isfinite(speed) or speed<=0:
+                raise ValueError("invalid reported run speed")
+            motion.add(r["race"])
+    unique_ids(folder.get("monster",[]),"vnum")
     actors=unique_ids([m for m in folder.get("monster",[]) if m.get("actor")],"vnum")
-    if actors!=set(graphic["npc"]["imported_actor_ids"]):
+    if actors!=identity_set(graphic["npc"]["imported_actor_ids"],"graphic monster"):
         raise ValueError("actor report disagrees with imported manifest")
     def table_ids(field,row):
         path=folder.get(field)
@@ -98,8 +119,12 @@ def reconcile(assets,graphic,server):
         areas=entry.get("size",data["size"])
         if len(areas)!=2 or not all(type(v) is int and v>0 for v in areas):
             raise ValueError("invalid map area dimensions")
-        extent=[v*128*data["cell"] for v in areas]
-        by_name.setdefault(name,[]).append({"base":entry["at"],"size":extent})
+        cell=data["cell"]
+        if type(cell) not in (int,float) or not math.isfinite(cell) or cell<=0:
+            raise ValueError("invalid map cell size")
+        extent=numeric_pair([v*128*cell for v in areas],"client map extent",positive=True)
+        base=numeric_pair(entry["at"],"client map origin")
+        by_name.setdefault(name,[]).append({"base":base,"size":extent})
     seen=set()
     maps=[]
     for row in converted["maps"]:
@@ -108,16 +133,22 @@ def reconcile(assets,graphic,server):
             raise ValueError("ambiguous server map identity")
         seen.add(name)
         matches=by_name.get(name,[])
-        matching=[a for a in matches if close_pair(a["base"],row["base"]) and close_pair(a["size"],row["size"])]
-        state="aligned" if len(matches)==1 and len(matching)==1 else (
-            "missing_client_map" if not matches else "ambiguous_or_mismatched")
+        base=numeric_pair(row["base"],"server map origin")
+        extent=numeric_pair(row["size"],"server map extent",positive=True)
+        matching=[a for a in matches if close_pair(a["base"],base) and close_pair(a["size"],extent)]
+        if name in unplaced:
+            state="ambiguous_or_mismatched" if matches or unplaced.count(name)>1 else "unplaced_client_map"
+        else:
+            state="aligned" if len(matches)==1 and len(matching)==1 else (
+                "missing_client_map" if not matches else "ambiguous_or_mismatched")
         maps.append({"name":name,"state":state,"server_base":row["base"],"server_size":row["size"],
                      "client_placements":matches,"walk_mask":row["walk_mask"],"water_mask":row["water_mask"]})
     return {"races":difference(races,motion),"classic_races_without_actor":sorted(set(range(9))-races),
             "classic_races_without_run_speed":sorted(set(range(9))-motion),
-            "monster_actor_ids":difference(actors,set(converted["monster_ids"])),
-            "item_ids":difference(table_ids("items","item"),set(converted["item_ids"])),
-            "skill_ids":difference(table_ids("skills","skill"),set(converted["skill_ids"])),
+            "server_races_without_run_speed":sorted(server_races-motion),
+            "monster_actor_ids":difference(actors,identity_set(converted["monster_ids"],"server monster")),
+            "item_ids":difference(table_ids("items","item"),identity_set(converted["item_ids"],"server item")),
+            "skill_ids":difference(table_ids("skills","skill"),identity_set(converted["skill_ids"],"server skill")),
             "maps":maps,"client_only_maps":sorted(set(by_name)-seen),"unplaced_client_maps":sorted(unplaced),
             "source_conversion_losses":{"graphics_missing":graphic["missing_reference_count"],
                 "graphics_failed":graphic["conversion_failure_count"],
