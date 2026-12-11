@@ -2,7 +2,7 @@ name: Metin2 same-source native client and server corpus audit
 on:
   pull_request:
     branches: [main]
-    paths: ['tools/prepare_reference_corpus.py','tools/assemble_reference_sources.py','tests/test_assemble_reference_sources.py','experiments/openm2/assemble_selected_pack.rs','experiments/openm2/modern_mob.rs','tools/convert_group_collections.py','tools/qualify_operator_content.py','tests/test_operator_content.py','tests/test_reference_corpus.py','experiments/openm2/same_source_corpus.rs','.github/workflows/metin2-same-source-corpus.yml','experiments/openm2/adapt_*.py','experiments/openm2/prepare_common_source.py','experiments/textures/**']
+    paths: ['tools/prepare_reference_corpus.py','tools/assemble_reference_sources.py','tests/test_assemble_reference_sources.py','experiments/openm2/assemble_selected_pack.rs','experiments/openm2/modern_mob.rs','experiments/openm2/modern_item.rs','experiments/openm2/adapt_modern_item_catalog.py','tools/convert_group_collections.py','tools/qualify_operator_content.py','tests/test_operator_content.py','tests/test_reference_corpus.py','experiments/openm2/same_source_corpus.rs','.github/workflows/metin2-same-source-corpus.yml','experiments/openm2/adapt_*.py','experiments/openm2/prepare_common_source.py','experiments/textures/**']
   workflow_dispatch:
 permissions:
   contents: read
@@ -50,6 +50,7 @@ jobs:
           grep -F KOS_COMBINED_NATIVE_SERVER_INPUTS_PASS "$RUNNER_TEMP/evidence/corpus-tests.log"
           grep -F KOS_COMPLEMENTARY_SOURCES_NATIVE_PAIRED_PASS "$RUNNER_TEMP/evidence/corpus-tests.log"
           grep -F KOS_MODERN_MOB_CATALOG_NATIVE_ASSET_PASS "$RUNNER_TEMP/evidence/corpus-tests.log"
+          grep -F KOS_MODERN_ITEM_CATALOG_NATIVE_ASSET_PASS "$RUNNER_TEMP/evidence/corpus-tests.log"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
