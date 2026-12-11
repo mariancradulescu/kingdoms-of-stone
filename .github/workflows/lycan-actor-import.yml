@@ -46,6 +46,8 @@ jobs:
           cargo +1.99.1 test --locked -p m2-cli --bin openm2 kos_lycan_ -- --nocapture 2>&1 | tee "$RUNNER_TEMP/evidence/client-identity-tests.log"
           grep -F KOS_LYCAN_CHARACTER_IDENTITY_PASS "$RUNNER_TEMP/evidence/client-identity-tests.log"
           grep -F KOS_LYCAN_SKILL_WINDOW_PASS "$RUNNER_TEMP/evidence/client-identity-tests.log"
+          cargo +1.99.1 test --locked -p m2-protocol -p m2-core -p m2-server-core -- --nocapture 2>&1 | tee "$RUNNER_TEMP/evidence/shared-client-server-tests.log"
+          grep -F KOS_LYCAN_SHARED_SERVER_MEMBERSHIP_PASS "$RUNNER_TEMP/evidence/shared-client-server-tests.log"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
