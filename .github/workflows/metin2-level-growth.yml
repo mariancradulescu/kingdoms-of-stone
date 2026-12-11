@@ -1,0 +1,64 @@
+name: Metin2 persistent level growth data
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/metin2-level-growth.yml','experiments/openm2/adapt_level_growth.py','experiments/openm2/adapt_lycan_assets.py','research/v16/level-growth-persistence.md']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  storage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:18-alpine@sha256:77f585114c32fbca283dc835b0596f4e52b51b4c6662d7810b2f4084f60a1873
+        env:
+          POSTGRES_PASSWORD: openm2-ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    env:
+      OPENM2_TEST_DATABASE_URL: postgres://postgres:openm2-ci@127.0.0.1:5432/postgres
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_DEV_STRIP: symbols
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Recover pinned existing server and preserve observed growth
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/openm2" "$RUNNER_TEMP/evidence"
+          cd "$RUNNER_TEMP/openm2"
+          git init -q
+          git remote add origin https://github.com/OpenM2-dev/openm2.git
+          git fetch --depth=1 origin 6f6e5710d56439c2212725105d856aef410d007b
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD:LICENSE-MIT)" = f8e47884f6d2f7817c35bf5c6df954c903d859fd
+          test "$(git rev-parse HEAD:crates/m2-server-core/src/store.rs)" = eadde0f244a5510fbb0cec0d64cf0fdb7e8a2fcc
+          test "$(git rev-parse HEAD:crates/m2-server/src/store/file.rs)" = 4505d0d86fd798cec5c50f4422743387cbb33368
+          test "$(git rev-parse HEAD:crates/m2-server/src/store/postgres.rs)" = bc6608c93e8dedefab431ae8909bb09413d294af
+          cp LICENSE-MIT LICENSE-APACHE "$RUNNER_TEMP/evidence/"
+          python3 "$GITHUB_WORKSPACE/experiments/openm2/adapt_lycan_assets.py" "$PWD"
+          python3 "$GITHUB_WORKSPACE/experiments/openm2/adapt_level_growth.py" "$PWD"
+          git add -N crates/m2-protocol/src/profile/openm2/lycan_identity.rs crates/m2-server/src/store/migrations/0013_level_growth.sql
+          git diff > "$RUNNER_TEMP/evidence/adaptation.patch"
+          rustup toolchain install 1.99.1 --profile minimal
+          cargo +1.99.1 test --locked -p m2-server-core -p m2-server -- --nocapture 2>&1 | tee "$RUNNER_TEMP/evidence/server-storage-tests.log"
+          grep -F KOS_GROWTH_LEGACY_AND_PAIR_READBACK_PASS "$RUNNER_TEMP/evidence/server-storage-tests.log"
+          for test in storage_in_memory_follows_the_rules storage_in_a_save_follows_the_rules a_save_comes_back_the_same_when_it_is_opened_again storage_in_postgres_follows_the_rules; do
+            grep -E "test $test \.\.\. ok" "$RUNNER_TEMP/evidence/server-storage-tests.log"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: metin2-level-growth-storage
+          path: ${{ runner.temp }}/evidence/
+          retention-days: 7
+          if-no-files-found: warn
