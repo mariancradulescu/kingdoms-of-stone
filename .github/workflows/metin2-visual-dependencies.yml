@@ -1,0 +1,40 @@
+name: Complementary Metin2 visual dependency qualification
+on:
+  pull_request:
+    branches: [main]
+    paths: ['tools/audit_complementary_visual_dependencies.py','experiments/openm2/verify_visual_dependencies.py','.github/workflows/metin2-visual-dependencies.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Run exact independent extractor and complementary source regression
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/oracle" "$RUNNER_TEMP/evidence"
+          git -C "$RUNNER_TEMP/oracle" init -q
+          git -C "$RUNNER_TEMP/oracle" remote add origin https://github.com/EnriqueGF/metin2-godot.git
+          git -C "$RUNNER_TEMP/oracle" fetch --depth=1 origin 078d39a41a3ef17c9e09fb9807956cb1a2f16641
+          git -C "$RUNNER_TEMP/oracle" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/oracle" rev-parse HEAD:LICENSE)" = cf0c5a4e2dd969881c61718c1def6cb6ef4a59bf
+          cp "$RUNNER_TEMP/oracle/LICENSE" "$RUNNER_TEMP/evidence/LICENSE-oracle"
+          python3 "$RUNNER_TEMP/oracle/tools/tests/test_asset_dependencies.py" 2>&1 | tee "$RUNNER_TEMP/evidence/oracle-tests.log"
+          python3 experiments/openm2/verify_visual_dependencies.py "$RUNNER_TEMP/oracle" "$RUNNER_TEMP/evidence/fixture" "$GITHUB_WORKSPACE/tools/audit_complementary_visual_dependencies.py" | tee "$RUNNER_TEMP/evidence/qualification.log"
+          grep -F KOS_COMPLEMENTARY_VISUAL_DEPENDENCY_CROSS_SOURCE_PASS "$RUNNER_TEMP/evidence/qualification.log"
+          test -z "$(git -C "$RUNNER_TEMP/oracle" status --porcelain --untracked-files=all)"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: complementary-visual-dependency-test-only
+          path: ${{ runner.temp }}/evidence/
+          retention-days: 7
+          if-no-files-found: warn
