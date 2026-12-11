@@ -8,7 +8,8 @@ import shlex
 import shutil
 import subprocess as sp
 import sys
-import tarfile
+import hashlib
+from collections import Counter
 import time
 
 host, evidence = (Path(x).resolve() for x in sys.argv[1:])
@@ -63,6 +64,38 @@ try:
                             stderr=sp.STDOUT,timeout=90,text=True)
     (evidence/"graphical-create.log").write_text(report)
     assert "game: created KOSNative" in report and "logged out" in report
+    # Use a normal landscape handset resolution rather than the tiny
+    # 640x320 default emulator surface. It also makes UI hit tests meaningful.
+    shell("wm","size","720x1280")
+    shell("wm","density","160")
+    (evidence/"display-config.txt").write_text(shell("wm","size")+"\n"+shell("wm","density")+"\n")
+    # Positive control: same adapted client, asset folder, server, character,
+    # default camera and interface, with a desktop offscreen GPU target.
+    from PIL import Image
+    desktop=private/"desktop.png"
+    out=sp.check_output(["xvfb-run","-a",str(host/"openm2"),"play",*common,
+        "--device-key",str(key),"--slot","0","--no-browser","--mute",
+        "--assets",str(host/"runtime-assets"),"--size","1280x720",
+        "--screen","game","--stay","2","--screenshot",str(desktop)],
+        stderr=sp.STDOUT,timeout=150,text=True)
+    (evidence/"desktop-reference.log").write_text(out)
+    assert "KOSNative on m" in out
+    def stats(raw):
+        image=Image.open(io.BytesIO(raw)).convert("RGB")
+        hist=image.getcolors(image.width*image.height)
+        assert hist is not None
+        total=image.width*image.height
+        green=sum(n for n,(r,g,b) in hist if g>r+20 and g>b+20 and g>40)
+        return {"width":image.width,"height":image.height,
+                "sha256":hashlib.sha256(raw).hexdigest(),
+                "green_fraction":green/total,
+                "unique_colors":len(hist),
+                "top_colors":sorted(hist,reverse=True)[:12],
+                "internal_fixture_only":True}
+    baseline=stats(desktop.read_bytes())
+    (evidence/"desktop-reference-frame.json").write_text(json.dumps(baseline,indent=2))
+    if baseline["green_fraction"]<0.01:
+        raise RuntimeError("desktop reference terrain not visible: "+str(baseline))
     adb("shell","am","force-stop",package)
     app("mkdir","-p","files")
     root=app("pwd")+"/files"
@@ -105,22 +138,26 @@ try:
     # Verify a real displayed frame contains the upstream fixture terrain.
     # This is only an internal graphics regression, never product imagery.
     def check_frame(label):
-        from PIL import Image
-        import hashlib
-        raw=adb("exec-out","screencap","-p")
-        image=Image.open(io.BytesIO(raw)).convert("RGB")
-        pixels=list(image.getdata())
-        green=sum(g>r+20 and g>b+20 and g>40 for r,g,b in pixels)
-        ratio=green/len(pixels)
-        result={"width":image.width,"height":image.height,
-                "sha256":hashlib.sha256(raw).hexdigest(),
-                "green_fraction":ratio,"internal_fixture_only":True}
-        (evidence/(label+"-frame.json")).write_text(json.dumps(result,indent=2))
-        if ratio<0.01:
+        # Wait for the compositor, not only the client's world title.
+        for _ in range(10):
+            raw=adb("exec-out","screencap","-p")
+            result=stats(raw)
+            (evidence/(label+"-frame.json")).write_text(json.dumps(result,indent=2))
+            if result["green_fraction"]>=0.01:
+                break
+            time.sleep(1)
+        else:
+            (evidence/(label+"-window.txt")).write_text(shell("dumpsys","window","windows"))
+            (evidence/(label+"-layers.txt")).write_text(shell("dumpsys","SurfaceFlinger","--list"))
             raise RuntimeError("expected fixture terrain not visible: "+str(result))
-    time.sleep(2)
+        return result
+    assert "KOS_ANDROID_FIRST_PRESENT" in log
+    assert "(Vulkan" in log, "Vulkan native path was not exercised"
+    require_clean_gl(log)
     check_frame("before")
-    shell("input","tap","400","200")
+    pid_before=shell("pidof",package)
+    assert pid_before
+    shell("input","tap","800","400")
     require_clean_gl(wait_log("KOS_REFERENCE_TOUCH","graphical-device.log",30))
     # HOME on the tiny rotating emulator returned immediately to our task
     # in the previous log. Launch an explicit opaque settings activity and
@@ -137,7 +174,11 @@ try:
     require_clean_gl(wait_log("KOS_REFERENCE_SUSPENDED","graphical-device.log",40))
     adb("logcat","-c")
     shell("am","start","-W","-n",activity)
-    require_clean_gl(wait_log("KOS_REFERENCE_SCREEN: KOSNative on m","graphical-resumed.log"))
+    resumed=wait_log("KOS_REFERENCE_SCREEN: KOSNative on m","graphical-resumed.log")
+    require_clean_gl(resumed)
+    assert "KOS_ANDROID_FIRST_PRESENT" in resumed
+    assert "KOS_REFERENCE_NATIVE_ENTRY" not in resumed, "Activity restarted instead of resumed"
+    assert shell("pidof",package)==pid_before, "process changed across suspend"
     time.sleep(2)
     require_clean_gl(adb("logcat","-d").decode(errors="replace"))
     check_frame("resumed")
@@ -153,4 +194,6 @@ finally:
         server.terminate()
         try: server.wait(timeout=20)
         except sp.TimeoutExpired: server.kill(); server.wait()
+    sp.run(["adb","shell","wm","size","reset"],check=False)
+    sp.run(["adb","shell","wm","density","reset"],check=False)
     shutil.rmtree(private)
