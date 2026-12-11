@@ -292,6 +292,29 @@ jobs:
           grep -F KOS_REFERENCE_CONTENT_REQUIRED "$evidence/logcat.log"
           if grep -E 'FATAL EXCEPTION|Fatal signal|UnsatisfiedLinkError|KOS_REFERENCE_SCREEN:' "$evidence/logcat.log"; then exit 1; fi
           echo "KOS_NATIVE_REFERENCE_ENTRY_PASS_NO_CONTENT"
+      - name: Qualify binary private transport before gameplay
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          python3 - <<'PY'
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
+          from tools.install_reference_content import Device
+          d=Device(timeout=60)
+          d.run("shell","am","force-stop","org.kos.referenceclient")
+          d.app("mkdir","-p","files")
+          target="files/kos-transport-probe.bin"
+          try:
+              with TemporaryDirectory() as tmp:
+                  p=Path(tmp)/"probe.bin"
+                  p.write_bytes(bytes(range(256))*4097)
+                  size,_=d.write_private_file(p,target)
+                  assert size==1048832
+              print("KOS_ANDROID_BINARY_PRIVATE_TRANSPORT_PASS")
+          finally:
+              d.app("rm","-f",target)
+          PY
       - name: Execute actual Android bot and graphical Activity against same adapted server
         shell: bash
         run: |

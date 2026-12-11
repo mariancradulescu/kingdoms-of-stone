@@ -126,6 +126,31 @@ class Device:
                 if raw:
                     print("ADB "+label+": "+raw.decode(errors="replace")[-8000:],flush=True)
             raise
+    def write_private_file(self, source, target):
+        # shell v2 without PTY preserves binary stdin and reports the remote
+        # exit status. exec-in did not create its target in run 48758266863.
+        # Restrict writes to app-private, relative paths.
+        if not re.fullmatch(r"files/(?:[A-Za-z0-9._-]+/)*[A-Za-z0-9._-]+",target) or any(
+                part in (".","..") for part in target.split("/")):
+            raise ValueError("invalid private transfer target")
+        expected=digest(source)
+        size=source.stat().st_size
+        command=shlex.join(["run-as",PACKAGE,"sh","-c",
+            'set -eu; umask 077; test ! -e "$1"; cat > "$1"; printf "KOS_PRIVATE_WRITE_OK\\n"',
+            "transfer",target])
+        with source.open("rb") as stream:
+            try:
+                reply=self.run("shell","-T",command,stdin=stream)
+            except sp.CalledProcessError as error:
+                raise RuntimeError("ADB private write failed: "+(error.stderr or b"").decode(errors="replace")[-2000:]) from error
+        if reply.strip()!=b"KOS_PRIVATE_WRITE_OK":
+            raise RuntimeError("ADB private write did not acknowledge completion")
+        remote_size=int(self.app("stat","-c","%s",target))
+        remote_hash=self.app("sha256sum",target).split()[0]
+        if remote_size!=size or remote_hash!=expected:
+            raise RuntimeError("ADB private file size or SHA-256 mismatch")
+        return size,expected
+
     def stream(self,stage,files,args):
         # ADB exec-in streaming directly to tar can leave an incomplete
         # extraction without a useful diagnosis. Stage the archive privately,
@@ -136,19 +161,7 @@ class Device:
             archive=Path(directory)/"bundle.tar"
             with archive.open("wb") as stream:
                 checksum=write_bundle(stream,files,args)
-            expected=digest(archive)
-            size=archive.stat().st_size
-            with archive.open("rb") as stream:
-                command=shlex.join(["run-as",PACKAGE,"sh","-c",
-                    'umask 077; cat > "$1"', "transfer",target])
-                result=sp.run(self.command+["exec-in",command],stdin=stream,
-                    stdout=sp.PIPE,stderr=sp.PIPE,timeout=self.timeout)
-                if result.returncode:
-                    raise RuntimeError("ADB archive transfer failed: "+result.stderr.decode(errors="replace")[-2000:])
-            remote_size=int(self.app("stat","-c","%s",target))
-            remote_hash=self.app("sha256sum",target).split()[0]
-            if remote_size!=size or remote_hash!=expected:
-                raise RuntimeError(f"ADB archive mismatch: bytes={remote_size}/{size}, sha256={remote_hash}/{expected}")
+            size,expected=self.write_private_file(archive,target)
             self.app("tar","-xf",target,"-C","files/"+stage)
             self.app("rm",target)
             print(f"KOS_REFERENCE_ARCHIVE_VERIFIED bytes={size} sha256={expected}",flush=True)

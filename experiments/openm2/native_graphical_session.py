@@ -121,9 +121,7 @@ try:
     else:
         raise RuntimeError("existing assets were overwritten")
     # Transfer only the test identity into app-private storage.
-    sp.run(["adb","exec-in",shlex.join(["run-as",package,"sh","-c",
-            "umask 077; cat > files/device.pem"])],input=key.read_bytes(),
-           check=True,timeout=30)
+    Device(timeout=30).write_private_file(key,"files/device.pem")
     app("test","-f","files/assets/assets.toml")
     app("test","-f","files/launch.json")
     adb("logcat","-c")
