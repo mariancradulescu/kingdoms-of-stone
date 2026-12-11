@@ -57,6 +57,7 @@ jobs:
           grep -F KOS_COLLECTION_SOURCE_NATIVE_IMPORT_PASS "$RUNNER_TEMP/evidence/import-tests.log"
           grep -F KOS_NATIVE_WIDE_MONSTER_SPAWN_PASS "$RUNNER_TEMP/evidence/content-tests.log"
           grep -F KOS_NATIVE_WIDE_CLIENT_WORLD_PASS "$RUNNER_TEMP/evidence/content-tests.log"
+          grep -F KOS_NATIVE_WORLD_PROTOCOL_VERSION_GUARD_PASS "$RUNNER_TEMP/evidence/content-tests.log"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
