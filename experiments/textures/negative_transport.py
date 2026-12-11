@@ -7,7 +7,10 @@ import subprocess
 import sys
 from PIL import Image
 
-exe, packer, source_model, client, root = sys.argv[1:]
+exe, packer, source_model, client, root = sys.argv[1:6]
+extension = sys.argv[6] if len(sys.argv)==7 else 'tga'
+assert extension in ('tga','jpg','jpeg')
+coverage = [False, extension=='tga']
 root, client = Path(root), Path(client)
 passed = []
 
@@ -28,14 +31,14 @@ assert changed > 256, f'no substantial rendered texture change: {changed}'
 native = json.loads((root / 'native-readback.json').read_text())
 assert native['native_model_textures'] == 2
 assert [x['stored_levels'] for x in native['sources']] == [6, 1]
-assert [x['coverage'] for x in native['sources']] == [False, True]
-assert [x['original_path'] for x in native['sources']] == [r'D:\ymir work\test\a.dds', r'D:\ymir work\test\b.tga']
+assert [x['coverage'] for x in native['sources']] == coverage
+assert [x['original_path'] for x in native['sources']] == [r'D:\ymir work\test\a.dds', r'D:\ymir work\test\b.' + extension]
 override = Image.open(root / 'override.png').convert('RGB')
 fallback = Image.open(root / 'missing-override.png').convert('RGB')
 assert override.size == after.size == fallback.size
 pixels_override = override.tobytes()
 override_changed = sum(b[i:i+3] != pixels_override[i:i+3] for i in range(0, len(b), 3))
-assert override_changed > 256, 'original b.tga identity did not select the replacement'
+assert override_changed > 256, 'original source identity did not select the replacement'
 assert fallback.tobytes() == b, 'missing replacement did not retain the embedded original texture'
 
 document = json.loads((root / 'bound.gltf').read_text())
@@ -108,7 +111,7 @@ subprocess.run([exe, 'inspect', str(root / 'bound.glb')], check=True, capture_ou
 report = {'pass': True, 'negative_cases': passed, 'negative_case_count': len(passed),
           'rendered_changed_pixels': changed, 'render_size': list(after.size),
           'original_texture_override_changed_pixels': override_changed, 'missing_override_original_pixels_exact': True,
-          'native_source_levels': [6, 1], 'native_coverage': [False, True],
+          'native_source_levels': [6, 1], 'native_coverage': coverage,
           'rendered_reference_fidelity_claim': False}
 (root / 'negative-render-readback.json').write_text(json.dumps(report, indent=2))
 print(json.dumps(report))

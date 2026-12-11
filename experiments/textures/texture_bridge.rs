@@ -7,6 +7,7 @@ use m2_assets::{Vfs, find_texture, safe_relative_path};
 use m2_formats::{RawStr, RgbaImage};
 use m2_formats::dds::{self, Dds, DdsFormat};
 use m2_formats::tga::{self, Tga};
+use m2_formats::jpeg::{self, Jpeg};
 use m2_formats::gr2::model::{Gr2File, Material, Texture};
 use m2_formats::gltf::Gltf;
 use m2_update::Sha256;
@@ -53,6 +54,17 @@ fn fixture(root: &Path) -> Result<()> {
         let path=root.join(safe_relative_path(name.as_bytes()).map_err(anyhow::Error::msg)?);
         fs::create_dir_all(path.parent().context("fixture parent")?)?;
         fs::write(path,data)?;
+    }
+    // Grayscale block-aligned inputs avoid independent JPEG IDCT/chroma rounding
+    // ambiguity. Both source encodings are authored by the pinned original API.
+    let pixels=(0..32).flat_map(|y| (0..16).flat_map(move |x| {
+        let v=(32+((y/8)*2+x/8)*24) as u8;
+        [v,v,v,255]
+    })).collect();
+    let gray=RgbaImage::from_pixels(16,32,pixels).context("JPEG fixture size")?;
+    for (name,data) in [("b.jpg",jpeg::encode(&gray,&[(1,1)],8,0)?),
+                        ("b.jpeg",jpeg::encode_progressive(&gray,&[(1,1)],8)?)] {
+        fs::write(root.join("ymir work/test").join(name),data)?;
     }
     Ok(())
 }
@@ -104,6 +116,9 @@ fn decode(gltf_path: &Path, root: &Path, out: &Path) -> Result<()> {
             let tga=Tga::parse(&bytes)?;
             let alpha=if tga.depth==32 || (tga.depth==16 && tga.alpha_bits>0) {"MASK"} else {"OPAQUE"};
             (vec![tga.decode()?],alpha,"tga")
+        } else if lower.ends_with(b".jpg") || lower.ends_with(b".jpeg") {
+            let extension=if lower.ends_with(b".jpeg") {"jpeg"} else {"jpg"};
+            (vec![Jpeg::parse(&bytes)?.decode()?],"OPAQUE",extension)
         } else { bail!("unsupported source image, no substitution") };
         let first=images.first().context("no source image")?;
         ensure!((first.width(),first.height())==(texture.width,texture.height),"GR2/image dimensions differ");
@@ -142,7 +157,12 @@ fn inspect(path: &Path) -> Result<()> {
     ensure!(part.textures.len()==receipts.len(),"native part lost a source texture");
     for texture in &part.textures {
         let payload=payloads.get(&texture.embedded.context("native source image")?).context("native source payload")?;
-        kos_texture_sidecars::decode_embedded(&texture.file.to_string(),payload)?;
+        let data=kos_texture_sidecars::decode_embedded(&texture.file.to_string(),payload)?;
+        // RawStr Display escapes backslashes and non-ASCII bytes for terminals.
+        // Identity comparisons must use original bytes, not escaped diagnostics.
+        let receipt=receipts.iter().find(|r|r.original_path.as_bytes()==texture.file.as_bytes()).context("native receipt")?;
+        ensure!(data.coverage()==receipt.coverage,"GPU texture coverage policy differs");
+        ensure!(!data.levels().is_empty(),"no renderer texture levels");
     }
     println!("{}",serde_json::to_string(&json!({"native_model_textures":part.textures.len(),"sources":receipts}))?);
     Ok(())

@@ -1,7 +1,9 @@
 """Read actual exported and packed metadata and mesh material assignments."""
 import json,struct,sys
 from pathlib import Path
-src,packed,out=map(Path,sys.argv[1:])
+src,packed,out=map(Path,sys.argv[1:4])
+extension=sys.argv[4] if len(sys.argv)==5 else 'tga'
+assert extension in ('tga','jpg','jpeg')
 gltf=json.loads(src.read_text())
 b=packed.read_bytes()
 assert b[:4]==b"glTF"
@@ -19,7 +21,7 @@ def check(j):
     assert [m["texture"] for m in mat]==[0,None,1]
     assert mat[1]["maps"]==[{"usage":"Diffuse Color","material":2}]
     assert mat[2]["maps"]==[{"usage":"fixture-cycle","material":1}]
-    assert [t["path"] for t in tex]==[r"D:\ymir work\test\a.dds",r"D:\ymir work\test\b.tga"]
+    assert [t["path"] for t in tex]==[r"D:\ymir work\test\a.dds",r"D:\ymir work\test\b."+extension]
     assert [(t["width"],t["height"],t["subFormat"]) for t in tex]==[(32,16,1),(16,32,2)]
     assert mat[0]["maps"]==[]
     # Default-valued metadata is source information too, not an absent field.

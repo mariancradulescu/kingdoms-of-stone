@@ -42,6 +42,9 @@ s = s.replace(old, '''            if let Some(bytes) = stored
                     notes.push(format!("texture not found: {replacement} (instead of {shown}); using embedded source"));
                 }
                 match crate::kos_texture_sidecars::decode_embedded(&shown, bytes) {''', 1)
+old = '    } else if lower.ends_with(".png") {\n        Ok(TextureData::from_png(&bytes)?)'
+assert s.count(old) == 1
+s = s.replace(old, '    } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {\n        crate::kos_texture_sidecars::decode_embedded(&lower, &bytes)\n' + old, 1)
 p.write_text(s)
 shutil.copyfile(scripts / "kos_texture_sidecars.rs", root / "crates/m2-cli/src/kos_texture_sidecars.rs")
 examples = root / "crates/m2-cli/examples"

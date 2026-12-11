@@ -7,7 +7,9 @@ import struct
 import sys
 from PIL import Image
 
-source, packed, receipts_path, output = map(Path, sys.argv[1:])
+source, packed, receipts_path, output = map(Path, sys.argv[1:5])
+extension = sys.argv[5] if len(sys.argv)==6 else 'tga'
+assert extension in ('tga','jpg','jpeg')
 j = json.loads(source.read_text())
 b = packed.read_bytes()
 magic, version, size = struct.unpack_from('<4sII', b)
@@ -27,7 +29,7 @@ assert [m['extras']['kosGr2MaterialId'] for m in g['materials']] == [0, 1]
 assert [m['extras']['kosGr2SourceTextureId'] for m in g['materials']] == [0, 1]
 # glTF 2.0 material.schema.json defines omitted alphaMode as OPAQUE; the
 # standard packer legitimately omits this default. Pixel checks stay exact.
-assert [m.get('alphaMode', 'OPAQUE') for m in g['materials']] == ['OPAQUE', 'MASK']
+assert [m.get('alphaMode', 'OPAQUE') for m in g['materials']] == ['OPAQUE', 'MASK' if extension=='tga' else 'OPAQUE']
 checked = []
 for texture in data['textures']:
     identity = texture['image_name']
