@@ -116,11 +116,8 @@ fn kos_native_wide_monster_spawn_identity() {
     for (name,data) in base.to_files(m2_content::Header::Plain) {
         let data=if name=="monsters.toml" {
             data.replace("vnum = 1001", "vnum = 66537")
-        } else { data };
+        } else { data.replace("monster = 1001", "monster = 66537") };
         sources.insert(name,data).unwrap();
-    }
-    for (name,data) in base.spawn_files(m2_content::Header::Plain) {
-        sources.insert(name,data.replace("monster = 1001", "monster = 66537")).unwrap();
     }
     let wide=parse(&sources).unwrap();
     assert!(wide.monster(66537).is_some());
