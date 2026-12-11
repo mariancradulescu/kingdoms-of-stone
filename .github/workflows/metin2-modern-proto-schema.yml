@@ -1,0 +1,90 @@
+name: Modern Metin2 26.2.9 proto source qualification
+on:
+  pull_request:
+    branches: [main]
+    paths: ['experiments/modern_proto/**','tools/prepare_modern_proto.py','tests/test_modern_proto.py','.github/workflows/metin2-modern-proto-schema.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Fetch exact independent source and confirm original header blobs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $src = Join-Path $env:RUNNER_TEMP 'owsap-proto'
+          $evidence = Join-Path $env:RUNNER_TEMP 'modern-proto-evidence'
+          New-Item -ItemType Directory -Path $src,$evidence | Out-Null
+          git -C $src init -q
+          git -C $src remote add origin https://github.com/Owsap/m2-proto-unpacker.git
+          git -C $src fetch --depth=1 origin af97affceb100474e2f04e5eccf642cdbb9223d4
+          if ($LASTEXITCODE -ne 0) { throw 'source fetch failed' }
+          git -C $src checkout --detach FETCH_HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'source checkout failed' }
+          $expected = @{
+            'LICENSE' = '531a9408d9489af0f272ff44454d137d4527a4cb'
+            'include/version.h' = '78c9fae2e38474d88ec25cad7a8f7e4db64cf93c'
+            'include/length.h' = '1e142415145d80f5d5b02573c314088fde7d5f3c'
+            'include/protos/item_proto.h' = '5fdb15085c529f969d294a81a11f400b96f0fce4'
+            'include/protos/mob_proto.h' = 'f7591fa07417a4ccdd2b5c559adf3980727a13b2'
+            'vendor/magic_enum/LICENSE' = 'a22ceb1c963bc560387c718c9faf274e8feba891'
+            'vendor/spdlog/LICENSE' = '04b968fc040a2651a59972ee43ce82b8066346c6'
+          }
+          $head = (git -C $src rev-parse HEAD).Trim()
+          if ($head -ne 'af97affceb100474e2f04e5eccf642cdbb9223d4') { throw 'wrong source revision' }
+          foreach ($entry in $expected.GetEnumerator()) {
+            $actual = (git -C $src rev-parse "HEAD:$($entry.Key)").Trim()
+            if ($actual -ne $entry.Value) { throw "source blob mismatch: $($entry.Key)" }
+          }
+          @{source=$head; blobs=$expected; game_data_included=$false} | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $evidence 'source.json')
+          Copy-Item (Join-Path $src 'LICENSE') (Join-Path $evidence 'LICENSE-OWSAP')
+          Copy-Item (Join-Path $src 'vendor/magic_enum/LICENSE') (Join-Path $evidence 'LICENSE-MAGIC-ENUM')
+          Copy-Item (Join-Path $src 'vendor/spdlog/LICENSE') (Join-Path $evidence 'LICENSE-SPDLOG')
+      - name: Compile original schema on its Windows data model and read back every field
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $src = Join-Path $env:RUNNER_TEMP 'owsap-proto'
+          $evidence = Join-Path $env:RUNNER_TEMP 'modern-proto-evidence'
+          $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw 'MSVC not present' }
+          $dev = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
+          $probe = Join-Path $env:GITHUB_WORKSPACE 'experiments\modern_proto\layout_probe.cpp'
+          $cmd = Join-Path $env:RUNNER_TEMP 'compile-proto-probe.cmd'
+          @"
+          @echo off
+          call "$dev" -arch=x86 -host_arch=x64
+          if errorlevel 1 exit /b 1
+          cd /d "$evidence"
+          cl /nologo /std:c++20 /EHsc /utf-8 /bigobj /I"$src\include" /I"$src\vendor" "$probe" /Fe:layout_probe.exe > compiler.log 2>&1
+          if errorlevel 1 (
+            type compiler.log
+            exit /b 1
+          )
+          layout_probe.exe "$evidence" > layout.tsv
+          if errorlevel 1 exit /b 1
+          "@ | Set-Content -Encoding ascii $cmd
+          & cmd.exe /d /c $cmd
+          if ($LASTEXITCODE -ne 0) { throw 'original-header ABI probe failed' }
+          $env:PYTHONPATH = $env:GITHUB_WORKSPACE
+          python -m unittest discover -s tests -p test_modern_proto.py -v
+          if ($LASTEXITCODE -ne 0) { throw 'local source intake tests failed' }
+          python experiments/modern_proto/verify_fixture.py $evidence | Tee-Object -FilePath (Join-Path $evidence 'verification.log')
+          if ($LASTEXITCODE -ne 0) { throw 'fixture qualification failed' }
+          if (-not (Select-String -Quiet -SimpleMatch 'KOS_MODERN_PROTO_26_2_9_ABI_AND_EXACT_READBACK_PASS' (Join-Path $evidence 'verification.log'))) { throw 'missing acceptance marker' }
+          if (git -C $src status --porcelain --untracked-files=all) { throw 'original source changed' }
+          Remove-Item (Join-Path $evidence 'layout_probe.exe'),(Join-Path $evidence 'layout_probe.obj') -ErrorAction SilentlyContinue
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: modern-proto-26-2-9-evidence
+          path: ${{ runner.temp }}/modern-proto-evidence/
+          retention-days: 7
+          if-no-files-found: warn
