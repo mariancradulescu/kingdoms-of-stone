@@ -2,7 +2,7 @@ name: Metin2 same-source native client and server corpus audit
 on:
   pull_request:
     branches: [main]
-    paths: ['tools/prepare_reference_corpus.py','tools/qualify_operator_content.py','tests/test_operator_content.py','tests/test_reference_corpus.py','experiments/openm2/same_source_corpus.rs','.github/workflows/metin2-same-source-corpus.yml','experiments/openm2/adapt_*.py','experiments/openm2/prepare_common_source.py','experiments/textures/**']
+    paths: ['tools/prepare_reference_corpus.py','tools/convert_group_collections.py','tools/qualify_operator_content.py','tests/test_operator_content.py','tests/test_reference_corpus.py','experiments/openm2/same_source_corpus.rs','.github/workflows/metin2-same-source-corpus.yml','experiments/openm2/adapt_*.py','experiments/openm2/prepare_common_source.py','experiments/textures/**']
   workflow_dispatch:
 permissions:
   contents: read
@@ -34,6 +34,7 @@ jobs:
           cargo +1.99.1 build --locked -p m2-server --bin openm2-server
           cat "$GITHUB_WORKSPACE/experiments/openm2/same_source_corpus.rs" >> crates/m2-cli/tests/content.rs
           export KOS_CORPUS_TOOL="$GITHUB_WORKSPACE/tools/prepare_reference_corpus.py"
+          export KOS_COLLECTION_TOOL="$GITHUB_WORKSPACE/tools/convert_group_collections.py"
           export KOS_OPERATOR_TOOL="$GITHUB_WORKSPACE/tools/qualify_operator_content.py"
           export KOS_CORPUS_SERVER="$PWD/target/debug/openm2-server"
           cargo +1.99.1 test --locked -p m2-cli --test content kos_ -- --nocapture 2>&1 | tee "$RUNNER_TEMP/evidence/corpus-tests.log"
