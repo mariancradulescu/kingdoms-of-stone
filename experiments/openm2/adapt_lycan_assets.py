@@ -83,3 +83,138 @@ patch("crates/m2-assets/src/skills.rs",
 
     #[test]
     fn skills_that_need_a_weapon_say_which() {''')
+
+# Client display only: the classic eighth race is not warrior, and unknown
+# identities must not wrap modulo four. Do not enable server-side creation.
+patch("crates/m2-cli/src/screens.rs",
+      '''    CLASSES[usize::from(class % 4)].0''',
+      '''    match display_job(class) {
+        Some(4) => "Lycan",
+        Some(job) => CLASSES[usize::from(job)].0,
+        None => "unknown",
+    }''')
+patch("crates/m2-cli/src/screens.rs",
+      '''/// A class's job as a word:''',
+      '''/// Client presentation identity, not server creation authorization.
+pub(crate) fn display_job(class: u16) -> Option<u8> {
+    match class {
+        0..=7 => Some((class % 4) as u8),
+        8 => Some(4),
+        _ => None,
+    }
+}
+
+/// A class's job as a word:''')
+patch("crates/m2-cli/src/screens.rs",
+      '        7 => "Shaman (male)",\n        _ => "unknown",',
+      '        7 => "Shaman (male)",\n        8 => "Lycan (male)",\n        _ => "unknown",')
+patch("crates/m2-cli/src/character.rs",
+      'use crate::screens::job_name;',
+      'use crate::screens::{display_job, job_name};')
+patch("crates/m2-cli/src/character.rs",
+      '''            let face = match me.class % 4 {
+                0 => "face_warrior",
+                1 => "face_ninja",
+                2 => "face_sura",
+                _ => "face_shaman",
+            };
+            ui.set_look(ids::CHARACTER_FACE, face);''',
+      '''            let face = match display_job(me.class) {
+                Some(0) => Some("face_warrior"),
+                Some(1) => Some("face_ninja"),
+                Some(2) => Some("face_sura"),
+                Some(3) => Some("face_shaman"),
+                _ => None,
+            };
+            // No unrelated portrait when the actual Lycan resource is absent.
+            ui.set_visible(ids::CHARACTER_FACE, face.is_some());
+            if let Some(face) = face {
+                ui.set_look(ids::CHARACTER_FACE, face);
+            }''')
+patch("crates/m2-cli/src/skills.rs",
+      'use crate::inventory::SkillShown;',
+      'use crate::inventory::SkillShown;\nuse crate::screens::display_job;')
+patch("crates/m2-cli/src/skills.rs",
+      '.and_then(|me| u8::try_from(me.class % 4).ok())',
+      '.and_then(|me| display_job(me.class))')
+patch("crates/m2-cli/src/skills.rs",
+      '        u8::try_from(class % 4)\n            .ok()',
+      '        display_job(class)')
+patch("crates/m2-cli/src/skills.rs",
+      '        let group = class.and_then(|class| group_skills(class, shown_group));',
+      '''        let group = class.and_then(|class| {
+            if class == 8 {
+                // Classic single specialization; modern extra skills are a
+                // separate gate. Display IDs only; no damage or server rules.
+                (shown_group == 1).then_some([170, 171, 172, 173, 174, 175])
+            } else {
+                group_skills(class, shown_group)
+            }
+        });''')
+patch("crates/m2-cli/src/skills.rs",
+      '        let described = |skill: &u8| self.skills.is_empty() || self.line(*skill).is_some();',
+      '''        let described = |skill: &u8| {
+            if class == Some(8) {
+                self.line(*skill).is_some_and(|line| line.job.as_bytes() == b"WOLFMAN")
+            } else {
+                self.skills.is_empty() || self.line(*skill).is_some()
+            }
+        };''')
+patch("crates/m2-cli/src/skills.rs",
+      '            ui.set_visible(button, !self.chosen && class.is_some());',
+      '            ui.set_visible(button, !self.chosen && class.is_some_and(|c| c < 8));')
+patch("crates/m2-cli/src/character.rs",
+      '    #[test]\n    fn the_character_tab_shows_the_stats_and_what_they_make() {',
+      '''    #[test]
+    fn kos_lycan_character_identity_without_wrong_portrait() {
+        let mut ui = ui();
+        let mut window = CharacterWindow::new();
+        window.open(&mut ui, Tab::Status);
+        let mut character = world(2);
+        character.me.as_mut().unwrap().class = 8;
+        window.update(&mut ui, &character);
+        assert_eq!(ui.text(ids::CHARACTER_CLASS), Some("Lycan, level 12"));
+        assert!(!ui.is_visible(ids::CHARACTER_FACE));
+        character.me.as_mut().unwrap().class = 99;
+        window.update(&mut ui, &character);
+        assert_eq!(ui.text(ids::CHARACTER_CLASS), Some("unknown, level 12"));
+        assert!(!ui.is_visible(ids::CHARACTER_FACE));
+        window.update(&mut ui, &world(2));
+        assert!(ui.is_visible(ids::CHARACTER_FACE));
+        assert_eq!(ui.look(ids::CHARACTER_FACE), Some("face_ninja"));
+        println!("KOS_LYCAN_CHARACTER_IDENTITY_PASS");
+    }
+
+    #[test]
+    fn the_character_tab_shows_the_stats_and_what_they_make() {''')
+patch("crates/m2-cli/src/skills.rs",
+      '    #[test]\n    fn the_window_shows_the_groups_skills_by_grade_as_the_original() {',
+      '''    #[test]
+    fn kos_lycan_skill_window_source_identity() {
+        let mut ui = ui();
+        let mut window = SkillWindow::new();
+        let mut wolf = line(170, "fixture", "fixture", 1);
+        wolf.job = RawStr::from("WOLFMAN");
+        let groups = [((4, 1), "Instinct".to_owned())].into();
+        window.set_skills(Skills::new(vec![wolf, line(1, "other", "samyeon", 1)])
+            .with_group_names(groups));
+        let mut state = world(3);
+        state.me.as_mut().unwrap().class = 8;
+        state.skills.clear();
+        state.skills.insert(170, Skill { level: 5, grade: 0, next_read: 0 });
+        let shown = window.shown(&state);
+        assert!(shown.contains_key(&170) && !shown.contains_key(&1));
+        window.update(&mut ui, &state);
+        assert_eq!(ui.text(ids::SKILLS_GROUP), Some("Instinct"));
+        assert_eq!(window.skill_at(ids::SKILLS_ICON[0][0]), Some(170));
+        assert!(ui.slot(ids::SKILLS_ICON[1][0], 0).is_none());
+        state.skill_group = 2;
+        window.update(&mut ui, &state);
+        assert!(ui.slot(ids::SKILLS_ICON[0][0], 0).is_none());
+        state.me.as_mut().unwrap().class = 99;
+        assert!(window.shown(&state).is_empty());
+        println!("KOS_LYCAN_SKILL_WINDOW_PASS");
+    }
+
+    #[test]
+    fn the_window_shows_the_groups_skills_by_grade_as_the_original() {''')
