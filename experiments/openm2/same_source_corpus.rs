@@ -351,3 +351,96 @@ fn kos_complementary_sources_feed_same_native_importers() {
     }
     println!("KOS_COMPLEMENTARY_SOURCES_NATIVE_PAIRED_PASS");
 }
+
+
+#[test]
+fn kos_modern_mob_catalog_reaches_native_assets() {
+    // All values are independently authored test data, not game files.
+    let folder = Folder::new();
+    client(&folder);
+    let mut raw = vec![0u8; 292*2];
+    raw[..4].copy_from_slice(&1001u32.to_le_bytes());
+    raw[29..41].copy_from_slice(b"Modern Caf\xe9!");
+    raw[57] = 77;
+    raw[58] = 125;
+    raw[291] = 0xfe; // Unknown modern tail is retained, not reinterpreted.
+    raw[292..296].copy_from_slice(&80001u32.to_le_bytes());
+    raw[321..334].copy_from_slice(b"Missing actor");
+    raw[349] = 119;
+    raw[350] = 100;
+    let envelope = |records: &[u8]| {
+        let payload = m2_formats::container::encode(records,None);
+        let mut bytes = b"MMPT".to_vec();
+        bytes.extend_from_slice(&2u32.to_le_bytes());
+        bytes.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&payload);
+        bytes
+    };
+    let bytes = envelope(&raw);
+    let records = m2_formats::modern_mob::read_modern_mobs(&bytes).unwrap();
+    assert_eq!(records.len(),2);
+    assert_eq!(records[0].raw().as_slice(), &raw[..292]);
+    assert_eq!(records[1].raw().as_slice(), &raw[292..]);
+    assert_eq!(records[0].locale_name.as_bytes(),b"Modern Caf\xe9!");
+    assert_eq!((records[0].level,records[0].scale),(77,125));
+    assert_eq!((records[1].vnum,records[1].level),(80001,119));
+    let mut duplicate=raw.clone();
+    duplicate[292..296].copy_from_slice(&1001u32.to_le_bytes());
+    assert!(m2_formats::modern_mob::read_modern_mobs(&envelope(&duplicate)).is_err());
+    let mut zero=raw.clone();
+    zero[..4].fill(0);
+    assert!(m2_formats::modern_mob::read_modern_mobs(&envelope(&zero)).is_err());
+    for n in [0,4,11,bytes.len()-1] {
+        assert!(m2_formats::modern_mob::read_modern_mobs(&bytes[..n]).is_err());
+    }
+    let mut protected=bytes.clone();
+    protected[16..20].copy_from_slice(&8u32.to_le_bytes());
+    assert!(m2_formats::modern_mob::read_modern_mobs(&protected).is_err());
+    let overlay = |bytes:&[u8]| {
+        let mut w=ArchiveWriter::new();
+        w.add(b"locale/xx/mob_proto",bytes,EntryKind::Stored,&keys()).unwrap();
+        let (eix,epk)=w.finish(None).unwrap();
+        std::fs::write(folder.0.join("client/pack/000_modern.eix"),eix).unwrap();
+        std::fs::write(folder.0.join("client/pack/000_modern.epk"),epk).unwrap();
+    };
+    let run=|label:&str,modern:bool| {
+        let mut cmd=Command::new(env!("CARGO_BIN_EXE_openm2"));
+        cmd.args(["assets","import","--client"]).arg(folder.0.join("client"))
+            .arg("--out").arg(folder.0.join(label))
+            .arg("--coverage-report").arg(folder.0.join(format!("{label}.json")))
+            .env("OPENM2_KEYS",folder.0.join("keys.toml"));
+        if modern {cmd.args(["--modern-mob-layout","26.2.9"]);}
+        cmd.output().unwrap()
+    };
+    overlay(&bytes);
+    let result=run("modern_assets",true);
+    assert!(result.status.success(),"{}{}",text(&result.stdout),text(&result.stderr));
+    let coverage:serde_json::Value=serde_json::from_slice(
+        &std::fs::read(folder.0.join("modern_assets.json")).unwrap()).unwrap();
+    assert_eq!(coverage["modern_mob_catalog"]["source_ids"],serde_json::json!([1001,80001]));
+    assert_eq!(coverage["modern_mob_catalog"]["metadata_only"],true);
+    assert_eq!(coverage["modern_mob_catalog"]["server_behavior_verified"],false);
+    assert_eq!(coverage["modern_mob_catalog"]["scale_applied"],false);
+    assert!(coverage["modern_mob_catalog"]["missing_actor_ids"].as_array().unwrap()
+        .contains(&serde_json::json!(80001)));
+    let manifest:toml::Value=toml::from_str(&std::fs::read_to_string(
+        folder.0.join("modern_assets/assets.toml")).unwrap()).unwrap();
+    let monsters=manifest["monster"].as_array().unwrap();
+    let find=|id:i64| monsters.iter().find(|m|m["vnum"].as_integer()==Some(id)).unwrap();
+    assert_eq!(find(1001)["name"].as_str(),Some("Modern Café!"));
+    assert_eq!(find(1001)["level"].as_integer(),Some(77));
+    assert_eq!(find(80001)["name"].as_str(),Some("Missing actor"));
+    assert_eq!(find(80001)["level"].as_integer(),Some(119));
+    // Invalid explicit modern table fails BEFORE writing an asset folder.
+    overlay(&envelope(&duplicate));
+    assert!(!run("bad_modern",true).status.success());
+    assert!(!folder.0.join("bad_modern").exists());
+    // Default mode remains unchanged for classic source when overlay removed.
+    std::fs::remove_file(folder.0.join("client/pack/000_modern.eix")).unwrap();
+    std::fs::remove_file(folder.0.join("client/pack/000_modern.epk")).unwrap();
+    assert!(run("classic_assets",false).status.success());
+    let old:serde_json::Value=serde_json::from_slice(
+        &std::fs::read(folder.0.join("classic_assets.json")).unwrap()).unwrap();
+    assert!(old["modern_mob_catalog"].is_null());
+    println!("KOS_MODERN_MOB_CATALOG_NATIVE_ASSET_PASS");
+}
