@@ -2,7 +2,7 @@ name: Existing full play client NativeActivity
 on:
   pull_request:
     branches: [main]
-    paths: ['.github/workflows/native-reference-client.yml','experiments/openm2/adapt_native_play.py','experiments/openm2/adapt_gamma_surface.py','experiments/openm2/adapt_lycan_assets.py','experiments/openm2/adapt_level_growth.py','experiments/openm2/adapt_server_content.py','experiments/openm2/adapt_regen_flags.py','experiments/openm2/prepare_common_source.py','experiments/openm2/export_native_runtime_assets.py','experiments/openm2/native_graphical_session.py','experiments/openm2/android_gameplay.py','experiments/openm2/export_fixture.py','tools/install_reference_content.py','experiments/textures/**','research/v16/native-reference-client.md']
+    paths: ['.github/workflows/native-reference-client.yml','experiments/openm2/adapt_native_play.py','experiments/openm2/adapt_gamma_surface.py','experiments/openm2/adapt_lycan_assets.py','experiments/openm2/adapt_level_growth.py','experiments/openm2/adapt_server_content.py','experiments/openm2/adapt_regen_flags.py','experiments/openm2/prepare_common_source.py','experiments/openm2/export_native_runtime_assets.py','experiments/openm2/native_graphical_session.py','experiments/openm2/android_gameplay.py','experiments/openm2/export_fixture.py','tools/install_reference_content.py','experiments/textures/**','experiments/renderer_portability/**','research/v16/native-reference-client.md']
   workflow_dispatch:
 permissions:
   contents: read
@@ -336,5 +336,37 @@ jobs:
         with:
           name: native-reference-client-evidence-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/native-evidence/
+          retention-days: 7
+          if-no-files-found: warn
+
+  renderer-portability:
+    needs: host
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Compare existing native GLB exports with Godot 4.8 stable
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/host" "$RUNNER_TEMP/godot"
+          gh run download "$GITHUB_RUN_ID" --name reference-adapted-host --dir "$RUNNER_TEMP/host"
+          (cd "$RUNNER_TEMP/host"; sha256sum -c SHA256SUMS; tar -xf host.tar)
+          cd "$RUNNER_TEMP/godot"
+          curl --fail --location --retry 3 --output godot.zip https://github.com/godotengine/godot-builds/releases/download/4.8-stable/Godot_v4.8-stable_linux.x86_64.zip
+          echo 'df6cc1aa1dab73ae61bfe9607a4cbcd8e9d8312f1c2792bc7234c2c3bb3b8893  godot.zip' | sha256sum -c -
+          unzip -q godot.zip
+          chmod +x Godot_v4.8-stable_linux.x86_64
+          ./Godot_v4.8-stable_linux.x86_64 --version
+          python3 "$GITHUB_WORKSPACE/experiments/renderer_portability/verify_existing_exports.py" "$RUNNER_TEMP/host/runtime-assets" "$PWD/Godot_v4.8-stable_linux.x86_64" "$RUNNER_TEMP/portability-evidence" "$GITHUB_WORKSPACE/experiments/renderer_portability/godot_import_probe.gd"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: renderer-portability-test-only
+          path: ${{ runner.temp }}/portability-evidence/
           retention-days: 7
           if-no-files-found: warn
