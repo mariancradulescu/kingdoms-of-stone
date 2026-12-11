@@ -77,3 +77,44 @@ fn kos_operator_tables_native_validation() {
     assert!(!folder.0.join("collision").exists());
     println!("KOS_OPERATOR_TABLES_NATIVE_VALIDATION_PASS");
 }
+
+
+#[test]
+fn kos_native_group_table_import_restores_spawn_and_calls() {
+    let folder = Folder::new();
+    client(&folder);
+    let output=folder.0.join("with-packs");
+    let group=folder.0.join("group.txt");
+    // Upstream's existing test pack 7 and test-only mob IDs.
+    let bytes=b"Group test\n{\nVnum 7\nLeader leader 1001\n1 member 1001\n2 member 1001\n}\n";
+    std::fs::write(&group,bytes).unwrap();
+    let result=Command::new("python3").arg(std::env::var("KOS_CORPUS_TOOL").unwrap())
+        .arg("--client").arg(folder.0.join("client"))
+        .arg("--out").arg(&output)
+        .arg("--openm2").arg(env!("CARGO_BIN_EXE_openm2"))
+        .arg("--server").arg(std::env::var("KOS_CORPUS_SERVER").unwrap())
+        .arg("--group-txt").arg(&group)
+        .env("OPENM2_KEYS",folder.0.join("keys.toml")).output().unwrap();
+    let report:serde_json::Value=serde_json::from_slice(
+        &std::fs::read(output.join("result.json")).unwrap()).unwrap();
+    assert_eq!(report["steps"]["content-import"],0,"{report}");
+    assert_eq!(report["reconciliation_completed"],true,"{report}");
+    assert_eq!(result.status.success(),report["commands_succeeded"].as_bool().unwrap());
+    assert_eq!(report["server_group_table"]["packs"],1);
+    assert_eq!(report["server_group_table"]["members"],2);
+    assert_eq!(report["server_group_table"]["source_unchanged"],true);
+    assert_eq!(report["server_group_table"]["packs_unchanged"],true);
+    assert_eq!(report["server_group_table"]["group_group_supported"],false);
+    assert_eq!(report["steps"]["content-check"],0);
+    assert_eq!(std::fs::read(&group).unwrap(),bytes);
+    let content=parse(&read_content(&output.join("content"))).unwrap();
+    let pack=content.groups().iter().find(|g|g.spawned==Spawned::Pack(7)).unwrap();
+    assert_eq!(pack.count,3);
+    assert_eq!(content.monster(1005).unwrap().calls,[7]);
+    let coverage:serde_json::Value=serde_json::from_slice(
+        &std::fs::read(output.join("server.json")).unwrap()).unwrap();
+    // Pack 8 is not supplied; neither the spawn nor the stone's call is fabricated.
+    assert!(coverage["spawn_conversion"]["missing_packs"].get("8").is_some());
+    assert_eq!(coverage["spawn_conversion"]["missing_calls"]["1005"],serde_json::json!([8]));
+    println!("KOS_NATIVE_GROUP_TABLE_RESTORES_SPAWNS_AND_CALLS_PASS");
+}

@@ -101,3 +101,37 @@ at=[100,200]
                 with self.subTest(key=key,values=values),self.assertRaises(ValueError): reconcile(root,a,b)
             a,b=self.reports();b["converted"]["races"][1]["run_speed"]=float("nan")
             with self.assertRaises(ValueError): reconcile(root,a,b)
+
+
+class ServerGroupTests(unittest.TestCase):
+    def test_exact_order_and_duplicate_members(self):
+        from tools.prepare_reference_corpus import group_packs
+        source = b'# comment\r\nGroup "test group" {\r\nLeader head 1001\r\nVnum 7\r\n1 a 1004\r\n2 b 1001\r\n3 c 1004\r\n}\r\nGroup other\n{\nVnum 8\nLeader x 1004\n}\n'
+        text, groups = group_packs(source)
+        self.assertEqual(groups, [{"number":7,"leader":1001,"members":[1004,1001,1004]},
+                                  {"number":8,"leader":1004,"members":[]}])
+        import tomllib
+        self.assertEqual([x["monster"] for x in tomllib.loads(text)["pack"][0]["members"]],
+                         [1004,1001,1004])
+
+    def test_strict_source_encoding(self):
+        from tools.prepare_reference_corpus import group_packs
+        raw = "Group \uac00\n{\nVnum 7\nLeader \uac00 1001\n}\n".encode("cp949")
+        self.assertEqual(group_packs(raw,"cp949")[1][0]["leader"],1001)
+        with self.assertRaises(UnicodeError): group_packs(raw)
+
+    def test_reject_ambiguous_or_unrepresentable_rows(self):
+        from tools.prepare_reference_corpus import group_packs
+        valid = b"Group a\n{\nVnum 7\nLeader a 1001\n1 a 1004\n}\n"
+        for bad in (b"", valid[:-2], valid+valid,
+                    valid.replace(b"Vnum 7",b"Vnum 0"),
+                    valid.replace(b"Vnum 7",b"Vnum 4294967296"),
+                    valid.replace(b"Leader a 1001",b"Leader a 65536"),
+                    valid.replace(b"Leader a 1001",b"Leader a 0"),
+                    valid.replace(b"Leader a 1001",b""),
+                    valid.replace(b"Vnum 7",b"Vnum 7\nVnum 8"),
+                    valid.replace(b"1 a 1004",b"2 a 1004"),
+                    valid.replace(b"1 a 1004",b"1 a 1004 50"),
+                    b"Group Weighted\n{\nVnum 7\n1 8 50\n}\n"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                group_packs(bad)

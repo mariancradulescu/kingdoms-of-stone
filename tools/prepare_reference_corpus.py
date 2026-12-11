@@ -10,6 +10,8 @@ import json
 import math
 from pathlib import Path, PurePosixPath
 import subprocess as sp
+import re
+import shlex
 import tomllib
 
 ASSET_REVISION=10010
@@ -155,7 +157,81 @@ def reconcile(assets,graphic,server):
                 "server":server["conversion_losses"],"spawn":server["spawn_conversion"]},
             "operator_only_tables_not_imported":server["operator_only_tables_not_imported"]}
 
-def prepare(client,out,openm2,server):
+
+def group_packs(raw, encoding="utf-8-sig"):
+    """Read the classic server group.txt grammar; reject unsupported variants.
+
+    Names are metadata only; group and mob IDs and member order are retained.
+    group_group.txt weighted selections are not equivalent to a pack.
+    """
+    if len(raw) > 32 * 1024 * 1024:
+        raise ValueError("group table exceeds input size limit")
+    groups, seen, current, state = [], set(), None, "group"
+
+    def number(token, maximum=4294967295):
+        if not re.fullmatch(r"[0-9]{1,10}", token):
+            raise ValueError("expected positive decimal integer")
+        value = int(token)
+        if not 1 <= value <= maximum:
+            raise ValueError("numeric identity outside supported range")
+        return value
+
+    for lineno, line in enumerate(raw.decode(encoding).splitlines(), 1):
+        try:
+            if not line.strip() or line.lstrip().startswith(("#", "//")):
+                continue
+            words = shlex.split(line, comments=True, posix=True)
+            if not words:
+                continue
+            key = words[0].lower()
+            if state == "group":
+                if key != "group" or len(words) not in (2, 3) or not words[1]:
+                    raise ValueError("expected Group name")
+                if len(words) == 3 and words[2] != "{":
+                    raise ValueError("unsupported group header")
+                current = {"number": None, "leader": None, "members": []}
+                state = "body" if len(words) == 3 else "brace"
+            elif state == "brace":
+                if words != ["{"]:
+                    raise ValueError("expected opening brace")
+                state = "body"
+            elif words == ["}"]:
+                if current["number"] is None or current["leader"] is None:
+                    raise ValueError("group requires Vnum and Leader")
+                if current["number"] in seen:
+                    raise ValueError("duplicate group number")
+                seen.add(current["number"])
+                groups.append(current)
+                state = "group"
+            elif key == "vnum" and len(words) == 2 and current["number"] is None:
+                current["number"] = number(words[1])
+            elif key == "leader" and len(words) == 3 and current["leader"] is None:
+                current["leader"] = number(words[2], 65535)
+            elif len(words) == 3 and key == str(len(current["members"]) + 1):
+                current["members"].append(number(words[2], 65535))
+            else:
+                raise ValueError("unsupported, duplicate or out-of-order group field")
+        except ValueError as exc:
+            raise ValueError(f"group.txt line {lineno}: {exc}") from exc
+    if state != "group" or not groups:
+        raise ValueError("incomplete or empty group table")
+    lines = ["format = 1"]
+    for group in groups:
+        members = ", ".join("{ monster = %d, count = 1 }" % n for n in group["members"])
+        lines += ["", "[[pack]]", "number = %d" % group["number"],
+                  "leader = %d" % group["leader"], "members = [" + members + "]"]
+    result = "\n".join(lines) + "\n"
+    if len(result.encode("utf-8")) > 32 * 1024 * 1024:
+        raise ValueError("converted packs exceed server file limit")
+    # Independent parse verifies exact numeric semantics before writing.
+    parsed = tomllib.loads(result)["pack"]
+    restored = [{"number": p["number"], "leader": p["leader"],
+                 "members": [m["monster"] for m in p["members"]]} for p in parsed]
+    if restored != groups:
+        raise ValueError("group conversion readback mismatch")
+    return result, groups
+
+def prepare(client,out,openm2,server,group_txt=None,group_encoding="utf-8-sig"):
     client=client.resolve(strict=True)
     openm2=openm2.resolve(strict=True)
     server=server.resolve(strict=True)
@@ -170,6 +246,22 @@ def prepare(client,out,openm2,server):
     if not source_before:
         raise ValueError("empty source")
     binaries={"openm2":digest(openm2),"openm2_server":digest(server)}
+    group_data = None
+    if group_txt is not None:
+        if group_txt.is_symlink():
+            raise ValueError("group table must not be a symlink")
+        group_txt = group_txt.resolve(strict=True)
+        if not group_txt.is_file() or group_txt.is_relative_to(out):
+            raise ValueError("group table must be a regular file outside output")
+        if group_txt.stat().st_size > 32 * 1024 * 1024:
+            raise ValueError("group table exceeds input size limit")
+        raw = group_txt.read_bytes()
+        packs, groups = group_packs(raw, group_encoding)
+        group_data = {"source_sha256": hashlib.sha256(raw).hexdigest(),
+                      "source_bytes": len(raw), "encoding": group_encoding,
+                      "packs": len(groups), "members": sum(len(g["members"]) for g in groups),
+                      "source_labels_not_used_by_target": True,
+                      "group_group_supported": False}
     out.mkdir()
     write_json(out/"source-manifest.json",source_before)
     manifest={"schema":1,"official_fidelity_verified":False,"reference_version_verified":False,
@@ -181,6 +273,13 @@ def prepare(client,out,openm2,server):
         manifest["steps"][name]=result.returncode
         return result.returncode==0
     try:
+        if group_data is not None:
+            (out/"content").mkdir()
+            pack_path = out/"content/packs.toml"
+            with pack_path.open("x", encoding="utf-8", newline="\n") as f:
+                f.write(packs)
+            group_data["packs_sha256"] = digest(pack_path)
+            manifest["server_group_table"] = group_data
         # Both independent imports execute even if one fails. Do not start
         # any server or install anything onto a device automatically.
         g=run("assets-import",[openm2,"assets","import","--client",client,"--out",out/"assets",
@@ -195,6 +294,11 @@ def prepare(client,out,openm2,server):
             run("content-check",[server,"content","check",out/"content"])
         manifest["source_unchanged"]=inventory(client)==source_before
         manifest["binaries_unchanged"]=binaries=={"openm2":digest(openm2),"openm2_server":digest(server)}
+        if group_data is not None:
+            group_data["source_unchanged"] = digest(group_txt) == group_data["source_sha256"]
+            group_data["packs_unchanged"] = digest(pack_path) == group_data["packs_sha256"]
+            if not (group_data["source_unchanged"] and group_data["packs_unchanged"]):
+                raise RuntimeError("group source or converted packs changed during import")
         if not (manifest["source_unchanged"] and manifest["binaries_unchanged"]):
             raise RuntimeError("source or executable changed during import")
         if g and s:
@@ -217,8 +321,11 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     for name in ("client","out","openm2","server"):
         parser.add_argument("--"+name,type=Path,required=True)
+    parser.add_argument("--group-txt", type=Path, help="eligible local server group.txt")
+    parser.add_argument("--group-encoding", default="utf-8-sig",
+                        help="explicit source encoding, e.g. cp949; no lossy decoding")
     args=parser.parse_args()
-    passed=prepare(args.client,args.out,args.openm2,args.server)
+    passed=prepare(args.client,args.out,args.openm2,args.server,args.group_txt,args.group_encoding)
     print("Local conversion reports written. Review reconciliation and losses; no playability certification.")
     return 0 if passed else 2
 
