@@ -14,7 +14,7 @@ fn kos_server_import_preserves_lycan_run_motion_and_reports_losses() {
     assert_eq!(content.race(8).unwrap().run_speed,5.0);
     assert!(content.race(9).is_none());
     let json:serde_json::Value=serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    assert_eq!(json["content_import_revision"],10001);
+    assert_eq!(json["content_import_revision"],10002);
     assert_eq!(json["official_fidelity_verified"],false);
     assert_eq!(json["converted"]["races"][8]["source_motion_found"],true);
     assert_eq!(json["converted"]["races"][8]["run_speed"],5.0);
