@@ -120,3 +120,13 @@ fn kos_source_aggression_is_local_to_spawn_and_percent_is_metadata() {
 
 #[test]
 fn an_aggressive_monster_kills_a_player_who_restarts()''')
+
+# Extend the existing property test, rather than dropping it: round-trip
+# both new fields for generated groups, including varying percent values.
+patch("crates/m2-content/tests/random.rs",
+      '''|(x, y, radius, count, respawn, rotation, size, packed)| Group {
+                                map: map.clone(),''',
+      '''|(x, y, radius, count, respawn, rotation, size, packed)| Group {
+                                force_aggressive: packed,
+                                source_percent: Some(u32::from(count)),
+                                map: map.clone(),''')
