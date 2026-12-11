@@ -1,9 +1,10 @@
 # Kingdoms of Stone
 
-Android MMORPG project targeting the Metin2 experience 1:1. Working title; commercial trademark clearance pending; no claim of official affiliation. See [binding reference fidelity and reuse rules](docs/REFERENCE_FIDELITY.md).
+Native Android MMORPG (APK, hardware-accelerated 3D, no browser or WebView) targeting the complete Metin2 experience 1:1. Working title; commercial trademark clearance pending; no claim of official affiliation. See [binding reference fidelity and reuse rules](docs/REFERENCE_FIDELITY.md).
 
 **Status:** technical Android APK, graphical offscreen client and multiplayer integration tests exist; no complete playable 1:1 Android release or public server yet.
 
+- [Binding permanent OWNER mandate — Metin2-only content, native Android, complete-base reuse](docs/OWNER_MANDATE.md)
 - [Current state, verified work and next steps](docs/CONTINUITY.md)
 - [Project charter](docs/CHARTER.md)
 - [OWNER evidence and reuse-first rule](docs/EVIDENCE_AND_REUSE.md)

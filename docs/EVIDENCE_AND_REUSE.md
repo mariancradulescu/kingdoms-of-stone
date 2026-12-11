@@ -2,6 +2,9 @@
 
 Permanent project rule: ZERO ASSUMPTIONS. No inferred reference-game values, rules, formulas, probabilities, limits, architecture capabilities, legal rights or completion claims may be represented as established facts. Search existing official sources, public repositories, documented Android ports, forums and version-specific evidence before recreating a component. Reuse verified eligible work instead of rebuilding it unnecessarily. A public file or private server proves availability or reported existence, not copyright authorization. The project charter and provenance controls remain active; no unauthorized code/assets copied, no paid purchase or commercial release without approval.
 
+## Binding OWNER clarification — 2026-12-11
+[Permanent mandate](OWNER_MANDATE.md) requires broad search and qualification of complete Metin2 client/server bases before unnecessary subsystem reconstruction, complementary Metin2-only product content, and exclusively native Android delivery. Web research is not an approved runtime. Distinguish source existence, actual completeness, rights, version and integration evidence. No unrelated art or guessed rules.
+
 ## Binding OWNER clarification — Metin2 1:1
 See [Reference fidelity](REFERENCE_FIDELITY.md). Do not use any unrelated game or generic art as the product's visual direction. The previous technical fixtures, tests, and source audits are not product content or parity proof. Prefer existing Metin2 ports, data interfaces and conversion tools; establish component-specific rights and reference-version compatibility. No guessing or synthetic substitution for missing reference evidence.
 
