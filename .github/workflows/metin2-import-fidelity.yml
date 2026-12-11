@@ -1,0 +1,100 @@
+name: Metin2 import fidelity and independent decoder comparison
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/metin2-import-fidelity.yml','experiments/openm2/compare_gr2.py','research/v16/import-fidelity.md']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  original-import-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Fetch exact independent importer and verify original test source
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/openm2" "$RUNNER_TEMP/evidence"
+          cd "$RUNNER_TEMP/openm2"
+          git init -q
+          git remote add origin https://github.com/OpenM2-dev/openm2.git
+          git fetch --depth=1 origin 6f6e5710d56439c2212725105d856aef410d007b
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 6f6e5710d56439c2212725105d856aef410d007b
+          test "$(git rev-parse HEAD:LICENSE-MIT)" = f8e47884f6d2f7817c35bf5c6df954c903d859fd
+          test "$(git rev-parse HEAD:docs/source-policy.md)" = 8a5e81d6d642fae720cd40fcf84ad0f2891f3484
+          test "$(git rev-parse HEAD:crates/m2-cli/tests/content.rs)" = 1ed054f43a71dd99ec9d48bfb8141a3139a34b73
+          test "$(git rev-parse HEAD:crates/m2-cli/tests/models.rs)" = 4b38f58404904dec10f18d11a64f6c8983194cd9
+          test "$(git rev-parse HEAD:crates/m2-cli/tests/maps.rs)" = 034cc6efc475c64c16360e2541ab865d1737a210
+          test "$(git rev-parse HEAD:crates/m2-cli/tests/launcher.rs)" = fbdb4b32467b21cd2f52dd30410915c71396ce83
+          rustup toolchain install 1.99.1 --profile minimal
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config libvulkan1 mesa-vulkan-drivers libegl1 libgl1 libgl1-mesa-dri xvfb xauth
+      - name: Test original import and render roundtrips, no reference client or alternate art
+        shell: bash
+        env:
+          WGPU_BACKEND: gl
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          CARGO_PROFILE_DEV_DEBUG: '0'
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/openm2"
+          unset OPENM2_CLIENT_DIR OPENM2_ASSETS_DIR OPENM2_KEYS
+          xvfb-run -a cargo +1.99.1 test --locked -p m2-cli --test content --test models --test maps --test launcher -- --test-threads=1 --nocapture 2>&1 | tee "$RUNNER_TEMP/evidence/import-tests.log"
+          if grep -F 'skipped: set OPENM2_' "$RUNNER_TEMP/evidence/import-tests.log"; then exit 1; fi
+          cargo +1.99.1 run --locked -p xtask -- no-assets 2>&1 | tee "$RUNNER_TEMP/evidence/no-assets.log"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: original-import-roundtrip-evidence
+          path: ${{ runner.temp }}/evidence/
+          retention-days: 7
+          if-no-files-found: warn
+  independent-gr2:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Read back verified prior host build and exact author-generated GR2 input
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/host" "$RUNNER_TEMP/gr2" "$RUNNER_TEMP/evidence"
+          cd "$RUNNER_TEMP/host"
+          gh api "repos/$GH_REPO/actions/artifacts/16435935074/zip" > bundle.zip
+          echo "76445069e2d02bda54e05efbcace02ae50e4f27206303cf38a9ffe99e87b10a1  bundle.zip" | sha256sum -c
+          unzip -q bundle.zip
+          sha256sum -c SHA256SUMS
+          tar -xf host.tar
+          cd "$RUNNER_TEMP/gr2"
+          git init -q
+          git remote add origin https://github.com/cemreefe/OpenGr2ndma.git
+          git fetch --depth=1 origin de364b5669e3dc899956ce6c18632b7bc053bcb0
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = de364b5669e3dc899956ce6c18632b7bc053bcb0
+          test "$(git rev-parse HEAD:LICENSE)" = a612ad9813b006ce81d1ee438dd784da99a54007
+          test "$(git rev-parse HEAD:examples/make_yarn_worm.py)" = 9b477616e756d535ae8cacd35eeeb2a0797e9b36
+          python3 examples/make_yarn_worm.py "$RUNNER_TEMP/fixture.gr2"
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel 2 --target gr2info
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libasound2t64 libvulkan1
+      - name: Compare both original decoders on identical GR2 bytes
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 "$GITHUB_WORKSPACE/experiments/openm2/compare_gr2.py" "$RUNNER_TEMP/gr2/build/gr2info" "$RUNNER_TEMP/host/openm2" "$RUNNER_TEMP/fixture.gr2" "$RUNNER_TEMP/evidence"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: independent-gr2-comparison
+          path: ${{ runner.temp }}/evidence/
+          retention-days: 7
+          if-no-files-found: warn
