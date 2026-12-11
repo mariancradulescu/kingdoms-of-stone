@@ -135,3 +135,37 @@ class ServerGroupTests(unittest.TestCase):
                     b"Group Weighted\n{\nVnum 7\n1 8 50\n}\n"):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 group_packs(bad)
+
+
+class ServerMapSourceTests(unittest.TestCase):
+    def test_select_known_files_without_touching_other_data(self):
+        from tools.prepare_reference_corpus import server_spawn_inputs
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            mapdir=root/"map_a"
+            mapdir.mkdir()
+            (mapdir/"regen.txt").write_bytes(b"")
+            (mapdir/"stone.txt").write_bytes(b"m 1 2 0 0 0 1 60s 100 1 1\n")
+            (mapdir/"server_attr").write_bytes(b"unrelated")
+            manifest,rows,missing=server_spawn_inputs(root)
+            self.assertEqual(manifest,[{"map":"map_a","files":[str(mapdir/"regen.txt"),str(mapdir/"stone.txt")]}])
+            self.assertEqual([r["file"] for r in rows],["regen.txt","stone.txt"])
+            self.assertEqual(missing,[{"map":"map_a","missing_files":["npc.txt","boss.txt"]}])
+            before=rows
+            (mapdir/"stone.txt").write_bytes(b"changed")
+            self.assertNotEqual(server_spawn_inputs(root)[1],before)
+
+    def test_reject_unsafe_and_conflicting_sources(self):
+        from tools.prepare_reference_corpus import server_spawn_inputs
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            with self.assertRaises(ValueError): server_spawn_inputs(root)
+            (root/"regen.txt").write_bytes(b"")
+            with self.assertRaises(ValueError): server_spawn_inputs(root)
+            (root/"regen.txt").unlink()
+            for name in ("Map","map"):
+                p=root/name;p.mkdir();(p/"regen.txt").write_bytes(b"")
+            with self.assertRaises(ValueError): server_spawn_inputs(root)
+            (root/"Map/regen.txt").unlink();(root/"Map").rmdir()
+            (root/"map/npc.txt").symlink_to(root/"map/regen.txt")
+            with self.assertRaises(ValueError): server_spawn_inputs(root)
