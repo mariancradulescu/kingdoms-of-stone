@@ -705,6 +705,22 @@ fn kos_modern_records_compare_actual_server_model() {
     assert_eq!(m["extended_or_unqualified_values"]["sungma_exp"],999);
     assert_eq!(m["unmapped_source_fields_hex"]["unknown_data2"],"000000ff");
     assert_eq!(m["semantic_equivalence_verified"],false);
+    // After widening the actual native catalog, the exact modern apply can
+    // be represented without aliasing, but gameplay is still not authorized.
+    let path=folder.0.join("content/items.toml");
+    let original=std::fs::read_to_string(&path).unwrap();
+    let wide=original.replacen("values = ",
+        "applies = [{ kind = 321, value = -123 }]\nvalues = ",1);
+    assert_ne!(wide,original);
+    std::fs::write(&path,wide).unwrap();
+    let next=run("modern-server-wide");
+    assert!(next.status.success(),"{}{}",text(&next.stdout),text(&next.stderr));
+    let wide_report:serde_json::Value=serde_json::from_slice(
+        &std::fs::read(folder.0.join("modern-server-wide/result.json")).unwrap()).unwrap();
+    assert_eq!(wide_report["items"]["matched"][0]["field_comparison"]["applies"]["equal"],true);
+    assert_eq!(wide_report["modern_gameplay_verified"],false);
+    assert_eq!(wide_report["runtime_wide_apply_blocker"],serde_json::json!([2001,321]));
+
     std::fs::write(folder.0.join("content/items.toml"),b"format=99\n").unwrap();
     let bad=run("modern-server-invalid");
     assert!(!bad.status.success());
@@ -747,6 +763,18 @@ fn kos_native_wide_apply_catalog_roundtrip_and_runtime_guard() {
     }
     let roundtrip=parse(&rebuilt).unwrap();
     assert_eq!(catalog,roundtrip);
+    // The network entry point must reject the catalog before binding either
+    // listener, even if a caller bypasses the normal folder loader.
+    let config=m2_server::ServerConfig {
+        content:std::sync::Arc::new(catalog.clone()),
+        auth_port:0,game_port:0,..m2_server::ServerConfig::default()
+    };
+    let start=m2_server::runtime().unwrap().block_on(
+        m2_server::start(config,m2_server::store::Store::memory()));
+    match start {
+        Err(err)=>assert!(err.to_string().contains("source apply 321")),
+        Ok(_)=>panic!("unsupported wide apply must not start a server"),
+    }
     let actual=m2_server::content::load_dir(&dir).unwrap_err();
     assert!(actual.to_string().contains("source apply 321"));
     let check=Command::new(std::env::var("KOS_CORPUS_SERVER").unwrap())
