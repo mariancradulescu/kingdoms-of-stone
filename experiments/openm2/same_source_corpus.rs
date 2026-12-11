@@ -800,3 +800,79 @@ fn kos_native_wide_apply_catalog_roundtrip_and_runtime_guard() {
     assert!(m2_server::content::load_dir(&dir).is_ok());
     println!("KOS_NATIVE_WIDE_ITEM_APPLY_ROUNDTRIP_AND_GUARD_PASS");
 }
+
+
+#[test]
+fn kos_native_extended_item_templates_roundtrip_and_guard() {
+    // Real native template loading and canonical writing. Player inventory
+    // packets and persistence are deliberately unchanged in this increment.
+    let folder=Folder::new();
+    client(&folder);
+    let imported=import(&folder,&[]);
+    assert!(imported.status.success(),"{}{}",text(&imported.stdout),text(&imported.stderr));
+    let dir=folder.0.join("content");
+    let path=dir.join("items.toml");
+    let original=std::fs::read_to_string(&path).unwrap();
+    let classic=m2_server::content::load_dir(&dir).unwrap();
+    let classic_item=classic.item(2001).unwrap();
+    assert_eq!(classic_item.values,[0,0,0,5,9,1,0,0,0,0,0,0]);
+    assert_eq!(classic_item.sockets,[0;7]);
+    let old_values="values = [0, 0, 0, 5, 9, 1]";
+    let new_values="values = [0, 0, 0, 5, 9, 1, 77, -4, 0, 0, 0, -2147483648]";
+    let old_sockets="sockets = [0, 0, 0]";
+    let new_sockets="sockets = [0, 0, 0, -9, 0, 42, 2147483647]";
+    assert!(original.contains(old_values)&&original.contains(old_sockets));
+    let wide=original.replacen(old_values,new_values,1).replacen(old_sockets,new_sockets,1);
+    std::fs::write(&path,&wide).unwrap();
+    let content=m2_server::content::load_catalog_dir(&dir).unwrap();
+    let item=content.item(2001).unwrap();
+    assert_eq!(item.values,[0,0,0,5,9,1,77,-4,0,0,0,i32::MIN]);
+    assert_eq!(item.sockets,[0,0,0,-9,0,42,i32::MAX]);
+    assert_eq!(item.weapon_damage(),classic_item.weapon_damage());
+    assert_eq!(content.first_extended_template(),Some(2001));
+    let mut rebuilt=Sources::new();
+    for (name,data) in content.to_files(m2_content::Header::Plain) {
+        rebuilt.insert(name,data).unwrap();
+    }
+    for (name,data) in content.walk_files(m2_content::Header::Plain).unwrap() {
+        rebuilt.insert_walk(name,data).unwrap();
+    }
+    assert_eq!(parse(&rebuilt).unwrap(),content);
+    let reader=Command::new(std::env::var("KOS_SERVER_CATALOG_READER").unwrap())
+        .arg(&dir).output().unwrap();
+    assert!(reader.status.success(),"{}{}",text(&reader.stdout),text(&reader.stderr));
+    let result:serde_json::Value=serde_json::from_slice(&reader.stdout).unwrap();
+    assert_eq!(result["template_value_capacity"],12);
+    assert_eq!(result["template_socket_capacity"],7);
+    assert_eq!(result["runtime_extended_template_blocker"],2001);
+    let row=result["items"].as_array().unwrap().iter().find(|i|i["vnum"]==2001).unwrap();
+    assert_eq!(row["values"],serde_json::json!([0,0,0,5,9,1,77,-4,0,0,0,i32::MIN]));
+    assert_eq!(row["sockets"],serde_json::json!([0,0,0,-9,0,42,i32::MAX]));
+    let config=m2_server::ServerConfig {
+        content:std::sync::Arc::new(content),
+        auth_port:0,game_port:0,..m2_server::ServerConfig::default()
+    };
+    match m2_server::runtime().unwrap().block_on(m2_server::start(config,m2_server::store::Store::memory())) {
+        Err(err)=>assert!(err.to_string().contains("extended source template")),
+        Ok(_)=>panic!("unqualified extended template started server"),
+    }
+    for unqualified in [&wide, &original.replacen(old_values,new_values,1),
+                        &original.replacen(old_sockets,new_sockets,1)] {
+        std::fs::write(&path,unqualified).unwrap();
+        assert!(m2_server::content::load_catalog_dir(&dir).is_ok());
+        assert!(m2_server::content::load_dir(&dir).unwrap_err().to_string().contains("extended source template"));
+    }
+    for invalid in [original.replacen(old_values,"values = [0,0,0,5,9,1,7]",1),
+                    original.replacen(old_sockets,"sockets = [0,0,0,7]",1),
+                    original.replacen(old_sockets,"sockets = [0,0,0,0,0,0,2147483648]",1)] {
+        std::fs::write(&path,invalid).unwrap();
+        assert!(m2_server::content::load_catalog_dir(&dir).is_err());
+    }
+    let zeros=original.replacen(old_values,"values = [0,0,0,5,9,1,0,0,0,0,0,0]",1)
+        .replacen(old_sockets,"sockets = [0,0,0,0,0,0,0]",1);
+    std::fs::write(&path,zeros).unwrap();
+    assert_eq!(m2_server::content::load_dir(&dir).unwrap(),classic);
+    std::fs::write(&path,original).unwrap();
+    assert!(m2_server::content::load_dir(&dir).is_ok());
+    println!("KOS_NATIVE_EXTENDED_TEMPLATE_ROUNDTRIP_AND_GUARD_PASS");
+}
