@@ -79,7 +79,7 @@ patch("crates/m2-core/tests/scenarios.rs",
     "it speaks protocol versions 5 to 6, this client 4",
     "it speaks protocol versions 5 to 6, this client 5")
 # Explicitly prove old v4 refusal and preserve the original error/log tests.
-patch("crates/m2-server-core/tests/scenarios.rs","h.hello(old, PROTOCOL + 1);","h.hello(old, PROTOCOL - 1);")
+
 p="crates/m2-content/tests/snapshots/parse__every_broken_rule_is_named_with_its_line.snap"
 patch(p,"monsters.toml:15:1: monster number 0: it must be from 1 to 65535",
         "monsters.toml:15:1: monster number 0: it must be from 1 to 4294967295")
@@ -93,8 +93,8 @@ for p in (root/"crates").rglob("*.snap"):
     updated=re.sub(r"\b(protocol|oldest|newest)([:=] ?| )4\b",r"\g<1>\g<2>5",original)
     updated=updated.replace("versions 4-4","versions 5-5")
     if p.name=="scenarios__hello.snap":
-        updated=updated.replace('conn#1 sends Hello protocol=5','conn#1 sends Hello protocol=4',1)
-        updated=updated.replace("conn#1: openm2 test speaks protocol 5","conn#1: openm2 test speaks protocol 4",1)
+        updated=updated.replace('conn#1 sends Hello protocol=5','conn#1 sends Hello protocol=6',1)
+        updated=updated.replace("conn#1: openm2 test speaks protocol 5","conn#1: openm2 test speaks protocol 6",1)
     if updated!=original:
         p.write_text(updated)
 
@@ -146,5 +146,26 @@ fn kos_client_wide_world_identity() {
     s.message(152,GAME,ServerMessage::EntityMount(msg::EntityMount {vid:MY_VID,look:66737}));
     assert_eq!(s.session.world().my_entity().unwrap().mount,66737);
     println!("KOS_NATIVE_WIDE_CLIENT_WORLD_PASS");
+}
+""")
+
+p=root/"crates/m2-server-core/tests/scenarios.rs"
+with p.open("a") as out:
+    out.write("""
+#[test]
+fn kos_native_refuses_previous_world_protocol() {
+    let mut h=harness();
+    for version in [PROTOCOL-1,PROTOCOL+1] {
+        let c=h.accept_from(Listener::Auth,support::HOME);
+        h.hello(c,version);
+        assert!(h.client(c).closed);
+        assert!(!h.client(c).welcomed);
+        assert!(h.sent.iter().any(|(to,p)| match p {
+            ServerMessage::Refused(r) if *to==c =>
+                r.reason==1 && r.oldest==PROTOCOL && r.newest==PROTOCOL,
+            _=>false,
+        }));
+    }
+    println!("KOS_NATIVE_WORLD_PROTOCOL_VERSION_GUARD_PASS");
 }
 """)
