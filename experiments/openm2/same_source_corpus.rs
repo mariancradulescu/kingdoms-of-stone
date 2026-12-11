@@ -542,5 +542,88 @@ fn kos_modern_item_catalog_reaches_native_assets() {
     overlay(&envelope(&duplicate));
     assert!(!run("bad_modern_item").status.success());
     assert!(!folder.0.join("bad_modern_item").exists());
+
+    // Exercise both modern tables in the common source-corpus command.
+    let mut mob_raw=vec![0u8;292*2];
+    mob_raw[..4].copy_from_slice(&1001u32.to_le_bytes());
+    mob_raw[29..35].copy_from_slice(b"Modern");
+    mob_raw[57]=77;
+    mob_raw[291]=0xff;
+    mob_raw[292..296].copy_from_slice(&80001u32.to_le_bytes());
+    mob_raw[321..328].copy_from_slice(b"Missing");
+    mob_raw[349]=119;
+    let payload=m2_formats::container::encode(&mob_raw,None);
+    let mut mob=b"MMPT".to_vec();
+    mob.extend_from_slice(&2u32.to_le_bytes());
+    mob.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    mob.extend_from_slice(&payload);
+    overlay(&bytes);
+    let mut w=ArchiveWriter::new();
+    w.add(b"locale/xx/mob_proto",&mob,EntryKind::Stored,&keys()).unwrap();
+    let (eix,epk)=w.finish(None).unwrap();
+    std::fs::write(folder.0.join("client/pack/000_modern_mob.eix"),eix).unwrap();
+    std::fs::write(folder.0.join("client/pack/000_modern_mob.epk"),epk).unwrap();
+    let paired=folder.0.join("modern_combined");
+    let result=Command::new("python3").arg(std::env::var("KOS_CORPUS_TOOL").unwrap())
+        .arg("--client").arg(folder.0.join("client"))
+        .arg("--out").arg(&paired)
+        .arg("--openm2").arg(env!("CARGO_BIN_EXE_openm2"))
+        .arg("--modern-visual-layout").arg("26.2.9")
+        .arg("--modern-exporter").arg(std::env::var("KOS_MODERN_EXPORTER").unwrap())
+        .env("OPENM2_KEYS",folder.0.join("keys.toml")).output().unwrap();
+    assert_eq!(result.status.code(),Some(2),"{}{}",text(&result.stdout),text(&result.stderr));
+    let report:serde_json::Value=serde_json::from_slice(
+        &std::fs::read(paired.join("result.json")).unwrap()).unwrap();
+    assert_eq!(report["visual_intake_completed"],true,"{report}");
+    assert_eq!(report["source_unchanged"],true);
+    assert_eq!(report["server_mapping_verified"],false);
+    assert_eq!(report["reconciliation_completed"],false);
+    assert!(report["steps"].get("content-import").is_none());
+    assert!(!paired.join("content").exists());
+    assert_eq!(std::fs::read(paired.join("clear/item.clear")).unwrap(),raw);
+    assert_eq!(std::fs::read(paired.join("clear/mob.clear")).unwrap(),mob_raw);
+    let r:serde_json::Value=serde_json::from_slice(
+        &std::fs::read(paired.join("modern-visual-reconciliation.json")).unwrap()).unwrap();
+    assert_eq!(r["items_preserved"],serde_json::json!([70001,70002,70003,70004]));
+    assert_eq!(r["items_visual"],serde_json::json!([70001,70002,70004]));
+    assert_eq!(r["items_withheld"],serde_json::json!([70003]));
+    assert_eq!(r["mobs_preserved"],serde_json::json!([1001,80001]));
+    assert!(r["mobs_missing_actors"].as_array().unwrap().contains(&serde_json::json!(80001)));
+    assert_eq!(r["lossless_records_verified"],true);
+    assert_eq!(r["server_mapping_verified"],false);
+
+    let rejected=folder.0.join("modern_with_server");
+    let result=Command::new("python3").arg(std::env::var("KOS_CORPUS_TOOL").unwrap())
+        .arg("--client").arg(folder.0.join("client"))
+        .arg("--out").arg(&rejected)
+        .arg("--openm2").arg(env!("CARGO_BIN_EXE_openm2"))
+        .arg("--modern-visual-layout").arg("26.2.9")
+        .arg("--modern-exporter").arg(std::env::var("KOS_MODERN_EXPORTER").unwrap())
+        .arg("--server").arg(std::env::var("KOS_CORPUS_SERVER").unwrap())
+        .output().unwrap();
+    assert!(!result.status.success());
+    assert!(!rejected.exists());
+    overlay(&envelope(&duplicate));
+    let invalid=folder.0.join("modern_invalid_combined");
+    let result=Command::new("python3").arg(std::env::var("KOS_CORPUS_TOOL").unwrap())
+        .arg("--client").arg(folder.0.join("client"))
+        .arg("--out").arg(&invalid)
+        .arg("--openm2").arg(env!("CARGO_BIN_EXE_openm2"))
+        .arg("--modern-visual-layout").arg("26.2.9")
+        .arg("--modern-exporter").arg(std::env::var("KOS_MODERN_EXPORTER").unwrap())
+        .env("OPENM2_KEYS",folder.0.join("keys.toml")).output().unwrap();
+    assert!(!result.status.success());
+    let failure:serde_json::Value=serde_json::from_slice(
+        &std::fs::read(invalid.join("result.json")).unwrap()).unwrap();
+    assert_eq!(failure["visual_intake_completed"],false);
+    assert_eq!(failure["server_mapping_verified"],false);
+    assert_ne!(failure["steps"]["modern-export"],0);
+    assert_ne!(failure["steps"]["assets-import"],0);
+    assert!(!invalid.join("modern-visual-reconciliation.json").exists());
+    assert!(!invalid.join("clear").exists());
+    assert!(!invalid.join("content").exists());
+
+    println!("KOS_MODERN_CORPUS_LOSSLESS_VISUAL_INTAKE_PASS");
+
     println!("KOS_MODERN_ITEM_CATALOG_NATIVE_ASSET_PASS");
 }

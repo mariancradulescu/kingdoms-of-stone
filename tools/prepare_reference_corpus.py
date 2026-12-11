@@ -442,10 +442,109 @@ def prepare(client,out,openm2,server,group_txt=None,group_encoding="utf-8-sig",s
     finally:
         write_json(out/"result.json",manifest)
 
+
+def prepare_modern_visual(client,out,openm2,exporter,layout):
+    """Run the same VFS source through lossless intake and modern graphics.
+    Explicitly not a playable paired corpus: modern server mapping is open.
+    """
+    if layout!="26.2.9":
+        raise ValueError("unqualified modern visual layout")
+    if __package__:
+        from .prepare_modern_proto import prepare as preserve
+    else:
+        from prepare_modern_proto import prepare as preserve
+    client=client.resolve(strict=True)
+    openm2=openm2.resolve(strict=True)
+    exporter=exporter.resolve(strict=True)
+    out=out.resolve()
+    if out.exists() or not (client/"pack").is_dir() or out.is_relative_to(client) or client.is_relative_to(out):
+        raise ValueError("expected separate local client and new output")
+    before=inventory(client)
+    binaries={"openm2":digest(openm2),"modern_exporter":digest(exporter)}
+    out.mkdir()
+    write_json(out/"source-manifest.json",before)
+    report={"schema":1,"mode":"modern_visual_and_lossless_intake",
+            "source_layout":layout,"binaries":binaries,"steps":{},
+            "official_fidelity_verified":False,"reference_version_verified":False,
+            "playability_verified":False,"server_mapping_verified":False,
+            "server_import_status":"blocked_modern_gameplay_mapping_not_qualified",
+            "reconciliation_completed":False,"visual_intake_completed":False}
+    def run(name,command):
+        with (out/(name+".log")).open("xb") as log:
+            result=sp.run([str(x) for x in command],stdout=log,stderr=sp.STDOUT,check=False)
+        report["steps"][name]=result.returncode
+        return result.returncode==0
+    try:
+        # Never pass modern records to the classic server importer.
+        e=run("modern-export",[exporter,client,out/"clear"])
+        if e:
+            preserved=preserve(out/"clear/item.clear",out/"clear/mob.clear",out/"modern-records",layout)
+            report["lossless_intake"]=preserved
+        g=run("assets-import",[openm2,"assets","import","--client",client,"--out",out/"assets",
+              "--preserve-effect-sources","--coverage-report",out/"graphics.json",
+              "--modern-item-layout",layout,"--modern-mob-layout",layout])
+        if g:
+            run("assets-current",[openm2,"assets","current",out/"assets"])
+            run("assets-check",[openm2,"assets","check",out/"assets"])
+        if e and g:
+            graphics=json.loads((out/"graphics.json").read_text(encoding="utf-8"))
+            if (graphics["schema"],graphics["import_revision"],graphics["scope"])!=(1,ASSET_REVISION,"all_discovered"):
+                raise ValueError("wrong graphical import revision or scope")
+            folder=read_toml(out/"assets","assets.toml")
+            if folder["import"]!=ASSET_REVISION:
+                raise ValueError("asset manifest revision mismatch")
+            def preserved_ids(filename):
+                with (out/"modern-records"/filename).open(encoding="utf-8") as f:
+                    return identity_set([json.loads(line)["vnum"] for line in f],filename)
+            items=preserved_ids("items.jsonl")
+            mobs=preserved_ids("mobs.jsonl")
+            ig=graphics["modern_item_catalog"]
+            mg=graphics["modern_mob_catalog"]
+            for cat,ids in ((ig,items),(mg,mobs)):
+                if cat["layout"]!=layout or cat["metadata_only"] is not True or identity_set(cat["source_ids"],"catalog")!=ids:
+                    raise RuntimeError("modern graphics and exact record identities disagree")
+            item_ids=unique_ids(read_toml(out/"assets",folder["items"]).get("item",[]),"vnum")
+            represented=identity_set(ig["represented_ids"],"represented item")
+            withheld=identity_set(ig["unsupported_size_ids"],"withheld item")
+            if item_ids!=represented or represented&withheld or represented|withheld!=items:
+                raise RuntimeError("modern item identity partition mismatch")
+            monster_ids=unique_ids(folder.get("monster",[]),"vnum")
+            actors=unique_ids([m for m in folder.get("monster",[]) if m.get("actor")],"vnum")
+            if not mobs<=monster_ids or actors!=identity_set(graphics["npc"]["imported_actor_ids"],"actor"):
+                raise RuntimeError("modern monster manifest mismatch")
+            actor_ids=identity_set(mg["actor_ids"],"catalog actor")
+            missing=identity_set(mg["missing_actor_ids"],"missing catalog actor")
+            if actor_ids!=mobs&actors or missing!=mobs-actors:
+                raise RuntimeError("modern monster identity partition mismatch")
+            write_json(out/"modern-visual-reconciliation.json",{
+                "layout":layout,"items_preserved":sorted(items),"items_visual":sorted(item_ids),
+                "items_withheld":sorted(withheld),"mobs_preserved":sorted(mobs),
+                "mobs_with_actors":sorted(actor_ids),"mobs_missing_actors":sorted(missing),
+                "extra_graphic_monsters":sorted(monster_ids-mobs),
+                "lossless_records_verified":True,"visual_metadata_verified":True,
+                "server_mapping_verified":False,"reference_fidelity_verified":False})
+            report["visual_intake_completed"]=True
+        report["source_unchanged"]=before==inventory(client)
+        report["binaries_unchanged"]=binaries=={"openm2":digest(openm2),"modern_exporter":digest(exporter)}
+        if not (report["source_unchanged"] and report["binaries_unchanged"]):
+            raise RuntimeError("source or executable changed during modern import")
+        report["commands_succeeded"]=all(v==0 for v in report["steps"].values())
+        # A partial visual/metadata intake must never return paired success.
+        return False
+    except Exception as e:
+        report["error"]=str(e)
+        raise
+    finally:
+        write_json(out/"result.json",report)
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    for name in ("client","out","openm2","server"):
+    for name in ("client","out","openm2"):
         parser.add_argument("--"+name,type=Path,required=True)
+    parser.add_argument("--server",type=Path,help="required for classic paired import")
+    parser.add_argument("--modern-visual-layout",choices=["26.2.9"],help="partial modern visual and lossless intake, no server mapping")
+    parser.add_argument("--modern-exporter",type=Path,help="native modern VFS exporter")
     parser.add_argument("--group-txt", type=Path, help="eligible local server group.txt")
     parser.add_argument("--group-encoding", default="utf-8-sig",
                         help="explicit source encoding, e.g. cp949; no lossy decoding")
@@ -455,6 +554,14 @@ def main():
     parser.add_argument("--collection-policy",choices=["relative_weight_v1"],
                         help="must be positively established for the source server")
     args=parser.parse_args()
+    if args.modern_visual_layout:
+        if not args.modern_exporter or any((args.server,args.group_txt,args.server_map_root,args.group_group_txt,args.collection_policy)):
+            parser.error("modern visual mode requires exporter and no server mapping inputs")
+        prepare_modern_visual(args.client,args.out,args.openm2,args.modern_exporter,args.modern_visual_layout)
+        print("Modern visual/record reports only; server gameplay mapping remains blocked.")
+        return 2
+    if not args.server or args.modern_exporter:
+        parser.error("classic paired import requires server and no modern exporter")
     passed=prepare(args.client,args.out,args.openm2,args.server,args.group_txt,args.group_encoding,args.server_map_root,
                    args.group_group_txt,args.collection_policy)
     print("Local conversion reports written. Review reconciliation and losses; no playability certification.")
