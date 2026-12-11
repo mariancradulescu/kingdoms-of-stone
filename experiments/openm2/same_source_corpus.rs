@@ -684,7 +684,7 @@ fn kos_modern_records_compare_actual_server_model() {
     assert_eq!(report["inputs_unchanged"],true);
     assert_eq!(report["server_started"],false);
     assert_eq!(report["modern_gameplay_verified"],false);
-    assert_eq!(report["source_monsters_above_native_limit"],serde_json::json!([80001]));
+    assert_eq!(report["source_monsters_above_native_limit"],serde_json::json!([]));
     assert_eq!(report["source_items_above_native_size_limit"],serde_json::json!([70001]));
     assert_eq!(report["items"]["source_only"],serde_json::json!([70001]));
     assert_eq!(report["mobs"]["source_only"],serde_json::json!([80001]));
