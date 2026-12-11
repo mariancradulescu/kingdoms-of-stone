@@ -1,0 +1,110 @@
+name: GR2 material identity conservation
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/gr2-material-conservation.yml','experiments/gr2/SourceMaterials.cs','experiments/gr2/MaterialGraphProbe.cs','experiments/gr2/adapt_materials.py','experiments/gr2/verify_materials.py','research/v16/gr2-material-conservation.md']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  source-materials:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          dotnet-version: '11.0.100'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Fetch exact independent converter and its recorded gitlink
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          mkdir "$RUNNER_TEMP/knit" "$RUNNER_TEMP/evidence" "$RUNNER_TEMP/gr2"
+          cd "$RUNNER_TEMP/knit"
+          git init -q
+          git remote add origin https://github.com/neptuwunium/Knit.git
+          git fetch --depth=1 origin 30c0b48255bd3e8c845dd6de77aefded1eb7fd4e
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 30c0b48255bd3e8c845dd6de77aefded1eb7fd4e
+          test "$(git rev-parse HEAD:LICENSE)" = 4153cd377537ff81e00f8a6453dc278600f4ef2b
+          test "$(git rev-parse HEAD:.gitmodules)" = 1dcebfc1c07cc98367a382f3d59d5158da14b793
+          test "$(git rev-parse HEAD:Knit.Convert/Program.cs)" = c07d0f9be0769ecf6a2a9c5195d7e63604a1e73a
+          test "$(git rev-parse HEAD:Knit.glTF/GrannyGLTF.cs)" = cf067b5fba8036e9c10252c5dd34f1c7d512142e
+          test "$(git config -f .gitmodules --get submodule.Neptune.url)" = https://github.com/neptuwunium/neptune.git
+          git -c protocol.file.allow=never submodule update --init Neptune
+          test "$(git -C Neptune rev-parse HEAD)" = "$(git rev-parse HEAD:Neptune)"
+          test "$(git -C Neptune rev-parse HEAD)" = 7904bdf045ace2f0be0b7c0f87151a9c3fb48490
+          test "$(git rev-parse HEAD:Knit/TypeDefinitions/CurveData.cs)" = 035230288b5d10f3e4e87bc7ddeb41ebee6813bb
+          test "$(git -C Neptune rev-parse HEAD:Ceres/Root.cs)" = 57380b71146e980231254b747c474b4d00426d75
+          test -f Neptune/LICENSE
+          grep -F 'EUROPEAN UNION PUBLIC LICENCE' Neptune/LICENSE
+          git submodule status > "$RUNNER_TEMP/evidence/submodules.txt"
+          git ls-tree -r --name-only HEAD > "$RUNNER_TEMP/evidence/knit-tree.txt"
+          git -C Neptune ls-tree -r --name-only HEAD > "$RUNNER_TEMP/evidence/neptune-tree.txt"
+          cp LICENSE "$RUNNER_TEMP/evidence/KNIT-LICENSE"
+          cp Neptune/LICENSE "$RUNNER_TEMP/evidence/NEPTUNE-LICENSE"
+      - name: Reproduce the exact author-generated format 7 input
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/gr2"
+          git init -q
+          git remote add origin https://github.com/cemreefe/OpenGr2ndma.git
+          git fetch --depth=1 origin de364b5669e3dc899956ce6c18632b7bc053bcb0
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = de364b5669e3dc899956ce6c18632b7bc053bcb0
+          test "$(git rev-parse HEAD:LICENSE)" = a612ad9813b006ce81d1ee438dd784da99a54007
+          test "$(git rev-parse HEAD:examples/make_yarn_worm.py)" = 9b477616e756d535ae8cacd35eeeb2a0797e9b36
+          python3 examples/make_yarn_worm.py "$RUNNER_TEMP/fixture.gr2"
+          sha256sum "$RUNNER_TEMP/fixture.gr2" | tee "$RUNNER_TEMP/evidence/fixture.sha256"
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel 2 --target gr2info
+          build/gr2info "$RUNNER_TEMP/fixture.gr2" | tee "$RUNNER_TEMP/evidence/source.log"
+          grep -F '6 bones' "$RUNNER_TEMP/evidence/source.log"
+          grep -F '629 vertices' "$RUNNER_TEMP/evidence/source.log"
+      - name: Adapt only existing exporter and build material graph probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/knit"
+          scripts="$GITHUB_WORKSPACE/experiments/gr2"
+          python3 "$scripts/adapt_knit.py" "$PWD"
+          python3 "$scripts/preserve_normals.py" "$PWD"
+          python3 "$scripts/adapt_materials.py" "$PWD" "$scripts"
+          git diff > "$RUNNER_TEMP/evidence/source.patch"
+          mkdir KOS.MaterialProbe
+          cp "$scripts/MaterialGraphProbe.cs" KOS.MaterialProbe/Program.cs
+          cat > KOS.MaterialProbe/KOS.MaterialProbe.csproj <<'XML'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net11.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
+            <ItemGroup><ProjectReference Include="../Knit.glTF/Knit.glTF.csproj" /></ItemGroup>
+          </Project>
+          XML
+          dotnet build -c Release KOS.MaterialProbe/KOS.MaterialProbe.csproj 2>&1 | tee "$RUNNER_TEMP/evidence/build.log"
+          dotnet run --no-build -c Release --project KOS.MaterialProbe/KOS.MaterialProbe.csproj -- "$RUNNER_TEMP/fixture.gr2" "$RUNNER_TEMP/materials.gltf" 2>&1 | tee "$RUNNER_TEMP/evidence/export.log"
+          grep -F KOS_SOURCE_MATERIAL_GRAPH_WRITTEN "$RUNNER_TEMP/evidence/export.log"
+      - name: Verify the actual GLB packer preserves source material identities
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/gltf"
+          cd "$RUNNER_TEMP/gltf"
+          npm init -y >/dev/null
+          npm install --save-exact @gltf-transform/cli@4.5.1
+          cp package-lock.json "$RUNNER_TEMP/evidence/"
+          ./node_modules/.bin/gltf-transform copy "$RUNNER_TEMP/materials.gltf" "$RUNNER_TEMP/materials.glb" 2>&1 | tee "$RUNNER_TEMP/evidence/pack.log"
+          cp "$RUNNER_TEMP/materials.gltf" "$RUNNER_TEMP/materials.bin" "$RUNNER_TEMP/materials.glb" "$RUNNER_TEMP/evidence/"
+          python3 "$GITHUB_WORKSPACE/experiments/gr2/verify_materials.py" "$RUNNER_TEMP/materials.gltf" "$RUNNER_TEMP/materials.glb" "$RUNNER_TEMP/evidence/result.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: gr2-material-conservation
+          path: ${{ runner.temp }}/evidence/
+          retention-days: 7
+          if-no-files-found: warn
