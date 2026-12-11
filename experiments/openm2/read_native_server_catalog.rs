@@ -36,6 +36,8 @@ fn main() -> Result<()> {
         "monster_vnum_limit":m2_content::MAX_MONSTER_VNUM,
         "source_apply_kind_limit":u16::MAX,
         "runtime_wide_apply_blocker":content.first_wide_apply(),
+        "runtime_extended_template_blocker":content.first_extended_template(),
+        "template_value_capacity":12,"template_socket_capacity":7,
         "item_size_limit":m2_content::MAX_ITEM_SIZE,
         "items":items,"mobs":mobs,
         "modern_gameplay_verified":false,"server_started":false}));
