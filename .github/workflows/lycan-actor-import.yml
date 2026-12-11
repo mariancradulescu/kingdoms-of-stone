@@ -38,6 +38,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config libvulkan1 mesa-vulkan-drivers libegl1 libgl1 libgl1-mesa-dri xvfb xauth
           rustup toolchain install 1.99.1 --profile minimal
           cargo +1.99.1 test --locked -p m2-assets --test actor -- --nocapture 2>&1 | tee "$RUNNER_TEMP/evidence/actor-tests.log"
+          cargo +1.99.1 test --locked -p m2-assets --lib skills::tests -- --nocapture 2>&1 | tee "$RUNNER_TEMP/evidence/skill-tests.log"
+          grep -F KOS_LYCAN_CLAW_SKILL_SOURCE_PASS "$RUNNER_TEMP/evidence/skill-tests.log"
           export WGPU_BACKEND=gl LIBGL_ALWAYS_SOFTWARE=1
           xvfb-run -a cargo +1.99.1 test --locked -p m2-cli --test models -- --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/evidence/model-tests.log"
           grep -F KOS_LYCAN_ACTOR_SOURCE_IDENTITY_AND_MOTION_PASS "$RUNNER_TEMP/evidence/model-tests.log"
