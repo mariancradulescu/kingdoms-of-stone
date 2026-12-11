@@ -62,5 +62,42 @@ at=[100,200]
             self.assertNotEqual(before,inventory(root))
             (root/"link").symlink_to(p)
             with self.assertRaises(ValueError): inventory(root)
-        for name in ("../escape","/absolute"):
+        for name in ("../escape","/absolute",r"\absolute",r"C:\absolute","bad\x00name"):
             with self.assertRaises(ValueError): map_key(name)
+
+    def test_duplicates_and_invalid_report_ids_are_not_hidden(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);self.assets(root)
+            for field in ("monster_ids","item_ids","skill_ids"):
+                for bad in (True,-1,"1",None):
+                    a,b=self.reports();b["converted"][field].append(bad)
+                    with self.subTest(field=field,bad=bad), self.assertRaises(ValueError):
+                        reconcile(root,a,b)
+                a,b=self.reports()
+                b["converted"][field].append(b["converted"][field][0])
+                with self.subTest(field=field), self.assertRaises(ValueError): reconcile(root,a,b)
+            a,b=self.reports();b["converted"]["races"].append({"race":8,"run_speed":None})
+            with self.assertRaises(ValueError): reconcile(root,a,b)
+            a,b=self.reports();a["player_races"].append(a["player_races"][0])
+            with self.assertRaises(ValueError): reconcile(root,a,b)
+            a,b=self.reports();a["npc"]["imported_actor_ids"].append(1001)
+            with self.assertRaises(ValueError): reconcile(root,a,b)
+
+    def test_unplaced_maps_and_missing_motion_remain_distinct(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);self.assets(root)
+            p=root/"assets.toml";p.write_text(p.read_text().replace("at=[100,200]",""))
+            a,b=self.reports();b["converted"]["races"][1]["run_speed"]=None
+            r=reconcile(root,a,b)
+            self.assertEqual(r["maps"][0]["state"],"unplaced_client_map")
+            self.assertEqual(r["server_races_without_run_speed"],[8])
+
+    def test_invalid_geometry_and_motion(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);self.assets(root)
+            for key,values in (("base",[True,200]),("base",[float("nan"),200]),
+                               ("size",[0,256]),("size",[512,float("inf")])):
+                a,b=self.reports();b["converted"]["maps"][0][key]=values
+                with self.subTest(key=key,values=values),self.assertRaises(ValueError): reconcile(root,a,b)
+            a,b=self.reports();b["converted"]["races"][1]["run_speed"]=float("nan")
+            with self.assertRaises(ValueError): reconcile(root,a,b)
