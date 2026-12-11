@@ -4,6 +4,7 @@ Android MMORPG project targeting the Metin2 experience 1:1. Working title; comme
 
 **Status:** technical Android APK, graphical offscreen client and multiplayer integration tests exist; no complete playable 1:1 Android release or public server yet.
 
+- [Current state, verified work and next steps](docs/CONTINUITY.md)
 - [Project charter](docs/CHARTER.md)
 - [OWNER evidence and reuse-first rule](docs/EVIDENCE_AND_REUSE.md)
 - [Architecture and gates](docs/ARCHITECTURE.md)
