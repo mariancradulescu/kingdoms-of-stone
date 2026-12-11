@@ -591,6 +591,38 @@ fn kos_modern_item_catalog_reaches_native_assets() {
     assert!(r["mobs_missing_actors"].as_array().unwrap().contains(&serde_json::json!(80001)));
     assert_eq!(r["lossless_records_verified"],true);
     assert_eq!(r["server_mapping_verified"],false);
+
+    let rejected=folder.0.join("modern_with_server");
+    let result=Command::new("python3").arg(std::env::var("KOS_CORPUS_TOOL").unwrap())
+        .arg("--client").arg(folder.0.join("client"))
+        .arg("--out").arg(&rejected)
+        .arg("--openm2").arg(env!("CARGO_BIN_EXE_openm2"))
+        .arg("--modern-visual-layout").arg("26.2.9")
+        .arg("--modern-exporter").arg(std::env::var("KOS_MODERN_EXPORTER").unwrap())
+        .arg("--server").arg(std::env::var("KOS_CORPUS_SERVER").unwrap())
+        .output().unwrap();
+    assert!(!result.status.success());
+    assert!(!rejected.exists());
+    overlay(&envelope(&duplicate));
+    let invalid=folder.0.join("modern_invalid_combined");
+    let result=Command::new("python3").arg(std::env::var("KOS_CORPUS_TOOL").unwrap())
+        .arg("--client").arg(folder.0.join("client"))
+        .arg("--out").arg(&invalid)
+        .arg("--openm2").arg(env!("CARGO_BIN_EXE_openm2"))
+        .arg("--modern-visual-layout").arg("26.2.9")
+        .arg("--modern-exporter").arg(std::env::var("KOS_MODERN_EXPORTER").unwrap())
+        .env("OPENM2_KEYS",folder.0.join("keys.toml")).output().unwrap();
+    assert!(!result.status.success());
+    let failure:serde_json::Value=serde_json::from_slice(
+        &std::fs::read(invalid.join("result.json")).unwrap()).unwrap();
+    assert_eq!(failure["visual_intake_completed"],false);
+    assert_eq!(failure["server_mapping_verified"],false);
+    assert_ne!(failure["steps"]["modern-export"],0);
+    assert_ne!(failure["steps"]["assets-import"],0);
+    assert!(!invalid.join("modern-visual-reconciliation.json").exists());
+    assert!(!invalid.join("clear").exists());
+    assert!(!invalid.join("content").exists());
+
     println!("KOS_MODERN_CORPUS_LOSSLESS_VISUAL_INTAKE_PASS");
 
     println!("KOS_MODERN_ITEM_CATALOG_NATIVE_ASSET_PASS");
