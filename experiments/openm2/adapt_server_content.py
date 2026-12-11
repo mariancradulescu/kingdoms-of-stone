@@ -152,7 +152,7 @@ fn teachers_are_npcs_of_a_job_without_a_shop() {''','''#[test]
 fn kos_lycan_skill_and_teacher_schema_roundtrip() {
     let mut sources = folder();
     sources.insert("skills.toml", SKILLS.replace("vnum = 1\\n", "vnum = 170\\n")
-        .replace("job = \\"warrior\\"", "job = \\"lycan\\"")).unwrap();
+        .replacen("job = \\"warrior\\"", "job = \\"lycan\\"", 1)).unwrap();
     // NPC 1004 is the existing upstream teacher fixture, not a real NPC ID.
     sources.insert("teachers.toml", "format = 1\\n[[teacher]]\\nnpc = 1004\\njob = \\"lycan\\"\\ngroup = 1\\n").unwrap();
     let content = parse(&sources).unwrap();
