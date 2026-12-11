@@ -118,3 +118,79 @@ fn kos_native_group_table_import_restores_spawn_and_calls() {
     assert_eq!(coverage["spawn_conversion"]["missing_calls"]["1005"],serde_json::json!([8]));
     println!("KOS_NATIVE_GROUP_TABLE_RESTORES_SPAWNS_AND_CALLS_PASS");
 }
+
+
+#[test]
+fn kos_native_server_map_spawns_replace_client_map_sources() {
+    let folder = Folder::new();
+    client(&folder);
+    let output=folder.0.join("server-map-corpus");
+    let root=folder.0.join("server-maps");
+    let map=root.join("test_map");
+    std::fs::create_dir_all(&map).unwrap();
+    // Existing upstream fixture's identities. These are not game-world data.
+    for (name, line) in [
+        ("regen.txt","ma 20 30 0 0 0 1 1m 100 2 1001\n"),
+        ("npc.txt","m 30 40 0 0 0 3 1m 100 1 1002\n"),
+        ("boss.txt","m 40 50 0 0 0 1 2h 100 1 1004\n"),
+        ("stone.txt","m 50 60 0 0 0 1 5m 100 1 1005\n"),
+    ] {
+        std::fs::write(map.join(name),line).unwrap();
+    }
+    let execute=|name:&Path| {
+        Command::new("python3").arg(std::env::var("KOS_CORPUS_TOOL").unwrap())
+            .arg("--client").arg(folder.0.join("client"))
+            .arg("--out").arg(name)
+            .arg("--openm2").arg(env!("CARGO_BIN_EXE_openm2"))
+            .arg("--server").arg(std::env::var("KOS_CORPUS_SERVER").unwrap())
+            .arg("--server-map-root").arg(&root)
+            .env("OPENM2_KEYS",folder.0.join("keys.toml")).output().unwrap()
+    };
+    let result=execute(&output);
+    let report:serde_json::Value=serde_json::from_slice(
+        &std::fs::read(output.join("result.json")).unwrap()).unwrap();
+    assert_eq!(report["steps"]["content-import"],0,"{report}");
+    assert_eq!(report["steps"]["content-check"],0,"{report}");
+    assert_eq!(report["server_map_sources"]["source_selection_verified"],true);
+    assert_eq!(report["server_map_sources"]["source_unchanged"],true);
+    assert_eq!(report["server_map_sources"]["files"].as_array().unwrap().len(),4);
+    assert_eq!(result.status.success(),report["commands_succeeded"].as_bool().unwrap());
+    let coverage:serde_json::Value=serde_json::from_slice(
+        &std::fs::read(output.join("server.json")).unwrap()).unwrap();
+    assert_eq!(coverage["spawn_conversion"]["server_spawn_sources"][0],
+        serde_json::json!({"map":"test_map","files":["regen.txt","npc.txt","boss.txt","stone.txt"],"lines":4}));
+    assert!(!coverage["spawn_conversion"]["client_spawn_maps"].as_array().unwrap().contains(&serde_json::json!("test_map")));
+    let content=parse(&read_content(&output.join("content"))).unwrap();
+    let groups:Vec<_>=content.groups().iter().filter(|g|
+        (460_000..511_200).contains(&g.centre.0) && (960_000..985_600).contains(&g.centre.1)).collect();
+    assert_eq!(groups.len(),3);
+    for (id,centre,count,time) in [
+        (1001,(462_000,963_000),2,60_000),
+        (1004,(464_000,965_000),1,7_200_000),
+        (1005,(465_000,966_000),1,300_000),
+    ] {
+        let g=groups.iter().find(|g|g.spawned==Spawned::Monster(id)).unwrap();
+        assert_eq!((g.centre,g.count,g.respawn_ms),(centre,count,time));
+        assert_eq!(g.force_aggressive,id==1001);
+    }
+    assert!(content.npcs().iter().any(|n| n.monster==1002 && n.at==(463_000,964_000)));
+    // A malformed explicit server source must fail, not silently use client spawns.
+    std::fs::write(map.join("boss.txt"),b"broken server line\n").unwrap();
+    let bad=folder.0.join("bad-server-map");
+    assert!(!execute(&bad).status.success());
+    let bad_report:serde_json::Value=serde_json::from_slice(
+        &std::fs::read(bad.join("result.json")).unwrap()).unwrap();
+    assert_ne!(bad_report["steps"]["content-import"],0);
+    assert_eq!(bad_report["steps"]["assets-import"],0);
+    assert!(!bad.join("content/spawns/imported.toml").exists());
+    // Unknown server map names must not be applied to an unrelated client map.
+    std::fs::remove_dir_all(&map).unwrap();
+    let unknown=root.join("not_in_atlas");
+    std::fs::create_dir(&unknown).unwrap();
+    std::fs::write(unknown.join("regen.txt"),b"").unwrap();
+    let rejected=folder.0.join("unknown-server-map");
+    assert!(!execute(&rejected).status.success());
+    assert!(text(&std::fs::read(rejected.join("content-import.log")).unwrap())
+        .contains("unknown or duplicate atlas map"));
+    println!("KOS_SERVER_MAP_SPAWN_NATIVE_READBACK_PASS");
+}

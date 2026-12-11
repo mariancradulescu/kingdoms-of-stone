@@ -130,3 +130,133 @@ patch("crates/m2-content/tests/random.rs",
                                 force_aggressive: packed,
                                 source_percent: Some(u32::from(count)),
                                 map: map.clone(),''')
+
+
+# Optional local server-side spawn files are authoritative for explicitly
+# supplied maps, and are parsed by the existing Metin2 format reader.
+# Do not mix client/server placements for the same map or silently fall back
+# after a malformed server file. Default client-only behavior is unchanged.
+patch(content,'''    /// Write a complete local server-conversion report outside input/output.''','''    /// Optional JSON manifest mapping exact atlas names to local server spawn files.
+    #[arg(long, value_name = "FILE")]
+    server_spawn_manifest: Option<PathBuf>,
+    /// Write a complete local server-conversion report outside input/output.''')
+patch(content,'''    let spawns = spawns(&vfs, &maps, &monsters, &packs, &mut spawn_tally);''','''    let server_spawns = read_server_spawns(args.server_spawn_manifest.as_deref(), &maps)?;
+    let spawns = spawns(&vfs, &maps, &monsters, &packs, &server_spawns, &mut spawn_tally);''')
+patch(content,'''            "spawn_conversion": {
+                "maps": spawn_tally.maps,''','''            "spawn_conversion": {
+                "server_spawn_sources": server_spawns.iter().map(|(map, source)|
+                    serde_json::json!({"map": map, "files": source.files, "lines": source.lines.len()})
+                ).collect::<Vec<_>>(),
+                "client_spawn_maps": spawn_tally.client_spawn_maps,
+                "maps": spawn_tally.maps,''')
+patch(content,'''struct SpawnTally {
+    maps: usize,''','''struct SpawnTally {
+    maps: usize,
+    client_spawn_maps: Vec<String>,''')
+patch(content,'''fn spawns(
+    vfs: &Vfs,
+    maps: &[Map],
+    monsters: &BTreeMap<u32, Monster>,
+    packs: &[Pack],
+    tally: &mut SpawnTally,''','''fn spawns(
+    vfs: &Vfs,
+    maps: &[Map],
+    monsters: &BTreeMap<u32, Monster>,
+    packs: &[Pack],
+    server_spawns: &BTreeMap<String, ServerSpawnSource>,
+    tally: &mut SpawnTally,''')
+patch(content,'''        let lines = match read_spawn_list(vfs, map.name.as_bytes()) {
+            Ok(Some((_, lines))) => lines,
+            Ok(None) => continue,
+            Err(error) => {
+                tally.unread.push(error.to_string());
+                continue;
+            }
+        };''','''        let lines = if let Some(source) = server_spawns.get(&map.name) {
+            source.lines.clone()
+        } else {
+            match read_spawn_list(vfs, map.name.as_bytes()) {
+                Ok(Some((_, lines))) => {
+                    tally.client_spawn_maps.push(map.name.clone());
+                    lines
+                }
+                Ok(None) => continue,
+                Err(error) => {
+                    tally.unread.push(error.to_string());
+                    continue;
+                }
+            }
+        };''')
+patch(content,'''/// Where `map` draws portals: its effect objects whose effect file's name''','''#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ServerSpawnEntry {
+    map: String,
+    files: Vec<PathBuf>,
+}
+
+struct ServerSpawnSource {
+    files: Vec<String>,
+    lines: Vec<SpawnLine>,
+}
+
+fn read_server_spawns(path: Option<&Path>, maps: &[Map])
+    -> Result<BTreeMap<String, ServerSpawnSource>>
+{
+    let mut result = BTreeMap::new();
+    let Some(path) = path else { return Ok(result) };
+    const MAX_INPUT: u64 = 32 * 1024 * 1024;
+    const MAX_TOTAL: u64 = 256 * 1024 * 1024;
+    const NAMES: [&str; 4] = ["regen.txt", "npc.txt", "boss.txt", "stone.txt"];
+    if std::fs::metadata(path)?.len() > MAX_INPUT {
+        bail!("server spawn manifest exceeds size limit");
+    }
+    let entries: Vec<ServerSpawnEntry> = serde_json::from_slice(&std::fs::read(path)?)?;
+    if entries.is_empty() || entries.len() > maps.len() {
+        bail!("empty or excessive server spawn manifest");
+    }
+    let mut total = 0u64;
+    let mut paths = BTreeSet::new();
+    for entry in entries {
+        if !maps.iter().any(|m| m.name == entry.map) || result.contains_key(&entry.map) {
+            bail!("unknown or duplicate atlas map in server spawn manifest: {}", entry.map);
+        }
+        if entry.files.is_empty() || entry.files.len() > NAMES.len() {
+            bail!("map {} requires one to four server spawn files", entry.map);
+        }
+        let mut files = BTreeMap::new();
+        for file in entry.files {
+            let name = file.file_name().and_then(|n| n.to_str())
+                .context("invalid server spawn file name")?.to_owned();
+            if !NAMES.contains(&name.as_str()) || files.contains_key(&name) {
+                bail!("unsupported or duplicate server spawn file for map {}", entry.map);
+            }
+            if std::fs::symlink_metadata(&file)?.file_type().is_symlink() {
+                bail!("symbolic link in server spawn file");
+            }
+            let file = file.canonicalize()?;
+            if !paths.insert(file.clone()) {
+                bail!("server spawn file reused by multiple maps");
+            }
+            let meta = std::fs::metadata(&file)?;
+            total = total.checked_add(meta.len()).context("server spawn byte count overflow")?;
+            if !meta.is_file() || meta.len() > MAX_INPUT || total > MAX_TOTAL {
+                bail!("server spawn source exceeds limits or is not a regular file");
+            }
+            let bytes = std::fs::read(&file)?;
+            let lines = m2_formats::script::spawn_list::parse(&bytes)
+                .with_context(|| format!("invalid server spawn file {name} for map {}", entry.map))?;
+            files.insert(name, lines);
+        }
+        let mut source = ServerSpawnSource { files: Vec::new(), lines: Vec::new() };
+        for name in NAMES {
+            if let Some(lines) = files.remove(name) {
+                source.files.push(name.to_owned());
+                source.lines.extend(lines);
+            }
+        }
+        result.insert(entry.map, source);
+    }
+    Ok(result)
+}
+
+/// Where `map` draws portals: its effect objects whose effect file's name''')

@@ -231,7 +231,53 @@ def group_packs(raw, encoding="utf-8-sig"):
         raise ValueError("group conversion readback mismatch")
     return result, groups
 
-def prepare(client,out,openm2,server,group_txt=None,group_encoding="utf-8-sig"):
+
+SERVER_SPAWN_NAMES = ("regen.txt", "npc.txt", "boss.txt", "stone.txt")
+
+def server_spawn_inputs(root):
+    """Select exact server map names and the four known source files.
+
+    Ignore unrelated server files, never follow symbolic links, and hash every
+    selected file. A supplied map replaces client spawns, including an empty
+    file. Unprovided categories are reported, not manufactured or filled in.
+    """
+    if root.is_symlink() or not root.is_dir():
+        raise ValueError("expected real server map directory")
+    root = root.resolve(strict=True)
+    by_map, rows, identities = {}, [], set()
+    total = 0
+    for p in sorted(root.rglob("*")):
+        if p.is_symlink():
+            raise ValueError("symbolic link in server map directory")
+        if p.name not in SERVER_SPAWN_NAMES:
+            continue
+        if not p.is_file():
+            raise ValueError("spawn source is not a regular file")
+        rel = p.relative_to(root)
+        name = rel.parent.as_posix()
+        if name == "." or not re.fullmatch(r"[A-Za-z0-9_./-]{1,128}", name) or ".." in name:
+            raise ValueError("invalid or missing server map directory identity")
+        ident = (name.casefold(), p.name)
+        if ident in identities:
+            raise ValueError("case-conflicting server map identity")
+        identities.add(ident)
+        size = p.stat().st_size
+        total += size
+        if size > 32*1024*1024 or total > 256*1024*1024:
+            raise ValueError("server spawn source exceeds size limits")
+        rows.append({"map": name, "file":p.name,"bytes":size,"sha256":digest(p)})
+        by_map.setdefault(name, {})[p.name] = p
+    if not by_map:
+        raise ValueError("no recognized server spawn files")
+    if len({n.casefold() for n in by_map}) != len(by_map):
+        raise ValueError("case-conflicting server map directories")
+    manifest = [{"map": name, "files":[str(files[n]) for n in SERVER_SPAWN_NAMES if n in files]}
+                for name, files in sorted(by_map.items())]
+    missing = [{"map": name, "missing_files":[n for n in SERVER_SPAWN_NAMES if n not in files]}
+               for name, files in sorted(by_map.items())]
+    return manifest, rows, missing
+
+def prepare(client,out,openm2,server,group_txt=None,group_encoding="utf-8-sig",server_map_root=None):
     client=client.resolve(strict=True)
     openm2=openm2.resolve(strict=True)
     server=server.resolve(strict=True)
@@ -262,6 +308,15 @@ def prepare(client,out,openm2,server,group_txt=None,group_encoding="utf-8-sig"):
                       "packs": len(groups), "members": sum(len(g["members"]) for g in groups),
                       "source_labels_not_used_by_target": True,
                       "group_group_supported": False}
+    spawn_inputs = None
+    if server_map_root is not None:
+        if server_map_root.is_symlink():
+            raise ValueError("server map root must not be a symbolic link")
+        server_map_root = server_map_root.resolve(strict=True)
+        for other in (client, out):
+            if server_map_root.is_relative_to(other) or other.is_relative_to(server_map_root):
+                raise ValueError("server map root, client and output must be separate")
+        spawn_inputs, spawn_rows, spawn_missing = server_spawn_inputs(server_map_root)
     out.mkdir()
     write_json(out/"source-manifest.json",source_before)
     manifest={"schema":1,"official_fidelity_verified":False,"reference_version_verified":False,
@@ -280,12 +335,20 @@ def prepare(client,out,openm2,server,group_txt=None,group_encoding="utf-8-sig"):
                 f.write(packs)
             group_data["packs_sha256"] = digest(pack_path)
             manifest["server_group_table"] = group_data
+        extra = []
+        if spawn_inputs is not None:
+            spawn_manifest = out/"server-spawn-manifest.json"
+            write_json(spawn_manifest,spawn_inputs)
+            spawn_hash = digest(spawn_manifest)
+            manifest["server_map_sources"] = {"files":spawn_rows,"missing_by_map":spawn_missing,
+                "mode":"replace_client_spawns_for_supplied_maps"}
+            extra = ["--server-spawn-manifest",spawn_manifest]
         # Both independent imports execute even if one fails. Do not start
         # any server or install anything onto a device automatically.
         g=run("assets-import",[openm2,"assets","import","--client",client,"--out",out/"assets",
               "--preserve-effect-sources","--coverage-report",out/"graphics.json"])
         s=run("content-import",[openm2,"content","import","--client",client,"--out",out/"content",
-              "--coverage-report",out/"server.json"])
+              "--coverage-report",out/"server.json",*extra])
         if g:
             run("assets-current",[openm2,"assets","current",out/"assets"])
             run("assets-check",[openm2,"assets","check",out/"assets"])
@@ -299,6 +362,19 @@ def prepare(client,out,openm2,server,group_txt=None,group_encoding="utf-8-sig"):
             group_data["packs_unchanged"] = digest(pack_path) == group_data["packs_sha256"]
             if not (group_data["source_unchanged"] and group_data["packs_unchanged"]):
                 raise RuntimeError("group source or converted packs changed during import")
+        if spawn_inputs is not None:
+            spawn_info = manifest["server_map_sources"]
+            spawn_info["source_unchanged"] = server_spawn_inputs(server_map_root) == (spawn_inputs,spawn_rows,spawn_missing)
+            spawn_info["manifest_unchanged"] = digest(spawn_manifest) == spawn_hash
+            if not (spawn_info["source_unchanged"] and spawn_info["manifest_unchanged"]):
+                raise RuntimeError("server spawn inputs changed during import")
+            if s:
+                conversion = json.loads((out/"server.json").read_text(encoding="utf-8"))["spawn_conversion"]
+                expected = {e["map"]:[Path(p).name for p in e["files"]] for e in spawn_inputs}
+                actual = {e["map"]:e["files"] for e in conversion["server_spawn_sources"]}
+                if expected != actual or set(expected) & set(conversion["client_spawn_maps"]):
+                    raise RuntimeError("server spawn source readback mismatch")
+                spawn_info["source_selection_verified"] = True
         if not (manifest["source_unchanged"] and manifest["binaries_unchanged"]):
             raise RuntimeError("source or executable changed during import")
         if g and s:
@@ -324,8 +400,10 @@ def main():
     parser.add_argument("--group-txt", type=Path, help="eligible local server group.txt")
     parser.add_argument("--group-encoding", default="utf-8-sig",
                         help="explicit source encoding, e.g. cp949; no lossy decoding")
+    parser.add_argument("--server-map-root",type=Path,
+                        help="local server map folders named exactly as the client atlas")
     args=parser.parse_args()
-    passed=prepare(args.client,args.out,args.openm2,args.server,args.group_txt,args.group_encoding)
+    passed=prepare(args.client,args.out,args.openm2,args.server,args.group_txt,args.group_encoding,args.server_map_root)
     print("Local conversion reports written. Review reconciliation and losses; no playability certification.")
     return 0 if passed else 2
 
