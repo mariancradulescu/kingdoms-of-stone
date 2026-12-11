@@ -218,3 +218,154 @@ patch("crates/m2-cli/src/skills.rs",
 
     #[test]
     fn the_window_shows_the_groups_skills_by_grade_as_the_original() {''')
+
+# Canonical metadata shared by the existing client and server through their
+# already common protocol crate. Do not assign new wire opcodes or formulas.
+profile = root / "crates/m2-protocol/src/profile/openm2/lycan_identity.rs"
+assert not profile.exists()
+profile.write_text('''//! Classic Metin2 class and skill group identity; not combat rules.
+/// Maps a known race to its class/job without aliasing unknown values.
+pub fn class_job(race: u16) -> Option<u8> {
+    match race {
+        0..=7 => Some((race % 4) as u8),
+        8 => Some(4),
+        _ => None,
+    }
+}
+
+/// The classic skill membership, not eligibility to create or cast.
+pub fn classic_group_skills(race: u16, group: u8) -> Option<[u8; 6]> {
+    let job = class_job(race)?;
+    if job == 4 {
+        return (group == 1).then_some([170, 171, 172, 173, 174, 175]);
+    }
+    if !(1..=2).contains(&group) {
+        return None;
+    }
+    let first = 30 * job + 15 * (group - 1) + 1;
+    Some(std::array::from_fn(|i| first + i as u8))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn classic_identity_does_not_alias_other_classes() {
+        for race in 0..=7 {
+            assert_eq!(class_job(race), Some((race % 4) as u8));
+            for group in 1..=2 {
+                let first = 30 * (race % 4) as u8 + 15 * (group - 1) + 1;
+                assert_eq!(classic_group_skills(race, group).unwrap(),
+                    std::array::from_fn(|i| first + i as u8));
+            }
+        }
+        assert_eq!(class_job(8), Some(4));
+        assert_eq!(classic_group_skills(8, 1), Some([170, 171, 172, 173, 174, 175]));
+        for race in [9, 255, 256, u16::MAX] {
+            assert_eq!(class_job(race), None);
+            assert_eq!(classic_group_skills(race, 1), None);
+        }
+        for group in [0, 2, 3, 255] {
+            assert_eq!(classic_group_skills(8, group), None);
+        }
+    }
+}
+''')
+patch("crates/m2-protocol/src/profile/openm2/mod.rs",
+      'mod generated;\n\npub use generated::*;',
+      'mod generated;\nmod lycan_identity;\n\npub use generated::*;\npub use lycan_identity::{class_job, classic_group_skills};')
+patch("crates/m2-core/src/world.rs",
+      '''    let job = job(class)?;
+    if !(1..=2).contains(&group) {
+        return None;
+    }
+    let first = 30 * job + 15 * (group - 1) + 1;
+    Some(std::array::from_fn(|n| first + n as u8))''',
+      '''    m2_protocol::profile::openm2::classic_group_skills(class, group)''')
+# Keep the existing motion codec unchanged: Lycan motion wire semantics have
+# not been qualified. In particular, do NOT map its skill IDs to Warrior.
+patch("crates/m2-cli/src/screens.rs",
+      '''    match class {
+        0..=7 => Some((class % 4) as u8),
+        8 => Some(4),
+        _ => None,
+    }''',
+      '''    m2_protocol::profile::openm2::class_job(class)''')
+patch("crates/m2-cli/src/skills.rs",
+      '''        let group = class.and_then(|class| {
+            if class == 8 {
+                // Classic single specialization; modern extra skills are a
+                // separate gate. Display IDs only; no damage or server rules.
+                (shown_group == 1).then_some([170, 171, 172, 173, 174, 175])
+            } else {
+                group_skills(class, shown_group)
+            }
+        });''',
+      '''        let group = class.and_then(|class| group_skills(class, shown_group));''')
+patch("crates/m2-server-core/src/server/skills.rs",
+      '''/// Skills in a group.
+const GROUP_SKILLS: u8 = 6;
+''', '')
+patch("crates/m2-server-core/src/server/skills.rs",
+      '''pub(super) fn job_of(class: u8) -> u8 {
+    class % 4
+}''',
+      '''pub(super) fn job_of(class: u8) -> Option<u8> {
+    m2_protocol::profile::openm2::class_job(u16::from(class))
+}''')
+patch("crates/m2-server-core/src/server/skills.rs",
+      '''    let first = (group == 1 || group == 2).then(|| 30 * job_of(class) + 15 * (group - 1) + 1);
+    first
+        .into_iter()
+        .flat_map(|first| first..first + GROUP_SKILLS)''',
+      '''    m2_protocol::profile::openm2::classic_group_skills(u16::from(class), group)
+        .into_iter().flatten()''')
+patch("crates/m2-server-core/src/server/skills.rs",
+      '        if teacher.job.job() != Some(job_of(c.class)) {',
+      '        if job_of(c.class).is_none() || teacher.job.job() != job_of(c.class) {')
+patch("crates/m2-server-core/src/server/skills.rs",
+      '        assert_eq!(group_skills(1, 3).count(), 0);',
+      '''        assert_eq!(group_skills(1, 3).count(), 0);
+        assert_eq!(group_skills(8, 1).collect::<Vec<_>>(), [170,171,172,173,174,175]);
+        assert_eq!(group_skills(8, 2).count(), 0);
+        assert_eq!(group_skills(9, 1).count(), 0);
+        assert_eq!(group_skills(255, 1).count(), 0);
+        assert_eq!(job_of(8), Some(4));
+        assert_eq!(job_of(9), None);
+        println!("KOS_LYCAN_SHARED_SERVER_MEMBERSHIP_PASS");''')
+# Creation remains deliberately unchanged until class stats/start data exist.
+# A stored unsupported character must not enter using warrior's base stats.
+patch("crates/m2-server-core/src/server/select.rs",
+      '''        let vid = self.take_vid(Holder::Player(conn));''',
+      '''        if character.class > 7 {
+            self.close(now, conn, "character class has no qualified server profile");
+            return;
+        }
+        let vid = self.take_vid(Holder::Player(conn));''')
+
+# Skill reset/training must use the same validated job identity. Preserve
+# historical reset ranges for the original jobs; never clear another job
+# or unrelated support/horse skills for Lycan.
+patch("crates/m2-server-core/src/server/training.rs",
+      '''    (30 * job + 1..=30 * job + 30).contains(&skill)''',
+      '''    match job {
+        0..=3 => (30 * job + 1..=30 * job + 30).contains(&skill),
+        4 => m2_protocol::profile::openm2::classic_group_skills(8, 1)
+            .is_some_and(|skills| skills.contains(&skill)),
+        _ => false,
+    }''')
+patch("crates/m2-server-core/src/server/training.rs",
+      '        let job = job_of(c.class);',
+      '''        let Some(job) = job_of(c.class) else {
+            self.info(conn, "Unknown character class.");
+            return;
+        };''')
+patch("crates/m2-server-core/src/server/training.rs",
+      '        assert!(of_job(3, 91) && of_job(3, 111) && !of_job(3, 90));',
+      '''        assert!(of_job(3, 91) && of_job(3, 111) && !of_job(3, 90));
+        for skill in 0..=u8::MAX {
+            assert_eq!(of_job(4, skill), (170..=175).contains(&skill));
+            assert!(!of_job(5, skill));
+            assert!(!of_job(255, skill));
+        }
+        println!("KOS_LYCAN_TRAINING_RESET_MEMBERSHIP_PASS");''')
