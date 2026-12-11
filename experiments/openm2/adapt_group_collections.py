@@ -130,7 +130,7 @@ new="    let spawns = spawns(&vfs, &maps, &monsters, &packs, &server_spawns, &mu
 assert (s.count(old),s.count(new)) in [(1,0),(0,1)]
 line=new if new in s else old
 s=s.replace(line,'''    let collections = read_collections(args.group_collections.as_deref(), &packs)?;
-'''+line.replace("&mut spawn_tally", "&collections, &mut spawn_tally"))
+'''+line.replace("&server_spawns, ", "").replace("&mut spawn_tally", "&collections, " + ("&server_spawns, " if line == new else "") + "&mut spawn_tally"))
 p.write_text(s)
 patch(content,'''    packs: &[Pack],
 ''','''    packs: &[Pack],
@@ -429,3 +429,6 @@ fn warps_go_onto_the_portal_their_map_draws_beside_them()''')
 
 patch(content,'''                "spawned_monsters": content.spawned()''','''                "spawned_monsters_semantics": "maximum_concurrent_count",
                 "spawned_monsters": content.spawned()''')
+
+# Preserve the original test assertions; borrow now that GroupSpawn owns a vector.
+patch("crates/m2-cli/tests/content.rs","    let whole = groups[0];","    let whole = &groups[0];")
