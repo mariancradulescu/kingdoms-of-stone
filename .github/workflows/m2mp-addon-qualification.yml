@@ -1,0 +1,54 @@
+name: Metin2 addon and quest infrastructure qualification
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/m2mp-addon-qualification.yml','research/v16/private-server-source-triage.md']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  upstream-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Fetch and verify Metin2-specific source
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/m2mp" "$RUNNER_TEMP/evidence"
+          cd "$RUNNER_TEMP/m2mp"
+          git init -q
+          git remote add origin https://github.com/M2MP-DEV/m2mp-addon-api.git
+          git fetch --depth=1 origin 2d768ab6def5a35b040fde73ee01d97986b07a12
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 2d768ab6def5a35b040fde73ee01d97986b07a12
+          test "$(git rev-parse HEAD:LICENSE)" = f6f3b17dcd8c5cdef3d3520082146fdef9083e52
+          test "$(git rev-parse HEAD:NOTICE)" = d0c2a902acdb765c5c01ea2a0c60586cd8fc8bc4
+          test "$(git rev-parse HEAD:tests/run_all.sh)" = 2685c61df11d703aa1c1fd79e60649dcffd45f5f
+          git rev-parse HEAD > "$RUNNER_TEMP/evidence/revision.txt"
+          cp LICENSE NOTICE "$RUNNER_TEMP/evidence/"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends rapidjson-dev libsodium-dev libzstd-dev pkg-config
+          python3 -m venv "$RUNNER_TEMP/venv"
+          source "$RUNNER_TEMP/venv/bin/activate"
+          python -m pip install PyNaCl==1.5.0 zstandard==0.23.0 PyYAML==6.0.2
+          python -m pip freeze > "$RUNNER_TEMP/evidence/python-dependencies.txt"
+          mkdir "$RUNNER_TEMP/rapidjson-headers"
+          cp -a /usr/include/rapidjson "$RUNNER_TEMP/rapidjson-headers/"
+          export M2MP_ADDON_RAPIDJSON_DIR="$RUNNER_TEMP/rapidjson-headers"
+          test -f "$M2MP_ADDON_RAPIDJSON_DIR/rapidjson/document.h"
+          pkg-config --exists libsodium libzstd
+          python -c "import nacl.signing, zstandard, yaml"
+          sh tests/run_all.sh 2>&1 | tee "$RUNNER_TEMP/evidence/test.log"
+          if grep -F 'skipped:' "$RUNNER_TEMP/evidence/test.log"; then exit 1; fi
+          python tools/gen_docs.py --check
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: m2mp-qualification-evidence
+          path: ${{ runner.temp }}/evidence/
+          retention-days: 7
+          if-no-files-found: warn
