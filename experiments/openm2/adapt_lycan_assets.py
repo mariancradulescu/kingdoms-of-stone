@@ -369,3 +369,123 @@ patch("crates/m2-server-core/src/server/training.rs",
             assert!(!of_job(255, skill));
         }
         println!("KOS_LYCAN_TRAINING_RESET_MEMBERSHIP_PASS");''')
+
+# Report actual source coverage rather than mistaking a successful partial
+# conversion for a complete Metin2 client. The report stays outside the
+# imported corpus and is never part of a distributed APK.
+patch("crates/m2-cli/src/assets.rs",
+      'pub const IMPORT: u32 = 10;',
+      '''// KOS adaptation revision; deliberately distinct from upstream import 10.
+pub const IMPORT: u32 = 10010;''')
+patch("crates/m2-cli/src/assets.rs",
+      '''    /// Threads to read and convert on (default: one for each of the''',
+      '''    /// Write a complete local conversion coverage report (new file, outside client and assets).
+    #[arg(long, value_name = "FILE")]
+    coverage_report: Option<PathBuf>,
+    /// Threads to read and convert on (default: one for each of the''')
+patch("crates/m2-cli/src/assets.rs",
+      '''    let mut import = Import {
+        vfs: &vfs,''',
+      '''    // Check before doing expensive conversion; never overwrite a report,
+    // modify the original client or include diagnostic data in the assets.
+    let coverage_path = args.coverage_report.as_ref().map(|path| -> Result<PathBuf> {
+        let parent = path.parent().filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new(".")).canonicalize()?;
+        let name = path.file_name().context("coverage report file name required")?;
+        let absolute = parent.join(name);
+        if absolute.starts_with(args.out.canonicalize()?)
+            || absolute.starts_with(args.client.canonicalize()?) {
+            bail!("coverage report must stay outside the client and imported assets");
+        }
+        if absolute.symlink_metadata().is_ok() {
+            bail!("coverage report already exists");
+        }
+        Ok(absolute)
+    }).transpose()?;
+    let mut import = Import {
+        vfs: &vfs,''')
+patch("crates/m2-cli/src/assets.rs",
+      '''    report(&import.tally, &folder, play.as_ref(), &args.out);
+    Ok(ExitCode::SUCCESS)''',
+      '''    report(&import.tally, &folder, play.as_ref(), &args.out);
+    if let Some(path) = coverage_path {
+        use std::io::Write as _;
+        let tally = &import.tally;
+        let races: Vec<_> = (0..=8u16).map(|race| {
+            let script = player_script(race).expect("known classic identity");
+            let normalized = normalize_name(script);
+            let present = vfs.source(&normalized).is_some();
+            let requested = everything || wanted.as_ref().is_some_and(|w| w.contains(&normalized));
+            serde_json::json!({
+                "race": race,
+                "script": script.escape_ascii().to_string(),
+                "source_present": present,
+                "requested": requested,
+                "imported": folder.players.iter().any(|p| p.race == race)
+            })
+        }).collect();
+        let npc_ids: BTreeSet<_> = npcs.iter().map(|n| n.vnum).collect();
+        let imported_npcs: BTreeSet<_> = folder.monsters.iter()
+            .filter(|m| m.actor.is_some()).map(|m| m.vnum).collect();
+        let missing_npc_scripts: Vec<_> = npc_ids.iter()
+            .filter(|id| !monsters.contains_key(*id)).copied().collect();
+        let unconverted_npcs: Vec<_> = monsters.keys()
+            .filter(|id| !imported_npcs.contains(*id))
+            .filter(|id| everything || wanted.as_ref().is_some_and(|w| w.contains(&monsters[*id])))
+            .copied().collect();
+        let play = play.as_ref().map(|p| serde_json::json!({
+            "interface_looks": p.looks, "interface_images": p.images,
+            "items": p.items, "item_icons": p.icons, "item_models": p.item_models,
+            "skills": p.skills, "named_monsters": p.monsters,
+            "music": p.music, "hit_sounds": p.hit_sounds,
+            "potion_sound": p.potion_sound, "effects": p.effects,
+            "damage_numbers": p.numbers, "left_out": p.left_out
+        }));
+        let coverage = serde_json::json!({
+            "schema": 1, "import_revision": IMPORT,
+            "scope": if everything { "all_discovered" } else { "selected" },
+            "reference_version_verified": false,
+            "official_fidelity_verified": false,
+            "player_races": races,
+            "npc": {
+                "list_entries_discovered": npc_ids.len(),
+                "scripts_discovered": monsters.len(),
+                "imported_actor_ids": imported_npcs,
+                "missing_script_ids": missing_npc_scripts,
+                "unconverted_requested_ids": unconverted_npcs
+            },
+            "maps": {
+                "requested": maps.iter().map(|m| m.escape_ascii().to_string()).collect::<Vec<_>>(),
+                "converted_unique": tally.maps,
+                "atlas_entries": folder.maps.iter().map(|m| serde_json::json!({
+                    "asset": m.map, "at": m.at, "size": m.size
+                })).collect::<Vec<_>>(),
+                "areas": tally.areas, "objects": tally.objects,
+                "sound_spots": tally.spots,
+                "objects_lost": tally.objects_lost, "unknown_properties": tally.objects_unknown,
+                "unsupported_objects": tally.objects_other
+            },
+            "resources": {
+                "actors": tally.actors, "motions": tally.motions,
+                "model_files": tally.model_files, "models": tally.models,
+                "animations": tally.animations, "textures": tally.textures,
+                "sounds": tally.sounds, "effects": tally.effects,
+                "mesh_effects": tally.mesh_effects, "flying_effects": tally.flights,
+                "effects_lost": tally.effects_lost, "bytes_written": tally.bytes,
+                "curve_values_compared": tally.compared,
+                "worst_curve_relative_error": tally.worst_curve.0,
+                "worst_curve_at": tally.worst_curve.1
+            },
+            "play": play,
+            "missing_references": tally.missing,
+            "conversion_failures": tally.failed,
+            "missing_reference_count": tally.missing.values().map(|s| s.len()).sum::<usize>(),
+            "conversion_failure_count": tally.failed.len()
+        });
+        let mut output = std::fs::OpenOptions::new().write(true).create_new(true).open(&path)?;
+        serde_json::to_writer_pretty(&mut output, &coverage)?;
+        output.write_all(b"\\n")?;
+        output.sync_all()?;
+        println!("KOS_ASSET_COVERAGE_REPORT_WRITTEN");
+    }
+    Ok(ExitCode::SUCCESS)''')

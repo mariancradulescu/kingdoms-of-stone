@@ -111,11 +111,13 @@ try:
         "manifest_sha256":manifest,"device_sha256_verified":True,
         "test_fixture_only":True},indent=2))
     # No-overwrite check on the actual device.
+    # Establish the content remains byte-identical across a refused install.
+    before=app("sha256sum","files/assets/assets.toml","files/launch.json")
     try:
         install(Device(timeout=120),host/"runtime-assets","127.0.0.1",
                 11002,13001,pin,slot=0,mute=True)
     except sp.CalledProcessError:
-        pass
+        assert app("sha256sum","files/assets/assets.toml","files/launch.json")==before
     else:
         raise RuntimeError("existing assets were overwritten")
     # Transfer only the test identity into app-private storage.

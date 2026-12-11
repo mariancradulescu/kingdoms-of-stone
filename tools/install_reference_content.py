@@ -118,22 +118,41 @@ class Device:
         return sp.run(self.command+list(args),check=True,timeout=self.timeout,
                       stdout=sp.PIPE,stderr=sp.PIPE,**kw).stdout
     def app(self,*args):
-        return self.run("shell",shlex.join(["run-as",PACKAGE,*args])).decode().strip()
+        try:
+            return self.run("shell",shlex.join(["run-as",PACKAGE,*args])).decode().strip()
+        except sp.CalledProcessError as error:
+            # Do not hide the device-side reason (including a failing file name).
+            for label, raw in [("stdout",error.stdout),("stderr",error.stderr)]:
+                if raw:
+                    print("ADB "+label+": "+raw.decode(errors="replace")[-8000:],flush=True)
+            raise
     def stream(self,stage,files,args):
-        with tempfile.TemporaryFile() as logs:
-            proc=sp.Popen(self.command+["exec-in","run-as",PACKAGE,"tar","-xf","-","-C","files/"+stage],
-                          stdin=sp.PIPE,stdout=logs,stderr=logs)
-            try:
-                checksum=write_bundle(proc.stdin,files,args)
-                proc.stdin.close()
-                if proc.wait(timeout=self.timeout):
-                    logs.seek(0)
-                    raise RuntimeError("ADB asset transfer failed: "+logs.read().decode(errors="replace")[-2000:])
-                return checksum
-            except BaseException:
-                if proc.poll() is None: proc.kill()
-                proc.wait()
-                raise
+        # ADB exec-in streaming directly to tar can leave an incomplete
+        # extraction without a useful diagnosis. Stage the archive privately,
+        # verify its complete bytes, then extract. No shared /sdcard or
+        # world-readable temp file; clean up only the unique private stage.
+        target="files/"+stage+"/bundle.tar"
+        with tempfile.TemporaryDirectory(prefix="kos-archive-") as directory:
+            archive=Path(directory)/"bundle.tar"
+            with archive.open("wb") as stream:
+                checksum=write_bundle(stream,files,args)
+            expected=digest(archive)
+            size=archive.stat().st_size
+            with archive.open("rb") as stream:
+                command=shlex.join(["run-as",PACKAGE,"sh","-c",
+                    'umask 077; cat > "$1"', "transfer",target])
+                result=sp.run(self.command+["exec-in",command],stdin=stream,
+                    stdout=sp.PIPE,stderr=sp.PIPE,timeout=self.timeout)
+                if result.returncode:
+                    raise RuntimeError("ADB archive transfer failed: "+result.stderr.decode(errors="replace")[-2000:])
+            remote_size=int(self.app("stat","-c","%s",target))
+            remote_hash=self.app("sha256sum",target).split()[0]
+            if remote_size!=size or remote_hash!=expected:
+                raise RuntimeError(f"ADB archive mismatch: bytes={remote_size}/{size}, sha256={remote_hash}/{expected}")
+            self.app("tar","-xf",target,"-C","files/"+stage)
+            self.app("rm",target)
+            print(f"KOS_REFERENCE_ARCHIVE_VERIFIED bytes={size} sha256={expected}",flush=True)
+            return checksum
 
 def install(device, assets, host, auth_port, game_port, pin, slot=None, mute=False):
     files=inventory(assets)
@@ -155,6 +174,11 @@ def install(device, assets, host, auth_port, game_port, pin, slot=None, mute=Fal
             raise RuntimeError("device manifest digest mismatch")
         if not result:
             raise RuntimeError("device did not report file checks")
+        expected_count=len(files)+1 # assets plus launch.json
+        verified_count=sum(line.endswith(": OK") for line in result.splitlines())
+        if verified_count != expected_count:
+            raise RuntimeError(f"device file verification incomplete: {verified_count}/{expected_count}\n{result[-8000:]}")
+        print(f"KOS_REFERENCE_FILES_VERIFIED count={verified_count}",flush=True)
         device.app("sh","-c",COMMIT,"commit",stage)
         print(f"KOS_REFERENCE_CONTENT_INSTALLED files={len(files)} manifest_sha256={manifest}")
         return manifest
@@ -168,6 +192,7 @@ def main():
     source.add_argument("--assets",type=Path,help="existing imported asset folder")
     source.add_argument("--client",type=Path,help="locally available original Metin2 client directory")
     parser.add_argument("--out",type=Path,help="new local asset folder for --client")
+    parser.add_argument("--coverage-report",type=Path,help="new private source coverage JSON for --client")
     parser.add_argument("--openm2",type=Path,required=True,help="adapted project host executable")
     parser.add_argument("--adb",default="adb")
     parser.add_argument("--serial")
@@ -185,10 +210,14 @@ def main():
         if args.out is None or args.out.exists():
             parser.error("--client requires a new --out directory")
         assets=args.out.resolve()
-        sp.run([str(binary),"assets","import","--client",str(args.client.resolve(strict=True)),
-                "--out",str(assets),"--preserve-effect-sources"],check=True)
+        command=[str(binary),"assets","import","--client",str(args.client.resolve(strict=True)),
+                 "--out",str(assets),"--preserve-effect-sources"]
+        if args.coverage_report is not None:
+            command.extend(["--coverage-report",str(args.coverage_report.resolve())])
+        sp.run(command,check=True)
     else:
-        if args.out is not None: parser.error("--out is only for --client")
+        if args.out is not None or args.coverage_report is not None:
+            parser.error("--out and --coverage-report are only for --client")
         assets=args.assets.resolve(strict=True)
     sp.run([str(binary),"assets","check",str(assets)],check=True)
     install(Device(args.adb,args.serial),assets,args.host,args.auth_port,args.game_port,
