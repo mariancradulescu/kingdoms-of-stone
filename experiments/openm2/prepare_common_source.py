@@ -38,6 +38,7 @@ def prepare(root, project, dest):
         ("experiments/openm2/adapt_modern_mob_catalog.py", ["."]),
         ("experiments/openm2/adapt_modern_item_catalog.py", ["."]),
         ("experiments/openm2/adapt_wide_item_bonuses.py", []),
+        ("experiments/openm2/adapt_extended_item_template.py", []),
         ("experiments/openm2/adapt_gamma_surface.py", []),
     ]
     for script, extra in adapters:
