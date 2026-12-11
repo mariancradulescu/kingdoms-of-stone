@@ -6,11 +6,10 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-  actions: read
 jobs:
   format7-conversion:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -105,24 +104,20 @@ jobs:
       - name: Compare actual packed values against the original fixture generator
         run: |
           python3 "$GITHUB_WORKSPACE/experiments/gr2/verify_numeric.py" "$RUNNER_TEMP/gr2/examples/make_yarn_worm.py" "$RUNNER_TEMP/fixture.glb" "$RUNNER_TEMP/evidence/numeric.json"
-      - name: Recover actual prior renderer, test import and animation without new art
+      - name: Build exact upstream renderer and test import and animation without new art
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
+          CARGO_PROFILE_DEV_DEBUG: '0'
+          CARGO_PROFILE_DEV_STRIP: symbols
         run: |
           set -euo pipefail
-          mkdir "$RUNNER_TEMP/host"
+          bash "$GITHUB_WORKSPACE/experiments/gr2/build_reference_renderer.sh" "$RUNNER_TEMP/host" "$RUNNER_TEMP/evidence"
           cd "$RUNNER_TEMP/host"
-          gh api "repos/$GH_REPO/actions/artifacts/16435935074/zip" > bundle.zip
-          echo "76445069e2d02bda54e05efbcace02ae50e4f27206303cf38a9ffe99e87b10a1  bundle.zip" | sha256sum -c
-          unzip -q bundle.zip
-          sha256sum -c SHA256SUMS
-          tar -xf host.tar
-          sudo apt-get update
+          sha256sum -c "$RUNNER_TEMP/evidence/renderer.sha256"
           sudo apt-get install -y --no-install-recommends libasound2t64 libvulkan1 libegl1 libgl1 libgl1-mesa-dri xvfb xauth python3-pil
           export WGPU_BACKEND=gl LIBGL_ALWAYS_SOFTWARE=1
           xvfb-run -a ./openm2 view model "$RUNNER_TEMP/fixture.glb" --anim "$RUNNER_TEMP/fixture.glb" --frames 4 --software --size 384x384 --screenshot "$RUNNER_TEMP/pose.png" 2>&1 | tee "$RUNNER_TEMP/evidence/renderer.log"
+          cp "$RUNNER_TEMP/pose.png" "$RUNNER_TEMP/evidence/pose.png"
           /usr/bin/python3 -c 'from PIL import Image; import sys; im=Image.open(sys.argv[1]).convert("RGB"); print("internal animation grid",im.size,len(im.getcolors(im.width*im.height))); assert len(im.getcolors(im.width*im.height))>16' "$RUNNER_TEMP/pose.png" | tee "$RUNNER_TEMP/evidence/render-pixels.log"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
