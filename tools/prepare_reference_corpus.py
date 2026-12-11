@@ -1,0 +1,195 @@
+#!/usr/bin/env python3
+"""Convert the same local Metin2 corpus for the existing native client and server.
+
+No downloads, uploads, credentials in reports, or automatic server startup.
+Python 3.11+. A completed audit is not certification of game fidelity.
+"""
+import argparse
+import hashlib
+import json
+import math
+from pathlib import Path, PurePosixPath
+import subprocess as sp
+import tomllib
+
+ASSET_REVISION=10010
+CONTENT_REVISION=10002
+
+def digest(path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f,"sha256").hexdigest()
+
+def inventory(root):
+    root=Path(root)
+    rows=[]
+    for p in sorted(root.rglob("*")):
+        if p.is_symlink():
+            raise ValueError(f"symbolic link in corpus: {p.relative_to(root)}")
+        if p.is_dir():
+            continue
+        if not p.is_file():
+            raise ValueError(f"nonregular corpus entry: {p.relative_to(root)}")
+        rows.append({"path":p.relative_to(root).as_posix(),"bytes":p.stat().st_size,"sha256":digest(p)})
+    return rows
+
+def write_json(path,value):
+    with path.open("x",encoding="utf-8") as f:
+        json.dump(value,f,ensure_ascii=False,indent=2,sort_keys=True,allow_nan=False)
+        f.write("\n")
+
+def read_toml(root,rel):
+    path=PurePosixPath(rel.lstrip("/"))
+    if not path.parts or ".." in path.parts or "\\" in rel:
+        raise ValueError("invalid imported reference")
+    p=root.joinpath(*path.parts)
+    if not p.resolve(strict=True).is_relative_to(root.resolve(strict=True)):
+        raise ValueError("imported reference leaves asset directory")
+    with p.open("rb") as f:
+        return tomllib.load(f)
+
+def unique_ids(records,key):
+    ids=[row[key] for row in records]
+    if any(type(x) is not int or x<0 for x in ids) or len(set(ids))!=len(ids):
+        raise ValueError(f"invalid or duplicate {key} identities")
+    return set(ids)
+
+def difference(a,b):
+    return {"both":sorted(a&b),"client_only":sorted(a-b),"server_only":sorted(b-a)}
+
+def close_pair(a,b):
+    return len(a)==len(b)==2 and all(math.isclose(x,y,abs_tol=0.005,rel_tol=0) for x,y in zip(a,b))
+
+def map_key(name):
+    parts=PurePosixPath(name.replace("\\","/")).parts
+    if not parts or ".." in parts or name.startswith("/"):
+        raise ValueError("invalid map identity")
+    return "/".join(parts).lower()
+
+def reconcile(assets,graphic,server):
+    if (graphic["schema"],graphic["import_revision"],graphic["scope"]) != (1,ASSET_REVISION,"all_discovered"):
+        raise ValueError("wrong graphical import revision or scope")
+    if (server["schema"],server["content_import_revision"]) != (1,CONTENT_REVISION):
+        raise ValueError("wrong server import revision")
+    folder=read_toml(assets,"assets.toml")
+    if folder["import"]!=ASSET_REVISION:
+        raise ValueError("asset manifest revision mismatch")
+    converted=server["converted"]
+    races=unique_ids(folder.get("player",[]),"race")
+    if races != {r["race"] for r in graphic["player_races"] if r["imported"]}:
+        raise ValueError("player report disagrees with imported manifest")
+    motion={r["race"] for r in converted["races"] if r["run_speed"] is not None}
+    actors=unique_ids([m for m in folder.get("monster",[]) if m.get("actor")],"vnum")
+    if actors!=set(graphic["npc"]["imported_actor_ids"]):
+        raise ValueError("actor report disagrees with imported manifest")
+    def table_ids(field,row):
+        path=folder.get(field)
+        return unique_ids(read_toml(assets,path).get(row,[]),"vnum") if path else set()
+    by_name={}
+    unplaced=[]
+    for entry in folder.get("map",[]):
+        path=entry["map"]
+        if not path.endswith("/map.toml"):
+            raise ValueError("unknown map file identity")
+        name=map_key(path[:-len("/map.toml")])
+        if entry.get("at") is None:
+            unplaced.append(name)
+            continue
+        data=read_toml(assets,path)
+        areas=entry.get("size",data["size"])
+        if len(areas)!=2 or not all(type(v) is int and v>0 for v in areas):
+            raise ValueError("invalid map area dimensions")
+        extent=[v*128*data["cell"] for v in areas]
+        by_name.setdefault(name,[]).append({"base":entry["at"],"size":extent})
+    seen=set()
+    maps=[]
+    for row in converted["maps"]:
+        name=map_key(row["name"])
+        if name in seen:
+            raise ValueError("ambiguous server map identity")
+        seen.add(name)
+        matches=by_name.get(name,[])
+        matching=[a for a in matches if close_pair(a["base"],row["base"]) and close_pair(a["size"],row["size"])]
+        state="aligned" if len(matches)==1 and len(matching)==1 else (
+            "missing_client_map" if not matches else "ambiguous_or_mismatched")
+        maps.append({"name":name,"state":state,"server_base":row["base"],"server_size":row["size"],
+                     "client_placements":matches,"walk_mask":row["walk_mask"],"water_mask":row["water_mask"]})
+    return {"races":difference(races,motion),"classic_races_without_actor":sorted(set(range(9))-races),
+            "classic_races_without_run_speed":sorted(set(range(9))-motion),
+            "monster_actor_ids":difference(actors,set(converted["monster_ids"])),
+            "item_ids":difference(table_ids("items","item"),set(converted["item_ids"])),
+            "skill_ids":difference(table_ids("skills","skill"),set(converted["skill_ids"])),
+            "maps":maps,"client_only_maps":sorted(set(by_name)-seen),"unplaced_client_maps":sorted(unplaced),
+            "source_conversion_losses":{"graphics_missing":graphic["missing_reference_count"],
+                "graphics_failed":graphic["conversion_failure_count"],
+                "server":server["conversion_losses"],"spawn":server["spawn_conversion"]},
+            "operator_only_tables_not_imported":server["operator_only_tables_not_imported"]}
+
+def prepare(client,out,openm2,server):
+    client=client.resolve(strict=True)
+    openm2=openm2.resolve(strict=True)
+    server=server.resolve(strict=True)
+    out=out.resolve()
+    if not client.is_dir() or out.is_relative_to(client) or client.is_relative_to(out):
+        raise ValueError("input and new output must be separate directories")
+    if out.exists():
+        raise FileExistsError("output must be new; no overwrite")
+    if not (client/"pack").is_dir():
+        raise ValueError("expected local Metin2 client pack directory")
+    source_before=inventory(client)
+    if not source_before:
+        raise ValueError("empty source")
+    binaries={"openm2":digest(openm2),"openm2_server":digest(server)}
+    out.mkdir()
+    write_json(out/"source-manifest.json",source_before)
+    manifest={"schema":1,"official_fidelity_verified":False,"reference_version_verified":False,
+              "playability_verified":False,"binaries":binaries,"source_files":len(source_before),
+              "source_bytes":sum(row["bytes"] for row in source_before),"steps":{}}
+    def run(name,command):
+        with (out/(name+".log")).open("xb") as log:
+            result=sp.run([str(x) for x in command],stdout=log,stderr=sp.STDOUT,check=False)
+        manifest["steps"][name]=result.returncode
+        return result.returncode==0
+    try:
+        # Both independent imports execute even if one fails. Do not start
+        # any server or install anything onto a device automatically.
+        g=run("assets-import",[openm2,"assets","import","--client",client,"--out",out/"assets",
+              "--preserve-effect-sources","--coverage-report",out/"graphics.json"])
+        s=run("content-import",[openm2,"content","import","--client",client,"--out",out/"content",
+              "--coverage-report",out/"server.json"])
+        if g:
+            run("assets-current",[openm2,"assets","current",out/"assets"])
+            run("assets-check",[openm2,"assets","check",out/"assets"])
+        if s:
+            run("content-current",[openm2,"content","current",out/"content"])
+            run("content-check",[server,"content","check",out/"content"])
+        manifest["source_unchanged"]=inventory(client)==source_before
+        manifest["binaries_unchanged"]=binaries=={"openm2":digest(openm2),"openm2_server":digest(server)}
+        if not (manifest["source_unchanged"] and manifest["binaries_unchanged"]):
+            raise RuntimeError("source or executable changed during import")
+        if g and s:
+            graphics=json.loads((out/"graphics.json").read_text(encoding="utf-8"))
+            content=json.loads((out/"server.json").read_text(encoding="utf-8"))
+            report=reconcile(out/"assets",graphics,content)
+            write_json(out/"reconciliation.json",report)
+            manifest["reconciliation_completed"]=True
+        else:
+            manifest["reconciliation_completed"]=False
+        manifest["commands_succeeded"]=all(v==0 for v in manifest["steps"].values())
+        return manifest["commands_succeeded"] and manifest["reconciliation_completed"]
+    except Exception as e:
+        manifest["error"]=str(e)
+        raise
+    finally:
+        write_json(out/"result.json",manifest)
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    for name in ("client","out","openm2","server"):
+        parser.add_argument("--"+name,type=Path,required=True)
+    args=parser.parse_args()
+    passed=prepare(args.client,args.out,args.openm2,args.server)
+    print("Local conversion reports written. Review reconciliation and losses; no playability certification.")
+    return 0 if passed else 2
+
+if __name__=="__main__":
+    raise SystemExit(main())
