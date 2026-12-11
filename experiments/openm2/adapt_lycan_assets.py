@@ -342,3 +342,30 @@ patch("crates/m2-server-core/src/server/select.rs",
             return;
         }
         let vid = self.take_vid(Holder::Player(conn));''')
+
+# Skill reset/training must use the same validated job identity. Preserve
+# historical reset ranges for the original jobs; never clear another job
+# or unrelated support/horse skills for Lycan.
+patch("crates/m2-server-core/src/server/training.rs",
+      '''    (30 * job + 1..=30 * job + 30).contains(&skill)''',
+      '''    match job {
+        0..=3 => (30 * job + 1..=30 * job + 30).contains(&skill),
+        4 => m2_protocol::profile::openm2::classic_group_skills(8, 1)
+            .is_some_and(|skills| skills.contains(&skill)),
+        _ => false,
+    }''')
+patch("crates/m2-server-core/src/server/training.rs",
+      '        let job = job_of(c.class);',
+      '''        let Some(job) = job_of(c.class) else {
+            self.info(conn, "Unknown character class.");
+            return;
+        };''')
+patch("crates/m2-server-core/src/server/training.rs",
+      '        assert!(of_job(3, 91) && of_job(3, 111) && !of_job(3, 90));',
+      '''        assert!(of_job(3, 91) && of_job(3, 111) && !of_job(3, 90));
+        for skill in 0..=u8::MAX {
+            assert_eq!(of_job(4, skill), (170..=175).contains(&skill));
+            assert!(!of_job(5, skill));
+            assert!(!of_job(255, skill));
+        }
+        println!("KOS_LYCAN_TRAINING_RESET_MEMBERSHIP_PASS");''')
