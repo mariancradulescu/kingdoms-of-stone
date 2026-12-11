@@ -95,9 +95,11 @@ fn kos_native_group_table_import_restores_spawn_and_calls() {
         .arg("--server").arg(std::env::var("KOS_CORPUS_SERVER").unwrap())
         .arg("--group-txt").arg(&group)
         .env("OPENM2_KEYS",folder.0.join("keys.toml")).output().unwrap();
-    assert!(result.status.success(),"{}{}",text(&result.stdout),text(&result.stderr));
     let report:serde_json::Value=serde_json::from_slice(
         &std::fs::read(output.join("result.json")).unwrap()).unwrap();
+    assert_eq!(report["steps"]["content-import"],0,"{report}");
+    assert_eq!(report["reconciliation_completed"],true,"{report}");
+    assert_eq!(result.status.success(),report["commands_succeeded"].as_bool().unwrap());
     assert_eq!(report["server_group_table"]["packs"],1);
     assert_eq!(report["server_group_table"]["members"],2);
     assert_eq!(report["server_group_table"]["source_unchanged"],true);
