@@ -1,0 +1,5 @@
+# Repository instructions
+
+Read [the binding OWNER mandate](docs/OWNER_MANDATE.md) before any work, then [reference fidelity](docs/REFERENCE_FIDELITY.md), [continuity](docs/CONTINUITY.md), [charter](docs/CHARTER.md), [evidence and reuse](docs/EVIDENCE_AND_REUSE.md), [architecture](docs/ARCHITECTURE.md), [roadmap](docs/ROADMAP.md) and [provenance](docs/PROVENANCE.md).
+
+Mandatory product: Metin2 1:1, native Android APK, hardware-accelerated 3D, multiplayer MMORPG. NO browser/WebView/PWA/web wrapper/streaming replacement. No unrelated game assets, invented reference mechanics or generic product art. Prioritize qualifying a complete Metin2 client/server baseline and complementary eligible Metin2 sources, not rebuilding needlessly. Generic platform libraries only as technical infrastructure. Existing internal test fixtures are not product content or parity proof. Do not revive rejected art experiments. Do not publish unauthorized third-party content. Continue same repository/main; retain actual evidence; report real render captures and exact test scope. The Romanian OWNER mandate takes precedence over older conflicting product wording.

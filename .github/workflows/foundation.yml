@@ -19,6 +19,11 @@ jobs:
         run: python3 -m unittest discover -s tests -v
       - name: Verify project foundation files
         run: |
+          test -s AGENTS.md
+          test -s docs/OWNER_MANDATE.md
+          test -s docs/REFERENCE_FIDELITY.md
+          test -s docs/EVIDENCE_AND_REUSE.md
+          test -s docs/CONTINUITY.md
           test -s docs/CHARTER.md
           test -s docs/ARCHITECTURE.md
           test -s docs/PROVENANCE.md
