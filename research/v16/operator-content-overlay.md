@@ -1,0 +1,6 @@
+# Operator-only content qualification
+Pinned OpenM2 6f6e5710d56439c2212725105d856aef410d007b, crates/m2-content/src/sources.rs distinguishes 10 operator-only top-level files and additional spawn files from importer-owned outputs. The existing native server's content check validates cross-references and syntax. This increment accepts only local tables already in that schema, never converts guessed rates or supplies substitute content. It preserves the imported directory and supplement byte-for-byte, rejects path collisions and unknown supplemental files, records missing tables, hashes and actual validator exit, and requires a new output directory. Failed validation is not accepted. The qualification output remains local; no deployment or publication. Example:
+```sh
+python tools/qualify_operator_content.py --content /path/to/paired-audit/content --operator /path/to/eligible-server-tables --out /path/to/new-qualified-output --server /path/to/adapted/openm2-server
+```
+CI reuses the same pinned upstream build and authored content fixture, adds existing upstream test level rows, checks valid native import plus invalid schema and collision failures. These are test rows, not official gameplay values. No complete source corpus or modern parity is established; source-specific converters for other table formats and actual authorized data remain open.
