@@ -2,7 +2,7 @@ name: Existing full play client NativeActivity
 on:
   pull_request:
     branches: [main]
-    paths: ['.github/workflows/native-reference-client.yml','experiments/openm2/adapt_native_play.py','experiments/openm2/adapt_lycan_assets.py','experiments/openm2/adapt_level_growth.py','experiments/openm2/adapt_server_content.py','experiments/openm2/adapt_regen_flags.py','experiments/openm2/prepare_common_source.py','experiments/openm2/export_native_runtime_assets.py','experiments/openm2/native_graphical_session.py','experiments/openm2/android_gameplay.py','experiments/openm2/export_fixture.py','tools/install_reference_content.py','experiments/textures/**','research/v16/native-reference-client.md']
+    paths: ['.github/workflows/native-reference-client.yml','experiments/openm2/adapt_native_play.py','experiments/openm2/adapt_gamma_surface.py','experiments/openm2/adapt_lycan_assets.py','experiments/openm2/adapt_level_growth.py','experiments/openm2/adapt_server_content.py','experiments/openm2/adapt_regen_flags.py','experiments/openm2/prepare_common_source.py','experiments/openm2/export_native_runtime_assets.py','experiments/openm2/native_graphical_session.py','experiments/openm2/android_gameplay.py','experiments/openm2/export_fixture.py','tools/install_reference_content.py','experiments/textures/**','research/v16/native-reference-client.md']
   workflow_dispatch:
 permissions:
   contents: read
@@ -33,15 +33,6 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config libvulkan1 mesa-vulkan-drivers libegl1 libgl1 libgl1-mesa-dri xvfb xauth
           rustup toolchain install 1.99.1 --profile minimal
-          python3 - "$GITHUB_WORKSPACE/experiments/openm2/adapt_native_play.py" <<'PY'
-          import sys
-          from pathlib import Path
-          source=Path(sys.argv[1]).read_text()
-          prefix=source[:source.index('patch("crates/m2-cli/Cargo.toml"')]
-          segment=source[source.index('# Vulkan run 48760935285 reached Surface::configure'):]
-          sys.argv=[sys.argv[0],"."]
-          exec(compile(prefix+segment,"surface-adapter","exec"))
-          PY
           cargo +1.99.1 test --locked -p m2-render gamma_surface_respects_downlevel_capabilities -- --nocapture | tee "$dest/surface-tests.log"
           grep -F KOS_GAMMA_SURFACE_CAPABILITY_PASS "$dest/surface-tests.log"
           test "$(git rev-parse HEAD:crates/m2-cli/tests/play.rs)" = a4318578dd5f9d3f5f25c58de80e3e128c3223b0
@@ -339,14 +330,7 @@ jobs:
           python3 "$GITHUB_WORKSPACE/experiments/openm2/android_gameplay.py" "$RUNNER_TEMP/host" "$RUNNER_TEMP/native-evidence"
           python3 "$GITHUB_WORKSPACE/experiments/openm2/native_graphical_session.py" "$RUNNER_TEMP/host" "$RUNNER_TEMP/native-evidence"
           if grep -E 'SPIR-V ERROR|Invalid source language operand|VK_ERROR_DEVICE_LOST' "$RUNNER_TEMP/native-evidence/emulator.log"; then exit 1; fi
-          adb devices | grep -E '^emulator-[0-9]+[[:space:]]+device      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: always()
-        with:
-          name: native-reference-client-evidence-attempt-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/native-evidence/
-          retention-days: 7
-          if-no-files-found: warn
-
+          adb devices | grep -E '^emulator-[0-9]+[[:space:]]+device$'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
