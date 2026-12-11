@@ -1,0 +1,54 @@
+name: Native effect source textures
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/native-effect-textures.yml','experiments/textures/**','experiments/effects/**','research/v16/native-effect-textures.md']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  effects:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_DEV_STRIP: symbols
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Reuse pinned original effect importer and renderer
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          mkdir "$RUNNER_TEMP/openm2" "$RUNNER_TEMP/evidence"
+          cd "$RUNNER_TEMP/openm2"
+          git init -q
+          git remote add origin https://github.com/OpenM2-dev/openm2.git
+          git fetch --depth=1 origin 6f6e5710d56439c2212725105d856aef410d007b
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD:LICENSE-MIT)" = f8e47884f6d2f7817c35bf5c6df954c903d859fd
+          test "$(git rev-parse HEAD:crates/m2-cli/src/effects.rs)" = fa70a9e9be71eed17135b86434dd4c9ecf595f02
+          test "$(git rev-parse HEAD:crates/m2-cli/tests/effects.rs)" = 223c317b2befb3dbf5e9d865c82f4233d3ebe543
+          cp LICENSE-MIT LICENSE-APACHE "$RUNNER_TEMP/evidence/"
+          python3 "$GITHUB_WORKSPACE/experiments/textures/adapt_native_textures.py" "$PWD" "$GITHUB_WORKSPACE/experiments/textures"
+          python3 "$GITHUB_WORKSPACE/experiments/effects/append_qualification.py" "$PWD" "$GITHUB_WORKSPACE/experiments/effects/native_effect_textures.rs"
+          git diff > "$RUNNER_TEMP/evidence/adaptation.patch"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config libvulkan1 mesa-vulkan-drivers libegl1 libgl1 libgl1-mesa-dri xvfb xauth
+          rustup toolchain install 1.99.1 --profile minimal
+          export KOS_EFFECT_EVIDENCE="$RUNNER_TEMP/evidence"
+          export WGPU_BACKEND=gl LIBGL_ALWAYS_SOFTWARE=1
+          xvfb-run -a cargo +1.99.1 test --locked -p m2-cli --test effects -- --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/evidence/effect-tests.log"
+          for extension in dds tga jpg jpeg; do
+            grep -F "KOS_EFFECT_TEXTURE $extension exact frames" "$RUNNER_TEMP/evidence/effect-tests.log"
+          done
+          grep -F KOS_EFFECT_TEXTURE_NEGATIVES "$RUNNER_TEMP/evidence/effect-tests.log"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: native-effect-texture-evidence
+          path: ${{ runner.temp }}/evidence/
+          retention-days: 7
+          if-no-files-found: warn

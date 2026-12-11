@@ -50,3 +50,13 @@ shutil.copyfile(scripts / "kos_texture_sidecars.rs", root / "crates/m2-cli/src/k
 examples = root / "crates/m2-cli/examples"
 examples.mkdir(exist_ok=True)
 shutil.copyfile(scripts / "texture_bridge.rs", examples / "kos_texture_bridge.rs")
+
+# The world and effect viewer share EffectLibrary. Keep embedded GLB PNG
+# handling unchanged; use the qualified original-container decoder only
+# for explicitly referenced external asset files.
+p = root / "crates/m2-cli/src/effects.rs"
+s = p.read_text()
+old = '''            .and_then(|png| Ok(TextureData::from_png(&png)?));'''
+assert s.count(old) == 1
+s = s.replace(old, '''            .and_then(|bytes| crate::kos_texture_sidecars::decode_embedded(path, &bytes));''', 1)
+p.write_text(s)
