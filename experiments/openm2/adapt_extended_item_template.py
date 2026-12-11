@@ -112,3 +112,9 @@ patch(p,'''    let identity = match config.tls.clone() {''','''    if let Some(v
             format!("item {vnum}: extended source template has no qualified classic runtime behavior")).into());
     }
     let identity = match config.tls.clone() {''')
+
+# The internal bag-test constructor is a template, not an inventory instance.
+# Preserve all its assertions and leave protocol/store socket arrays untouched.
+patch("crates/m2-server-core/src/server/items.rs",
+      "            values: [0; 6],\n            sockets: [0; 3],",
+      "            values: [0; 12],\n            sockets: [0; 7],")
