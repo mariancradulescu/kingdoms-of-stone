@@ -9,7 +9,7 @@ class ReferenceCorpusTests(unittest.TestCase):
             {"schema":1,"import_revision":10010,"scope":"all_discovered",
              "player_races":[{"race":0,"imported":True},{"race":8,"imported":False}],
              "npc":{"imported_actor_ids":[1001]},"missing_reference_count":5,"conversion_failure_count":1},
-            {"schema":1,"content_import_revision":10002,"converted":{
+            {"schema":1,"content_import_revision":10003,"converted":{
              "races":[{"race":0,"run_speed":4.5},{"race":8,"run_speed":5.0}],
              "monster_ids":[1001,1002],"item_ids":[2001,2002],"skill_ids":[1],
              "maps":[{"name":"test_map","base":[100,200],"size":[512,256],"walk_mask":True,"water_mask":False}]},
