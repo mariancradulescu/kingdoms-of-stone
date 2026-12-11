@@ -444,3 +444,103 @@ fn kos_modern_mob_catalog_reaches_native_assets() {
     assert!(old["modern_mob_catalog"].is_null());
     println!("KOS_MODERN_MOB_CATALOG_NATIVE_ASSET_PASS");
 }
+
+
+#[test]
+fn kos_modern_item_catalog_reaches_native_assets() {
+    // Test-only records and a tiny authored icon, not game resources.
+    let folder=Folder::new();
+    client(&folder);
+    let mut raw=vec![0u8;211*4];
+    for (i,(id,name,size)) in [(70001u32,b"Modern Caf\xe9".as_slice(),2u8),
+        (70002,b"Conflict".as_slice(),1),(70003,b"Too tall".as_slice(),4),
+        (70004,b"No listing".as_slice(),1)].into_iter().enumerate() {
+        let start=i*211;
+        raw[start..start+4].copy_from_slice(&id.to_le_bytes());
+        raw[start+33..start+33+name.len()].copy_from_slice(name);
+        raw[start+58]=1;
+        raw[start+61]=size;
+        raw[start+210]=0xee;
+    }
+    raw[4..8].copy_from_slice(&2u32.to_le_bytes());
+    let envelope=|records:&[u8]| {
+        let payload=m2_formats::container::encode(records,None);
+        let mut bytes=b"MIPX".to_vec();
+        for n in [1u32,211,4,payload.len() as u32] {
+            bytes.extend_from_slice(&n.to_le_bytes());
+        }
+        bytes.extend_from_slice(&payload);
+        bytes
+    };
+    let bytes=envelope(&raw);
+    let records=m2_formats::modern_item::read_modern_items(&bytes).unwrap();
+    assert_eq!(records.len(),4);
+    for (i,r) in records.iter().enumerate() {
+        assert_eq!(r.raw().as_slice(),&raw[i*211..(i+1)*211]);
+    }
+    assert_eq!(records[0].locale_name.as_bytes(),b"Modern Caf\xe9");
+    assert_eq!((records[0].vnum,records[0].vnum_range,records[0].kind,records[0].size),(70001,2,1,2));
+    let mut duplicate=raw.clone();
+    duplicate[211..215].copy_from_slice(&70001u32.to_le_bytes());
+    assert!(m2_formats::modern_item::read_modern_items(&envelope(&duplicate)).is_err());
+    let mut overflow=raw.clone();
+    overflow[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert!(m2_formats::modern_item::read_modern_items(&envelope(&overflow)).is_err());
+    let mut protected=bytes.clone();
+    protected[24..28].copy_from_slice(&8u32.to_le_bytes());
+    assert!(m2_formats::modern_item::read_modern_items(&protected).is_err());
+    assert!(m2_formats::modern_item::read_modern_items(&bytes[..bytes.len()-1]).is_err());
+    let list=b"70001\tETC\ticon/item/70001.tga\n70001\tETC\ticon/item/70001.tga\n70002\tETC\ticon/item/70001.tga\n70002\tETC\ticon/item/other.tga\n70003\tETC\ticon/item/70001.tga\n70005\tETC\ticon/item/70001.tga\n";
+    let mut icon=vec![0u8;18];
+    icon[2]=2; icon[12]=1; icon[14]=1; icon[16]=24; icon[17]=0x20;
+    icon.extend_from_slice(&[50,100,150]);
+    let overlay=|payload:&[u8]| {
+        let mut w=ArchiveWriter::new();
+        for (name,data) in [(b"locale/xx/item_proto".as_slice(),payload),
+            (b"locale/xx/item_list.txt".as_slice(),list.as_slice()),
+            (b"icon/item/70001.tga".as_slice(),icon.as_slice())] {
+            w.add(name,data,EntryKind::Stored,&keys()).unwrap();
+        }
+        let (eix,epk)=w.finish(None).unwrap();
+        std::fs::write(folder.0.join("client/pack/000_modern_items.eix"),eix).unwrap();
+        std::fs::write(folder.0.join("client/pack/000_modern_items.epk"),epk).unwrap();
+    };
+    let run=|label:&str| {
+        Command::new(env!("CARGO_BIN_EXE_openm2"))
+            .args(["assets","import","--client"]).arg(folder.0.join("client"))
+            .arg("--out").arg(folder.0.join(label))
+            .arg("--coverage-report").arg(folder.0.join(format!("{label}.json")))
+            .args(["--modern-item-layout","26.2.9"])
+            .env("OPENM2_KEYS",folder.0.join("keys.toml")).output().unwrap()
+    };
+    overlay(&bytes);
+    let result=run("modern_item_assets");
+    assert!(result.status.success(),"{}{}",text(&result.stdout),text(&result.stderr));
+    let coverage:serde_json::Value=serde_json::from_slice(
+        &std::fs::read(folder.0.join("modern_item_assets.json")).unwrap()).unwrap();
+    let catalog=&coverage["modern_item_catalog"];
+    assert_eq!(catalog["source_ids"],serde_json::json!([70001,70002,70003,70004]));
+    assert_eq!(catalog["represented_ids"],serde_json::json!([70001,70002,70004]));
+    assert_eq!(catalog["unsupported_size_ids"],serde_json::json!([70003]));
+    assert_eq!(catalog["declared_ranges"],serde_json::json!([[70001,2]]));
+    assert_eq!(catalog["duplicate_list_ids"],serde_json::json!([70001,70002]));
+    assert_eq!(catalog["conflicting_list_ids"],serde_json::json!([70002]));
+    assert_eq!(catalog["missing_list_ids"],serde_json::json!([70004]));
+    assert_eq!(catalog["unjoined_list_ids"],serde_json::json!([70005]));
+    assert_eq!(catalog["declared_icon_ids"],serde_json::json!([70001]));
+    assert_eq!(catalog["equipment_and_economy_verified"],false);
+    let file=m2_assets::items_file::ItemsFile::parse(&std::fs::read_to_string(
+        folder.0.join("modern_item_assets/items.toml")).unwrap()).unwrap();
+    let get=|id:u32| file.items.iter().find(|r|r.vnum==id).unwrap();
+    assert_eq!(get(70001).name,"Modern Café");
+    assert_eq!(get(70001).size,2);
+    assert!(get(70001).icon.is_some());
+    assert_eq!(get(70001).kind,0); // no legacy semantics invented
+    assert!(get(70002).icon.is_none());
+    assert!(get(70004).icon.is_none());
+    assert_eq!(file.items.len(),3);
+    overlay(&envelope(&duplicate));
+    assert!(!run("bad_modern_item").status.success());
+    assert!(!folder.0.join("bad_modern_item").exists());
+    println!("KOS_MODERN_ITEM_CATALOG_NATIVE_ASSET_PASS");
+}
