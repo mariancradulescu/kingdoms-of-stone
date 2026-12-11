@@ -1,0 +1,46 @@
+name: Metin2 same-source native client and server corpus audit
+on:
+  pull_request:
+    branches: [main]
+    paths: ['tools/prepare_reference_corpus.py','tests/test_reference_corpus.py','experiments/openm2/same_source_corpus.rs','.github/workflows/metin2-same-source-corpus.yml','experiments/openm2/adapt_*.py','experiments/openm2/prepare_common_source.py','experiments/textures/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  corpus:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_DEV_STRIP: symbols
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Run both real adapted importers against same existing source fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/openm2" "$RUNNER_TEMP/evidence"
+          cd "$RUNNER_TEMP/openm2"
+          git init -q
+          git remote add origin https://github.com/OpenM2-dev/openm2.git
+          git fetch --depth=1 origin 6f6e5710d56439c2212725105d856aef410d007b
+          git checkout --detach FETCH_HEAD
+          python3 "$GITHUB_WORKSPACE/experiments/openm2/prepare_common_source.py" "$PWD" "$GITHUB_WORKSPACE" "$RUNNER_TEMP/evidence/common-source.json"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config
+          rustup toolchain install 1.99.1 --profile minimal
+          cargo +1.99.1 build --locked -p m2-server --bin openm2-server
+          cat "$GITHUB_WORKSPACE/experiments/openm2/same_source_corpus.rs" >> crates/m2-cli/tests/content.rs
+          export KOS_CORPUS_TOOL="$GITHUB_WORKSPACE/tools/prepare_reference_corpus.py"
+          export KOS_CORPUS_SERVER="$PWD/target/debug/openm2-server"
+          cargo +1.99.1 test --locked -p m2-cli --test content kos_same_source_corpus_reconciliation -- --nocapture 2>&1 | tee "$RUNNER_TEMP/evidence/corpus-tests.log"
+          grep -F KOS_SAME_SOURCE_CORPUS_RECONCILIATION_PASS "$RUNNER_TEMP/evidence/corpus-tests.log"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: same-source-corpus-evidence
+          path: ${{ runner.temp }}/evidence/
+          retention-days: 7
+          if-no-files-found: warn

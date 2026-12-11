@@ -82,3 +82,6 @@ Main 57847589ba2502d38fce2b337398c4c71cf7c5c9; PR49 merged e8ff503 (storage migr
 
 ## Checkpoint after PR54
 Main 44a1d00d766108aefed8340bccbd6f55758b3a4e; PR54 merged exact head 38b56aee165dc60a143798cd2d652b83e75dbf95, runs 48761039302 and 48761039383 SUCCESS. Source aggression per group and original percent metadata accepted. PR50 remains open; 48760935285 Vulkan SPIR-V debug marker issue cleared, surface config fails on unsupported SURFACE_VIEW_FORMATS. Artifact 16510579877. Correct surface selection, retain real frame and lifecycle requirements, include PR54 in common source. No authentic corpus or 1:1 visual acceptance.
+
+## Checkpoint after PR50 — 2026-12-11
+Main 57c09ac5c30f1cc2f72b4315e34f5aa85adbd285; PR50 integrated exact head cca4c3b, Foundation 48765982712, NativeActivity 48765982682 both SUCCESS. Verified artifact 16512054021: real native Vulkan software frame before and after suspend, same process, touch changed world position, 27 assets and launch file integrity, native gameplay/persistence and both ABI builds. This is test-only corpus evidence, not authentic graphics or physical device verification. Next same-source corpus reconciliation, separate local inputs, no substitute art. See research/v16/same-source-corpus.md.
