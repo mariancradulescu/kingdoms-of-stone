@@ -152,6 +152,7 @@ try:
             raise RuntimeError("expected fixture terrain not visible: "+str(result))
         return result
     assert "KOS_ANDROID_FIRST_PRESENT" in log
+    assert "KOS_ANDROID_VULKAN_SHADER_DEBUG_METADATA_OFF" in log
     assert "(Vulkan" in log, "Vulkan native path was not exercised"
     require_clean_gl(log)
     check_frame("before")

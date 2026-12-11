@@ -224,7 +224,17 @@ patch("crates/m2-cli/src/window.rs",lambda s:one(s,'''        let instance =
             Box::new(event_loop.owned_display_handle()),
         );
         #[cfg(target_os = "android")]
-        { descriptor.backends = crate::android_backends(); }
+        {
+            descriptor.backends = crate::android_backends();
+            // The Android emulator SwiftShader SPIR-V parser predates
+            // SourceLanguage WGSL (10). wgpu-hal 30.0.1 emits Naga DEBUG
+            // metadata when InstanceFlags::DEBUG is set. Remove only
+            // non-semantic shader debug info for native Vulkan.
+            if descriptor.backends == wgpu::Backends::VULKAN {
+                descriptor.flags.remove(wgpu::InstanceFlags::DEBUG);
+                eprintln!("KOS_ANDROID_VULKAN_SHADER_DEBUG_METADATA_OFF");
+            }
+        }
         let instance = wgpu::Instance::new(descriptor);'''))
 
 # Android GLES emulator advertised a multisample configuration that produced
