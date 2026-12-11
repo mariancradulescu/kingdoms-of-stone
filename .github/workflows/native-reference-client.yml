@@ -2,7 +2,7 @@ name: Existing full play client NativeActivity
 on:
   pull_request:
     branches: [main]
-    paths: ['.github/workflows/native-reference-client.yml','experiments/openm2/adapt_native_play.py','experiments/textures/**','research/v16/native-reference-client.md']
+    paths: ['.github/workflows/native-reference-client.yml','experiments/openm2/adapt_native_play.py','experiments/openm2/adapt_lycan_assets.py','experiments/textures/**','research/v16/native-reference-client.md']
   workflow_dispatch:
 permissions:
   contents: read
@@ -93,6 +93,7 @@ jobs:
           p.write_text(s.replace(old,new,1))
           PY
           python3 "$GITHUB_WORKSPACE/experiments/textures/adapt_native_textures.py" "$PWD" "$GITHUB_WORKSPACE/experiments/textures"
+          python3 "$GITHUB_WORKSPACE/experiments/openm2/adapt_lycan_assets.py" "$PWD"
           python3 "$GITHUB_WORKSPACE/experiments/openm2/adapt_native_play.py" "$PWD"
           mkdir "$RUNNER_TEMP/android-bundle"
           git diff > "$RUNNER_TEMP/android-bundle/platform.patch"
