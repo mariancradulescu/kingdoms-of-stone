@@ -43,6 +43,9 @@ jobs:
           export WGPU_BACKEND=gl LIBGL_ALWAYS_SOFTWARE=1
           xvfb-run -a cargo +1.99.1 test --locked -p m2-cli --test models -- --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/evidence/model-tests.log"
           grep -F KOS_LYCAN_ACTOR_SOURCE_IDENTITY_AND_MOTION_PASS "$RUNNER_TEMP/evidence/model-tests.log"
+          cargo +1.99.1 test --locked -p m2-cli --bin openm2 kos_lycan_ -- --nocapture 2>&1 | tee "$RUNNER_TEMP/evidence/client-identity-tests.log"
+          grep -F KOS_LYCAN_CHARACTER_IDENTITY_PASS "$RUNNER_TEMP/evidence/client-identity-tests.log"
+          grep -F KOS_LYCAN_SKILL_WINDOW_PASS "$RUNNER_TEMP/evidence/client-identity-tests.log"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
