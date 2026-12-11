@@ -1,0 +1,97 @@
+name: Metin2 native DX9 render state qualification
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/metin2-native-dx9.yml','research/v16/native-dx9-qualification.md']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-state:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Recover exact Metin2 native rendering implementation
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/m2mp" "$RUNNER_TEMP/evidence"
+          cd "$RUNNER_TEMP/m2mp"
+          git init -q
+          git remote add origin https://github.com/M2MP-DEV/m2mp-native-multios.git
+          git fetch --depth=1 origin 2fb96126b9cbbbf54e86fbfeafdd4f60773b384b
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 2fb96126b9cbbbf54e86fbfeafdd4f60773b384b
+          test "$(git rev-parse HEAD:LICENSE)" = f6f3b17dcd8c5cdef3d3520082146fdef9083e52
+          test "$(git rev-parse HEAD:NOTICE)" = d68fabaf6714755bde618894221da26b0e662786
+          test "$(git rev-parse HEAD:client-native/render/ff/FFTranslator.h)" = bf1684d9fe61a9c2e2cb926fdbec0c37d3e13cab
+          test "$(git rev-parse HEAD:client-native/render/tests/ff_translator_test.cpp)" = 119c1835d232bd91c0981fff7676a9c798f001ba
+          cp LICENSE NOTICE "$RUNNER_TEMP/evidence/"
+          git rev-parse HEAD > "$RUNNER_TEMP/evidence/source-revision.txt"
+          git ls-tree -r HEAD client-native/render > "$RUNNER_TEMP/evidence/source-blobs.txt"
+      - name: Build and execute unmodified render state tests on host and compile both Android ABIs
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/m2mp/client-native/render"
+          evidence="$RUNNER_TEMP/evidence"
+          sources=(RHI.cpp ff/FFTranslator.cpp tests/ff_translator_test.cpp)
+          c++ -std=c++20 -O2 "${sources[@]}" -o "$RUNNER_TEMP/ff-host"
+          "$RUNNER_TEMP/ff-host" | tee "$evidence/host-test.log"
+          grep -Fx OK "$evidence/host-test.log"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;28.0.13004108"
+          bin="$ANDROID_HOME/ndk/28.0.13004108/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          for target in aarch64-linux-android26 x86_64-linux-android26; do
+            "$bin/$target-clang++" --version > "$evidence/$target-toolchain.txt"
+            "$bin/$target-clang++" -std=c++20 -O2 -static-libstdc++ -fPIE -pie "${sources[@]}" -o "$evidence/ff-$target"
+            "$bin/llvm-readelf" -h -l -d "$evidence/ff-$target" > "$evidence/$target-elf.txt"
+          done
+          grep -E 'Machine:.*AArch64' "$evidence/aarch64-linux-android26-elf.txt"
+          grep -E 'Machine:.*X86-64' "$evidence/x86_64-linux-android26-elf.txt"
+          (cd "$evidence"; sha256sum ff-* > SHA256SUMS)
+      - name: Execute actual Android x86_64 native render state test
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:?}"
+          export PATH="$sdk/platform-tools:$sdk/emulator:$sdk/cmdline-tools/latest/bin:$PATH"
+          evidence="$RUNNER_TEMP/evidence"
+          test -e /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          sdkmanager --install "emulator" "system-images;android-35;google_apis;x86_64"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/dx9-android-user"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/dx9-avd"
+          mkdir -p "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME"
+          printf 'no\n' | avdmanager create avd --force --name kos_dx9 --package "system-images;android-35;google_apis;x86_64" --path "$ANDROID_AVD_HOME/kos_dx9.avd"
+          nohup emulator -avd kos_dx9 -no-window -no-audio -no-snapshot -no-boot-anim -gpu swangle > "$evidence/emulator.log" 2>&1 &
+          emu_pid=$!
+          trap 'tail -100 "$evidence/emulator.log" || true' ERR
+          for i in $(seq 1 90); do
+            kill -0 "$emu_pid"
+            if adb devices | grep -Eq '^emulator-[0-9]+[[:space:]]+device$'; then break; fi
+            sleep 2
+          done
+          adb devices | grep -E '^emulator-[0-9]+[[:space:]]+device$'
+          for i in $(seq 1 90); do
+            if [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; then break; fi
+            sleep 2
+          done
+          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+          adb shell getprop ro.product.cpu.abi | tr -d '\r' | tee "$evidence/device-abi.txt"
+          grep -Fx x86_64 "$evidence/device-abi.txt"
+          adb push "$evidence/ff-x86_64-linux-android26" /data/local/tmp/kos-ff-test
+          adb shell chmod 755 /data/local/tmp/kos-ff-test
+          adb shell /data/local/tmp/kos-ff-test | tr -d '\r' | tee "$evidence/android-test.log"
+          grep -Fx OK "$evidence/android-test.log"
+          cmp "$evidence/host-test.log" "$evidence/android-test.log"
+          echo "KOS_METIN2_NATIVE_STATE_HOST_ANDROID_MATCH"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: metin2-native-dx9-evidence
+          path: ${{ runner.temp }}/evidence/
+          retention-days: 7
+          if-no-files-found: warn
