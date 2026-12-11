@@ -166,3 +166,86 @@ fn kos_lycan_skill_and_teacher_schema_roundtrip() {
 
 #[test]
 fn teachers_are_npcs_of_a_job_without_a_shop() {''')
+
+
+# Server item eligibility previously mapped race 8 to warrior via %4.
+# Keep the original eight identities unchanged and recognize the documented
+# historical WOLFMAN restriction bit, without assigning unverified equipment.
+patch(model,'''/// The anti flags of the two sexes and the four classes.
+const ANTI_FEMALE: u32 = 1;
+const ANTI_MALE: u32 = 2;
+const ANTI_CLASS: [u32; 4] = [4, 8, 16, 32];''','''/// Classic source anti flags for the two sexes and five classes.
+const ANTI_FEMALE: u32 = 1;
+const ANTI_MALE: u32 = 2;
+const ANTI_CLASS: [u32; 4] = [4, 8, 16, 32];
+const ANTI_LYCAN: u32 = 1 << 18;''')
+patch(model,'''    /// Whether a player of race `race` (0 to 7, as on the wire: the class
+    /// is the race modulo 4, races 1, 3, 4 and 6 are female) may not use it.
+    pub fn refuses(&self, race: u8) -> bool {
+        let sex = if matches!(race, 1 | 3 | 4 | 6) {
+            ANTI_FEMALE
+        } else {
+            ANTI_MALE
+        };
+        let class = ANTI_CLASS
+            .get(usize::from(race % 4))
+            .copied()
+            .unwrap_or_default();
+        self.anti_flags & (sex | class) != 0
+    }''','''    /// Whether a known classic race is excluded by the source anti flags.
+    /// Unknown race identities are refused instead of aliasing another class.
+    pub fn refuses(&self, race: u8) -> bool {
+        let sex = if matches!(race, 1 | 3 | 4 | 6) {
+            ANTI_FEMALE
+        } else {
+            ANTI_MALE
+        };
+        let class = match race {
+            0..=7 => ANTI_CLASS.get(usize::from(race % 4)).copied().unwrap_or_default(),
+            8 => ANTI_LYCAN,
+            _ => return true,
+        };
+        self.anti_flags & (sex | class) != 0
+    }''')
+patch(model,'''    /// The races (0 to 7, as on the wire) that get it; every race without
+    /// it.''','''    /// The classic races (0 to 8) that get it; every supported race
+    /// when unspecified. This does not grant character creation.''')
+patch(valid,'''/// A starting item: an item that exists, races 0 to 7, and worn only if''',
+            '''/// A starting item: an item that exists, races 0 to 8, and worn only if''')
+patch(valid,'''    if let Some(race) = s.races.iter().find(|race| **race > 7) {
+        ctx.error(loc, format!("race {race}: races are 0 to 7"));''',
+            '''    if let Some(race) = s.races.iter().find(|race| **race > 8) {
+        ctx.error(loc, format!("race {race}: starting races are 0 to 8"));''')
+patch("crates/m2-content/tests/parse.rs","races = [8]","races = [9]")
+patch("crates/m2-content/tests/snapshots/parse__every_broken_rule_is_named_with_its_line.snap",
+      "start.toml:5:1: race 8: races are 0 to 7",
+      "start.toml:5:1: race 9: starting races are 0 to 8")
+patch("crates/m2-content/tests/parse.rs",'''#[test]
+fn items_follow_the_clients_numbering() {''','''#[test]
+fn kos_lycan_item_restrictions_and_starting_data() {
+    let mut sources = folder();
+    sources.insert("start.toml", START.replace("races = [0, 4]", "races = [8]")).unwrap();
+    let content = parse(&sources).unwrap();
+    assert_eq!(content.start().items[0].races, [8]);
+    let restored = parse(&sources_of(content.to_files(Header::Imported))).unwrap();
+    assert_eq!(restored.start(), content.start());
+    let mut item = (*content.item(2001).unwrap()).clone();
+    let bits = [4, 8, 16, 32, 1 << 18];
+    for (job, bit) in bits.into_iter().enumerate() {
+        item.anti_flags = bit;
+        for race in 0..=8u8 {
+            let expected = if race == 8 { 4 } else { usize::from(race % 4) };
+            assert_eq!(item.refuses(race), job == expected);
+        }
+    }
+    item.anti_flags = 2;
+    assert!(item.refuses(8));
+    item.anti_flags = 1;
+    assert!(!item.refuses(8));
+    item.anti_flags = 0;
+    for race in [9, 127, 255] { assert!(item.refuses(race)); }
+    println!("KOS_LYCAN_ITEM_RESTRICTIONS_AND_START_PASS");
+}
+
+#[test]
+fn items_follow_the_clients_numbering() {''')
