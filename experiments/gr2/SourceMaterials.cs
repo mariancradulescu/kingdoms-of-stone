@@ -28,6 +28,17 @@ internal sealed class SourceMaterials {
         textureOrder.Add(t);
         return id;
     }
+    private static object RecordLayout(TextureLayout layout) {
+        // ComponentInfo is an InlineArray(4), not a scalar or a JSON collection.
+        // Copy all four components explicitly instead of relying on reflection.
+        var shifts=layout.ShiftForComponent;
+        var bits=layout.BitsForComponent;
+        return new {
+            bytesPerPixel=layout.BytesPerPixel,
+            shiftForComponent=((ReadOnlySpan<int>)shifts).ToArray(),
+            bitsForComponent=((ReadOnlySpan<int>)bits).ToArray()
+        };
+    }
     public JsonValue Record(GrannyFileRoot root) {
         // Keep explicit table order and object identity; do not deduplicate names.
         foreach(var t in root.Textures) AddTexture(t);
@@ -54,10 +65,16 @@ internal sealed class SourceMaterials {
             textures=textureOrder.Select((t,i)=>new {
                 id=i,path=t.Name,width=t.Width,height=t.Height,
                 textureType=(int)t.TextureType,encoding=(int)t.Encoding,
-                subFormat=t.SubFormat,layout=t.Layout
+                subFormat=t.SubFormat,layout=RecordLayout(t.Layout)
             }).ToArray()
         };
-        // Use the generic overload for non-primitive objects, as Ceres AddExtension does.
-        return JsonValue.Create(result)!;
+        // Ceres writes extras with IgnoreReadOnlyProperties=true. Passing anonymous
+        // objects directly loses scalar properties (including IDs and texture paths).
+        // Freeze the full metadata before those options apply. Dictionary entries
+        // containing JsonElements retain explicit zero, null and nested graph values;
+        // unlike a JsonElement object, the dictionary is accepted by JsonValue.Create.
+        var fields=JsonSerializer.SerializeToElement(result).EnumerateObject()
+            .ToDictionary(p=>p.Name,p=>p.Value);
+        return JsonValue.Create(fields)!;
     }
 }

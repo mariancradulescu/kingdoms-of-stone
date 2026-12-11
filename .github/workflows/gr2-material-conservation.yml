@@ -99,6 +99,7 @@ jobs:
           npm install --save-exact @gltf-transform/cli@4.5.1
           cp package-lock.json "$RUNNER_TEMP/evidence/"
           ./node_modules/.bin/gltf-transform copy "$RUNNER_TEMP/materials.gltf" "$RUNNER_TEMP/materials.glb" 2>&1 | tee "$RUNNER_TEMP/evidence/pack.log"
+          cp "$RUNNER_TEMP/materials.gltf" "$RUNNER_TEMP/materials.bin" "$RUNNER_TEMP/materials.glb" "$RUNNER_TEMP/evidence/"
           python3 "$GITHUB_WORKSPACE/experiments/gr2/verify_materials.py" "$RUNNER_TEMP/materials.gltf" "$RUNNER_TEMP/materials.glb" "$RUNNER_TEMP/evidence/result.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()

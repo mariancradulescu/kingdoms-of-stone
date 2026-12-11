@@ -10,6 +10,7 @@ assert t==0x4e4f534a
 glb=json.loads(b[20:20+n])
 def check(j):
     graph=j["extras"]["kosGr2MaterialGraph"]
+    assert graph["schema"]==1
     mat=graph["materials"]
     tex=graph["textures"]
     assert len(mat)==3 and len(tex)==2
@@ -20,6 +21,13 @@ def check(j):
     assert mat[2]["maps"]==[{"usage":"fixture-cycle","material":1}]
     assert [t["path"] for t in tex]==[r"D:\ymir work\test\a.dds",r"D:\ymir work\test\b.tga"]
     assert [(t["width"],t["height"],t["subFormat"]) for t in tex]==[(32,16,1),(16,32,2)]
+    assert mat[0]["maps"]==[]
+    # Default-valued metadata is source information too, not an absent field.
+    assert [(t["textureType"],t["encoding"]) for t in tex]==[(0,0),(0,0)]
+    assert [t["layout"] for t in tex]==[
+        {"bytesPerPixel":4,"shiftForComponent":[16,8,0,24],"bitsForComponent":[8,8,8,8]},
+        {"bytesPerPixel":0,"shiftForComponent":[0,0,0,0],"bitsForComponent":[0,0,0,0]}
+    ]
     assert len(j["materials"])==2
     ids=[m["extras"]["kosGr2MaterialId"] for m in j["materials"]]
     assert ids==[0,1]
