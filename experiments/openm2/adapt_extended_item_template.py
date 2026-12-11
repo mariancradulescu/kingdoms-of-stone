@@ -118,3 +118,12 @@ patch(p,'''    let identity = match config.tls.clone() {''','''    if let Some(v
 patch("crates/m2-server-core/src/server/items.rs",
       "            values: [0; 6],\n            sockets: [0; 3],",
       "            values: [0; 12],\n            sockets: [0; 7],")
+
+# The original parser tests must verify the whole padded template, not
+# just its prefix. Leave all classic wire and per-instance tests unchanged.
+patch("crates/m2-content/tests/parse.rs",
+      "assert_eq!(stick.values, [0, 0, 0, 5, 9, 1]);",
+      "assert_eq!(stick.values, [0, 0, 0, 5, 9, 1, 0, 0, 0, 0, 0, 0]);")
+patch("crates/m2-content/tests/parse.rs",
+      "assert_eq!(stick.sockets, [0, 0, 0]);",
+      "assert_eq!(stick.sockets, [0; 7]);")
