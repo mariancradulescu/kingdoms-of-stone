@@ -426,3 +426,6 @@ members = [{monster=1004,count=1}]
 
 #[test]
 fn warps_go_onto_the_portal_their_map_draws_beside_them()''')
+
+patch(content,'''                "spawned_monsters": content.spawned()''','''                "spawned_monsters_semantics": "maximum_concurrent_count",
+                "spawned_monsters": content.spawned()''')
