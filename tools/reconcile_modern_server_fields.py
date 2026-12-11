@@ -75,8 +75,10 @@ def compare_record(table,source,native):
             check(key,[v for v in entries if v[0]],native[key])
             if any(k==0 and v!=0 for k,v in entries):
                 blockers[key+"_nonzero_empty_slot"]=True
-        check("values_prefix",vals["values"][:6],native["values"],"values")
-        check("sockets_prefix",vals["sockets"][:3],native["sockets"],"sockets")
+        check("values_prefix",vals["values"][:6],native["values"][:6],"values")
+        check("sockets_prefix",vals["sockets"][:3],native["sockets"][:3],"sockets")
+        check("values_full",vals["values"],native["values"],"values")
+        check("sockets_full",vals["sockets"],native["sockets"],"sockets")
         blockers.update({"extra_values":vals["values"][6:],"extra_sockets":vals["sockets"][3:],
                          "apply_kinds_above_u8":[v for v in applies if v[0]>255],
                          "declared_vnum_range":vals["vnum_range"],
@@ -149,6 +151,9 @@ def qualify(item,mob,content,reader,out,layout):
             raise RuntimeError("unexpected native catalog result")
         report["source_apply_kind_limit"]=catalog["source_apply_kind_limit"]
         report["runtime_wide_apply_blocker"]=catalog["runtime_wide_apply_blocker"]
+        report["runtime_extended_template_blocker"]=catalog["runtime_extended_template_blocker"]
+        report["template_value_capacity"]=catalog["template_value_capacity"]
+        report["template_socket_capacity"]=catalog["template_socket_capacity"]
         write_json(out/"native-catalog.json",catalog)
         report["items"]=reconcile("ItemTable",items,native_index(catalog["items"]))
         report["mobs"]=reconcile("MobTable",mobs,native_index(catalog["mobs"]))

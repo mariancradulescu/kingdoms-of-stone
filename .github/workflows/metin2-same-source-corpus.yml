@@ -61,6 +61,7 @@ jobs:
           grep -F KOS_MODERN_CORPUS_LOSSLESS_VISUAL_INTAKE_PASS "$RUNNER_TEMP/evidence/corpus-tests.log"
           grep -F KOS_MODERN_SERVER_FIELDS_NATIVE_LOADER_PASS "$RUNNER_TEMP/evidence/corpus-tests.log"
           grep -F KOS_NATIVE_WIDE_ITEM_APPLY_ROUNDTRIP_AND_GUARD_PASS "$RUNNER_TEMP/evidence/corpus-tests.log"
+          grep -F KOS_NATIVE_EXTENDED_TEMPLATE_ROUNDTRIP_AND_GUARD_PASS "$RUNNER_TEMP/evidence/corpus-tests.log"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
