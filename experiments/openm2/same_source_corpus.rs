@@ -627,3 +627,90 @@ fn kos_modern_item_catalog_reaches_native_assets() {
 
     println!("KOS_MODERN_ITEM_CATALOG_NATIVE_ASSET_PASS");
 }
+
+
+#[test]
+fn kos_modern_records_compare_actual_server_model() {
+    // Import the existing authored classic corpus into the actual server
+    // model. Compare a separate modern test payload, not a game data claim.
+    let folder=Folder::new();
+    client(&folder);
+    let imported=import(&folder,&[]);
+    assert!(imported.status.success(),"{}{}",text(&imported.stdout),text(&imported.stderr));
+    let mut items=vec![0u8;211*2];
+    items[..4].copy_from_slice(&2001u32.to_le_bytes());
+    items[4..8].copy_from_slice(&2u32.to_le_bytes());
+    items[58]=1;
+    items[61]=2;
+    items[70..74].copy_from_slice(&16u32.to_le_bytes());
+    items[78..82].copy_from_slice(&40u32.to_le_bytes());
+    items[82..86].copy_from_slice(&4u32.to_le_bytes());
+    items[86]=1;
+    items[87..91].copy_from_slice(&3i32.to_le_bytes());
+    items[96..98].copy_from_slice(&321u16.to_le_bytes());
+    items[98..102].copy_from_slice(&(-123i32).to_le_bytes());
+    for (i,n) in [0i32,0,0,5,9,1,77,0,0,0,0,0].into_iter().enumerate() {
+        items[120+i*4..124+i*4].copy_from_slice(&n.to_le_bytes());
+    }
+    items[180..184].copy_from_slice(&(-9i32).to_le_bytes());
+    items[211..215].copy_from_slice(&70001u32.to_le_bytes());
+    items[211+61]=10;
+    let mut mobs=vec![0u8;292*2];
+    mobs[..4].copy_from_slice(&1001u32.to_le_bytes());
+    mobs[57]=2;
+    mobs[58]=125;
+    mobs[68..72].copy_from_slice(&13u32.to_le_bytes());
+    mobs[72..76].copy_from_slice(&999u32.to_le_bytes());
+    mobs[76..80].copy_from_slice(&50u32.to_le_bytes());
+    mobs[291]=0xff;
+    mobs[292..296].copy_from_slice(&80001u32.to_le_bytes());
+    let item=folder.0.join("modern-item.clear");
+    let mob=folder.0.join("modern-mob.clear");
+    std::fs::write(&item,items).unwrap();
+    std::fs::write(&mob,mobs).unwrap();
+    let run=|label:&str| {
+        Command::new("python3").arg(std::env::var("KOS_SERVER_RECONCILE_TOOL").unwrap())
+            .arg("--item-clear").arg(&item).arg("--mob-clear").arg(&mob)
+            .arg("--content").arg(folder.0.join("content"))
+            .arg("--reader").arg(std::env::var("KOS_SERVER_CATALOG_READER").unwrap())
+            .arg("--source-layout").arg("26.2.9").arg("--out").arg(folder.0.join(label))
+            .output().unwrap()
+    };
+    let result=run("modern-server-audit");
+    assert!(result.status.success(),"{}{}",text(&result.stdout),text(&result.stderr));
+    let report:serde_json::Value=serde_json::from_slice(
+        &std::fs::read(folder.0.join("modern-server-audit/result.json")).unwrap()).unwrap();
+    assert_eq!(report["complete"],true);
+    assert_eq!(report["inputs_unchanged"],true);
+    assert_eq!(report["server_started"],false);
+    assert_eq!(report["modern_gameplay_verified"],false);
+    assert_eq!(report["source_monsters_above_native_limit"],serde_json::json!([80001]));
+    assert_eq!(report["source_items_above_native_size_limit"],serde_json::json!([70001]));
+    assert_eq!(report["items"]["source_only"],serde_json::json!([70001]));
+    assert_eq!(report["mobs"]["source_only"],serde_json::json!([80001]));
+    let i=&report["items"]["matched"][0];
+    assert_eq!(i["vnum"],2001);
+    assert_eq!(i["field_comparison"]["values_prefix"]["equal"],true);
+    assert_eq!(i["field_comparison"]["limits"]["equal"],true);
+    assert_eq!(i["field_comparison"]["applies"]["equal"],false);
+    assert_eq!(i["extended_or_unqualified_values"]["apply_kinds_above_u8"],serde_json::json!([[321,-123]]));
+    assert_eq!(i["extended_or_unqualified_values"]["extra_values"][0],77);
+    assert_eq!(i["extended_or_unqualified_values"]["extra_sockets"][0],-9);
+    assert_eq!(i["extended_or_unqualified_values"]["declared_vnum_range"],2);
+    let m=&report["mobs"]["matched"][0];
+    assert_eq!(m["vnum"],1001);
+    assert_eq!(m["field_comparison"]["max_hp"]["equal"],true);
+    assert_eq!(m["field_comparison"]["level"]["equal"],true);
+    assert_eq!(m["field_comparison"]["exp"]["equal"],false);
+    assert_eq!(m["extended_or_unqualified_values"]["sungma_exp"],999);
+    assert_eq!(m["unmapped_source_fields_hex"]["unknown_data2"],"000000ff");
+    assert_eq!(m["semantic_equivalence_verified"],false);
+    std::fs::write(folder.0.join("content/items.toml"),b"format=99\n").unwrap();
+    let bad=run("modern-server-invalid");
+    assert!(!bad.status.success());
+    let failed:serde_json::Value=serde_json::from_slice(
+        &std::fs::read(folder.0.join("modern-server-invalid/result.json")).unwrap()).unwrap();
+    assert_eq!(failed["complete"],false);
+    assert!(!folder.0.join("modern-server-invalid/native-catalog.json").exists());
+    println!("KOS_MODERN_SERVER_FIELDS_NATIVE_LOADER_PASS");
+}
