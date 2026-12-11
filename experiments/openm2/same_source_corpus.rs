@@ -251,3 +251,103 @@ fn kos_native_combined_group_collection_and_map_source() {
     assert_eq!(content.monster(1005).unwrap().calls,[7,8]);
     println!("KOS_COMBINED_NATIVE_SERVER_INPUTS_PASS");
 }
+
+
+#[test]
+fn kos_complementary_sources_feed_same_native_importers() {
+    // Split the original upstream fixture, NOT real game data. Reassemble
+    // using the existing native archive writer and actual game-path reader.
+    let folder=Folder::new();
+    client(&folder);
+    let original=folder.0.join("client");
+    let vfs=m2_assets::Vfs::open_client(&original,&keys()).unwrap();
+    let a=folder.0.join("source_a");
+    let b=folder.0.join("source_b");
+    for root in [&a,&b] {
+        std::fs::create_dir_all(root.join("data")).unwrap();
+        std::fs::create_dir_all(root.join("ymir")).unwrap();
+    }
+    std::fs::copy(original.join("locale.cfg"),a.join("locale.cfg")).unwrap();
+    for (index,(name,_,_)) in vfs.files().enumerate() {
+        let name=std::str::from_utf8(name).unwrap();
+        let base=if name=="atlasinfo.txt" || index%2==0 { &a } else { &b };
+        let path=if let Some(rel)=name.strip_prefix("d:/ymir work/") {
+            base.join("ymir").join(rel)
+        } else { base.join("data").join(name) };
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path,vfs.read(name.as_bytes()).unwrap()).unwrap();
+    }
+    // A genuinely different alternate for one identity; explicit choice
+    // must preserve the correct atlas rather than silently overlay it.
+    std::fs::write(b.join("data/atlasinfo.txt"),b"not the selected atlas").unwrap();
+    // A byte-identical duplicate must not cause another runtime identity.
+    let atlas=vfs.read(b"atlasinfo.txt").unwrap();
+    std::fs::write(a.join("data/fixture_duplicate"),b"same").unwrap();
+    std::fs::write(b.join("data/fixture_duplicate"),b"same").unwrap();
+    let source=|id:&str,root:&Path| serde_json::json!({
+        "id":id,"root":root,"version":"test-only",
+        "provenance":"OpenM2 original authored test fixture",
+        "permission":"test-only",
+        "mounts":[{"directory":"data","prefix":""},{"directory":"ymir","prefix":"d:/ymir work"}]
+    });
+    let manifest=folder.0.join("sources.json");
+    let plan=serde_json::json!({
+        "schema":1,"sources":[source("a",&a),source("b",&b)],
+        "choices":{"atlasinfo.txt":"a"},
+        "locale":{"source":"a","path":"locale.cfg"}
+    });
+    std::fs::write(&manifest,serde_json::to_vec(&plan).unwrap()).unwrap();
+    let assembled=folder.0.join("assembled");
+    let result=Command::new("python3").arg(std::env::var("KOS_ASSEMBLY_TOOL").unwrap())
+        .arg("--manifest").arg(&manifest).arg("--out").arg(&assembled)
+        .arg("--packer").arg(std::env::var("KOS_NATIVE_PACKER").unwrap())
+        .output().unwrap();
+    assert!(result.status.success(),"{}{}",text(&result.stdout),text(&result.stderr));
+    let report:serde_json::Value=serde_json::from_slice(
+        &std::fs::read(assembled.join("result.json")).unwrap()).unwrap();
+    assert_eq!(report["complete"],true);
+    assert_eq!(report["source_count"],2);
+    assert_eq!(report["conflicts_resolved"],1);
+    assert_eq!(report["native_archive_readback"],true);
+    assert_eq!(report["source_unchanged"],true);
+    assert_eq!(report["reference_fidelity_verified"],false);
+    let combined=m2_assets::Vfs::open_client(&assembled.join("client"),&keys()).unwrap();
+    assert_eq!(combined.files().count(),vfs.files().count()+1);
+    assert!(combined.shadowed().is_empty());
+    assert_eq!(combined.read(b"atlasinfo.txt").unwrap(),atlas);
+    for (name,_,_) in vfs.files() {
+        assert_eq!(combined.read(name).unwrap(),vfs.read(name).unwrap(),
+                   "native readback for {:?}",name);
+    }
+    let paired=|name:&str,input:&Path| {
+        let output=folder.0.join(name);
+        let result=Command::new("python3").arg(std::env::var("KOS_CORPUS_TOOL").unwrap())
+            .arg("--client").arg(input).arg("--out").arg(&output)
+            .arg("--openm2").arg(env!("CARGO_BIN_EXE_openm2"))
+            .arg("--server").arg(std::env::var("KOS_CORPUS_SERVER").unwrap())
+            .env("OPENM2_KEYS",folder.0.join("keys.toml")).output().unwrap();
+        let report:serde_json::Value=serde_json::from_slice(
+            &std::fs::read(output.join("result.json")).unwrap()).unwrap();
+        assert_eq!(report["steps"]["assets-import"],0,"{report}");
+        assert_eq!(report["steps"]["content-import"],0,"{report}");
+        assert_eq!(report["steps"]["content-check"],0,"{report}");
+        assert_eq!(report["reconciliation_completed"],true);
+        assert_eq!(result.status.success(),report["commands_succeeded"].as_bool().unwrap());
+        output
+    };
+    let before=paired("baseline",&original);
+    let after=paired("combined",&assembled.join("client"));
+    let old=parse(&read_content(&before.join("content"))).unwrap();
+    let new=parse(&read_content(&after.join("content"))).unwrap();
+    assert_eq!(old,new,"server behavior tables must agree for same bytes");
+    let reconciliation=|root:&Path| {
+        serde_json::from_slice::<serde_json::Value>(
+            &std::fs::read(root.join("reconciliation.json")).unwrap()).unwrap()
+    };
+    let old=reconciliation(&before);
+    let new=reconciliation(&after);
+    for field in ["races","monster_actor_ids","item_ids","skill_ids","maps"] {
+        assert_eq!(old[field],new[field],"paired identity mismatch for {field}");
+    }
+    println!("KOS_COMPLEMENTARY_SOURCES_NATIVE_PAIRED_PASS");
+}
