@@ -30,6 +30,7 @@ def prepare(root, project, dest):
     adapters = [
         ("experiments/textures/adapt_native_textures.py", ["experiments/textures"]),
         ("experiments/openm2/adapt_lycan_assets.py", []),
+        ("experiments/openm2/adapt_level_growth.py", []),
     ]
     for script, extra in adapters:
         sp.run([sys.executable, str(project/script), str(root),
