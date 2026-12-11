@@ -45,3 +45,60 @@ fn kos_import_discovers_lycan_identity_and_source_motions() {
     assert!(stderr(&output).contains("wolfman_m.msm is not in the client"), "{}", stderr(&output));
     println!("KOS_LYCAN_ACTOR_SOURCE_IDENTITY_AND_MOTION_PASS");
 }
+
+
+#[test]
+fn kos_coverage_exposes_missing_source_and_partial_import() {
+    // Existing upstream fixture: two NPC entries, one source script absent.
+    // No substitute game files or new visual assets.
+    let dir = Dir::new("kos-coverage");
+    let client = script_client(&dir);
+    let out = dir.path("coverage-assets");
+    let path = dir.path("coverage.json");
+    let result = openm2(&["assets","import","--client",&client,"--out",&out,
+        "--coverage-report",&path]);
+    assert!(result.status.success(), "{}{}", stdout(&result), stderr(&result));
+    assert!(stdout(&result).contains("KOS_ASSET_COVERAGE_REPORT_WRITTEN"));
+    let data: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(data["scope"], "all_discovered");
+    assert_eq!(data["import_revision"], 10010);
+    assert_eq!(data["reference_version_verified"], false);
+    assert_eq!(data["official_fidelity_verified"], false);
+    let races = data["player_races"].as_array().unwrap();
+    assert_eq!(races.len(), 9);
+    assert_eq!(races[8]["race"], 8);
+    assert_eq!(races[8]["script"], "wolfman_m.msm");
+    assert_eq!(races[8]["source_present"], false);
+    assert_eq!(races[8]["requested"], true);
+    assert_eq!(races[8]["imported"], false);
+    assert_eq!(data["npc"]["list_entries_discovered"], 2);
+    assert_eq!(data["npc"]["missing_script_ids"], serde_json::json!([102]));
+    assert_eq!(data["npc"]["imported_actor_ids"], serde_json::json!([101]));
+    assert_eq!(data["maps"]["converted_unique"], 0);
+    assert!(data["play"].is_object());
+    assert_eq!(data["conversion_failure_count"].as_u64().unwrap() as usize,
+        data["conversion_failures"].as_array().unwrap().len());
+    assert!(openm2(&["assets","current",&out]).status.success());
+    // Selected import cannot pretend to be the entire corpus.
+    let selected = dir.path("selected");
+    let selected_report = dir.path("selected.json");
+    let result = openm2(&["assets","import","--client",&client,"--out",&selected,
+        "--actor","d:/ymir work/pc/test/test.msm","--coverage-report",&selected_report]);
+    assert!(result.status.success(), "{}{}", stdout(&result), stderr(&result));
+    let selected: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(&selected_report).unwrap()).unwrap();
+    assert_eq!(selected["scope"], "selected");
+    assert!(selected["play"].is_null());
+    assert_eq!(selected["player_races"][8]["requested"], false);
+    // Never overwrite diagnostics or write them inside original/imported data.
+    let old = std::fs::read(&path).unwrap();
+    let result = openm2(&["assets","import","--client",&client,"--out",&dir.path("second"),
+        "--coverage-report",&path]);
+    assert!(!result.status.success());
+    assert_eq!(std::fs::read(&path).unwrap(), old);
+    let result = openm2(&["assets","import","--client",&client,"--out",&dir.path("third"),
+        "--coverage-report",&format!("{client}/coverage.json")]);
+    assert!(!result.status.success());
+    assert!(!Path::new(&client).join("coverage.json").exists());
+    println!("KOS_FULL_ASSET_COVERAGE_REPORT_PASS");
+}

@@ -168,6 +168,7 @@ def main():
     source.add_argument("--assets",type=Path,help="existing imported asset folder")
     source.add_argument("--client",type=Path,help="locally available original Metin2 client directory")
     parser.add_argument("--out",type=Path,help="new local asset folder for --client")
+    parser.add_argument("--coverage-report",type=Path,help="new private source coverage JSON for --client")
     parser.add_argument("--openm2",type=Path,required=True,help="adapted project host executable")
     parser.add_argument("--adb",default="adb")
     parser.add_argument("--serial")
@@ -185,10 +186,14 @@ def main():
         if args.out is None or args.out.exists():
             parser.error("--client requires a new --out directory")
         assets=args.out.resolve()
-        sp.run([str(binary),"assets","import","--client",str(args.client.resolve(strict=True)),
-                "--out",str(assets),"--preserve-effect-sources"],check=True)
+        command=[str(binary),"assets","import","--client",str(args.client.resolve(strict=True)),
+                 "--out",str(assets),"--preserve-effect-sources"]
+        if args.coverage_report is not None:
+            command.extend(["--coverage-report",str(args.coverage_report.resolve())])
+        sp.run(command,check=True)
     else:
-        if args.out is not None: parser.error("--out is only for --client")
+        if args.out is not None or args.coverage_report is not None:
+            parser.error("--out and --coverage-report are only for --client")
         assets=args.assets.resolve(strict=True)
     sp.run([str(binary),"assets","check",str(assets)],check=True)
     install(Device(args.adb,args.serial),assets,args.host,args.auth_port,args.game_port,
