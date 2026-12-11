@@ -49,6 +49,7 @@ for texture in data['textures']:
         assert decoded.tobytes() == rgba
     native = next(x for x in g['extras']['kosOriginalTextures']['images'] if x['name'] == identity)
     assert native['sha256'] == texture['source_sha256']
+    assert native['original_path'] == texture['source_path']
     assert native['levels'] == len(texture['mips'])
     checked.append({'texture_id': texture['id'], 'stored_levels': len(texture['mips']),
                     'base_rgba_bytes': len(image_pixels.tobytes()), 'source_sha256': texture['source_sha256']})

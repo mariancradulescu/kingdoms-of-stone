@@ -29,6 +29,14 @@ native = json.loads((root / 'native-readback.json').read_text())
 assert native['native_model_textures'] == 2
 assert [x['stored_levels'] for x in native['sources']] == [6, 1]
 assert [x['coverage'] for x in native['sources']] == [False, True]
+assert [x['original_path'] for x in native['sources']] == [r'D:\ymir work\test\a.dds', r'D:\ymir work\test\b.tga']
+override = Image.open(root / 'override.png').convert('RGB')
+fallback = Image.open(root / 'missing-override.png').convert('RGB')
+assert override.size == after.size == fallback.size
+pixels_override = override.tobytes()
+override_changed = sum(b[i:i+3] != pixels_override[i:i+3] for i in range(0, len(b), 3))
+assert override_changed > 256, 'original b.tga identity did not select the replacement'
+assert fallback.tobytes() == b, 'missing replacement did not retain the embedded original texture'
 
 document = json.loads((root / 'bound.gltf').read_text())
 variants = []
@@ -44,6 +52,7 @@ altered('lost-mip-levels', lambda x: x['images'][0].update(levels=1), 'mip count
 altered('wrong-image-size', lambda x: x['images'][0].update(width=1), 'dimensions or mip count changed')
 altered('duplicate-image-identity', lambda x: x['images'].append(copy.deepcopy(x['images'][0])), 'duplicate native image identity')
 altered('missing-image-mapping', lambda x: x['images'].pop(), 'missing native image mapping')
+altered('renamed-source-identity', lambda x: x['images'][0].update(original_path='renamed.dds'), 'identity disagrees with GR2 graph')
 for name, data, diagnostic in variants:
     gltf, glb = root / f'negative-{name}.gltf', root / f'negative-{name}.glb'
     gltf.write_text(json.dumps(data))
@@ -98,6 +107,7 @@ finally:
 subprocess.run([exe, 'inspect', str(root / 'bound.glb')], check=True, capture_output=True)
 report = {'pass': True, 'negative_cases': passed, 'negative_case_count': len(passed),
           'rendered_changed_pixels': changed, 'render_size': list(after.size),
+          'original_texture_override_changed_pixels': override_changed, 'missing_override_original_pixels_exact': True,
           'native_source_levels': [6, 1], 'native_coverage': [False, True],
           'rendered_reference_fidelity_claim': False}
 (root / 'negative-render-readback.json').write_text(json.dumps(report, indent=2))

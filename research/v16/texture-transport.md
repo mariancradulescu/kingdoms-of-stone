@@ -26,6 +26,8 @@ Bind PNG base images without deleting the original material graph or changing UV
 
 A narrow native load adapter validates this metadata and every required source hash, compares decoded source base pixels with the embedded PNG, then routes the same model texture to the original DDS/TGA loader with `Alpha::AsFile`. The original decoder/GPU code loads the original DDS levels; TGA follows the original candidate's generated-mip policy. Ordinary GLBs without KOS source metadata retain existing behavior. Declared KOS sources with missing files, duplicate/missing image identity, unsafe filenames, unknown schema, changed dimensions, lost mip counts, altered bytes or different PNG pixels fail before rendering. Disk source symlinks are refused.
 
+Preserve original artist-path identity separately from transport filenames: the model layer keeps the original name and embedded source index, and its validated payload is passed to the existing texture upload path. The native source identity must agree with the retained GR2 graph. This keeps the original `SourceSkin`/`--texture` basename matching; a missing requested replacement retains the original embedded source. The render gate explicitly replaces `b.tga` by its original name and compares frames, then requests a missing replacement and requires byte-exact original pixels.
+
 Required exact-head checks:
 
 - Every stored mip's RGBA and exact source container bytes retained; independent Pillow base decode agrees for DDS and TGA.

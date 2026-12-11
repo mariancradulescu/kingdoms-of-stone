@@ -156,6 +156,9 @@ jobs:
           xvfb-run -a "$RUNNER_TEMP/runtime/openm2" view model "$RUNNER_TEMP/transport/bound.glb" --anim "$RUNNER_TEMP/transport/bound.glb" --frames 4 --software --size 384x384 --screenshot "$RUNNER_TEMP/transport/textured.png" 2>&1 | tee "$RUNNER_TEMP/transport/native-render.log"
           grep -F KOS_NATIVE_SOURCE_TEXTURES= "$RUNNER_TEMP/transport/native-render.log"
           if grep -Ei 'texture not found|image .*error|panicked|validation error' "$RUNNER_TEMP/transport/native-render.log"; then exit 1; fi
+          xvfb-run -a "$RUNNER_TEMP/runtime/openm2" view model "$RUNNER_TEMP/transport/bound.glb" --anim "$RUNNER_TEMP/transport/bound.glb" --frames 4 --software --size 384x384 --texture "b.tga=$RUNNER_TEMP/transport/source-0.dds" --screenshot "$RUNNER_TEMP/transport/override.png" 2>&1 | tee "$RUNNER_TEMP/transport/override-render.log"
+          xvfb-run -a "$RUNNER_TEMP/runtime/openm2" view model "$RUNNER_TEMP/transport/bound.glb" --anim "$RUNNER_TEMP/transport/bound.glb" --frames 4 --software --size 384x384 --texture "b.tga=$RUNNER_TEMP/absent-source.tga" --screenshot "$RUNNER_TEMP/transport/missing-override.png" 2>&1 | tee "$RUNNER_TEMP/transport/missing-override-render.log"
+          grep -F 'using embedded source' "$RUNNER_TEMP/transport/missing-override-render.log"
           /usr/bin/python3 "$GITHUB_WORKSPACE/experiments/textures/negative_transport.py" "$RUNNER_TEMP/runtime/kos_texture_bridge" "$RUNNER_TEMP/gltf/node_modules/.bin/gltf-transform" "$RUNNER_TEMP/model/material-file.gltf" "$RUNNER_TEMP/client" "$RUNNER_TEMP/transport"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()

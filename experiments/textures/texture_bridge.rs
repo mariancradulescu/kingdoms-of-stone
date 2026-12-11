@@ -134,12 +134,16 @@ fn inspect(path: &Path) -> Result<()> {
     let bytes=fs::read(path)?;
     let gltf=Gltf::parse(&bytes)?;
     let mut model=gltf.model(0)?;
-    let receipts=kos_texture_sidecars::restore(&bytes,&gltf,&mut model,|name| {
+    let (receipts,payloads)=kos_texture_sidecars::restore(&bytes,&gltf,&mut model,|name| {
         Ok(fs::read(path.parent().context("model parent")?.join(name))?)
     })?;
     ensure!(!receipts.is_empty(),"no native source textures restored");
     let part=m2_render::Part::from_model(&model)?;
     ensure!(part.textures.len()==receipts.len(),"native part lost a source texture");
+    for texture in &part.textures {
+        let payload=payloads.get(&texture.embedded.context("native source image")?).context("native source payload")?;
+        kos_texture_sidecars::decode_embedded(&texture.file.to_string(),payload)?;
+    }
     println!("{}",serde_json::to_string(&json!({"native_model_textures":part.textures.len(),"sources":receipts}))?);
     Ok(())
 }

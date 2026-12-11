@@ -44,7 +44,9 @@ def bind(source, receipt, target):
         index[texture_id] = len(images)
         images.append({'name': t['image_name'], 'uri': png})
         gltf_textures.append({'source': len(images) - 1})
-        native.append({'name': t['image_name'], 'file': t['source_file'], 'sha256': t['source_sha256'],
+        native.append({'name': t['image_name'], 'source_texture_id': texture_id,
+                       'file': t['source_file'], 'original_path': t['source_path'],
+                       'sha256': t['source_sha256'],
                        'width': t['width'], 'height': t['height'], 'levels': len(t['mips'])})
     for material in document['materials']:
         source_id = material['extras']['kosGr2MaterialId']
