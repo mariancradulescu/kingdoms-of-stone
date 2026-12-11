@@ -1,0 +1,166 @@
+name: GR2 texture pixels and native source fidelity
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/texture-transport.yml', 'experiments/textures/**', 'research/v16/texture-transport.md']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  model:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          dotnet-version: '11.0.100'
+      - name: Reproduce actual binary material input and qualified exporter
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          mkdir "$RUNNER_TEMP/knit" "$RUNNER_TEMP/gr2" "$RUNNER_TEMP/model"
+          cd "$RUNNER_TEMP/knit"
+          git init -q
+          git remote add origin https://github.com/neptuwunium/Knit.git
+          git fetch --depth=1 origin 30c0b48255bd3e8c845dd6de77aefded1eb7fd4e
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD:LICENSE)" = 4153cd377537ff81e00f8a6453dc278600f4ef2b
+          test "$(git rev-parse HEAD:Knit.glTF/GrannyGLTF.cs)" = cf067b5fba8036e9c10252c5dd34f1c7d512142e
+          test "$(git config -f .gitmodules --get submodule.Neptune.url)" = https://github.com/neptuwunium/neptune.git
+          git -c protocol.file.allow=never submodule update --init Neptune
+          test "$(git -C Neptune rev-parse HEAD)" = 7904bdf045ace2f0be0b7c0f87151a9c3fb48490
+          cp LICENSE "$RUNNER_TEMP/model/KNIT-LICENSE"
+          cp Neptune/LICENSE "$RUNNER_TEMP/model/NEPTUNE-LICENSE"
+          cd "$RUNNER_TEMP/gr2"
+          git init -q
+          git remote add origin https://github.com/cemreefe/OpenGr2ndma.git
+          git fetch --depth=1 origin de364b5669e3dc899956ce6c18632b7bc053bcb0
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD:LICENSE)" = a612ad9813b006ce81d1ee438dd784da99a54007
+          test "$(git rev-parse HEAD:examples/make_yarn_worm.py)" = 9b477616e756d535ae8cacd35eeeb2a0797e9b36
+          cp LICENSE "$RUNNER_TEMP/model/GR2-WRITER-LICENSE"
+          scripts="$GITHUB_WORKSPACE/experiments/gr2"
+          python3 "$scripts/material_file_fixture.py" examples/make_yarn_worm.py "$RUNNER_TEMP/model/material-file.gr2"
+          cd "$RUNNER_TEMP/knit"
+          python3 "$scripts/adapt_knit.py" "$PWD"
+          python3 "$scripts/preserve_normals.py" "$PWD"
+          python3 "$scripts/adapt_materials.py" "$PWD" "$scripts"
+          git diff > "$RUNNER_TEMP/model/exporter.patch"
+          mkdir KOS.MaterialProbe
+          cp "$scripts/MaterialFileProbe.cs" KOS.MaterialProbe/Program.cs
+          cat > KOS.MaterialProbe/KOS.MaterialProbe.csproj <<'XML'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net11.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
+            <ItemGroup><ProjectReference Include="../Knit.glTF/Knit.glTF.csproj" /></ItemGroup>
+          </Project>
+          XML
+          dotnet run -c Release --project KOS.MaterialProbe/KOS.MaterialProbe.csproj -- "$RUNNER_TEMP/model/material-file.gr2" "$RUNNER_TEMP/model/material-file.gltf" 2>&1 | tee "$RUNNER_TEMP/model/build-export.log"
+          grep -F KOS_SOURCE_MATERIAL_FILE_READ "$RUNNER_TEMP/model/build-export.log"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: texture-source-model
+          path: ${{ runner.temp }}/model/
+          retention-days: 7
+
+  runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_DEV_STRIP: symbols
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build original native renderer and texture adapter from pinned source
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          mkdir "$RUNNER_TEMP/openm2" "$RUNNER_TEMP/runtime"
+          cd "$RUNNER_TEMP/openm2"
+          git init -q
+          git remote add origin https://github.com/OpenM2-dev/openm2.git
+          git fetch --depth=1 origin 6f6e5710d56439c2212725105d856aef410d007b
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD:LICENSE-MIT)" = f8e47884f6d2f7817c35bf5c6df954c903d859fd
+          test "$(git rev-parse HEAD:docs/source-policy.md)" = 8a5e81d6d642fae720cd40fcf84ad0f2891f3484
+          python3 "$GITHUB_WORKSPACE/experiments/textures/adapt_native_textures.py" "$PWD" "$GITHUB_WORKSPACE/experiments/textures"
+          git diff > "$RUNNER_TEMP/runtime/native-adapter.patch"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config libvulkan1 mesa-vulkan-drivers
+          rustup toolchain install 1.99.1 --profile minimal
+          cargo +1.99.1 build --locked -p m2-cli --bin openm2 --example kos_texture_bridge 2>&1 | tee "$RUNNER_TEMP/runtime/build.log"
+          cp target/debug/openm2 target/debug/examples/kos_texture_bridge LICENSE-MIT LICENSE-APACHE "$RUNNER_TEMP/runtime/"
+          cd "$RUNNER_TEMP/runtime"
+          sha256sum openm2 kos_texture_bridge > SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: texture-native-runtime
+          path: ${{ runner.temp }}/runtime/
+          retention-days: 7
+
+  readback:
+    needs: [model, runtime]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: texture-source-model
+          path: ${{ runner.temp }}/model
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: texture-native-runtime
+          path: ${{ runner.temp }}/runtime
+      - name: Convert through actual source lookup, decoders and existing GLB packer
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libasound2t64 libvulkan1 libegl1 libgl1 libgl1-mesa-dri xvfb xauth python3-pil
+          cd "$RUNNER_TEMP/runtime"
+          sha256sum -c SHA256SUMS
+          chmod +x openm2 kos_texture_bridge
+          ./kos_texture_bridge fixture "$RUNNER_TEMP/client"
+          ./kos_texture_bridge decode "$RUNNER_TEMP/model/material-file.gltf" "$RUNNER_TEMP/client" "$RUNNER_TEMP/transport"
+          python3 "$GITHUB_WORKSPACE/experiments/textures/bind_textures.py" "$RUNNER_TEMP/model/material-file.gltf" "$RUNNER_TEMP/transport/textures.json" "$RUNNER_TEMP/transport/bound.gltf"
+          mkdir "$RUNNER_TEMP/gltf"
+          cd "$RUNNER_TEMP/gltf"
+          npm init -y >/dev/null
+          npm install --save-exact @gltf-transform/cli@4.5.1
+          cp package-lock.json "$RUNNER_TEMP/transport/"
+          ./node_modules/.bin/gltf-transform copy "$RUNNER_TEMP/transport/bound.gltf" "$RUNNER_TEMP/transport/bound.glb"
+          ./node_modules/.bin/gltf-transform copy "$RUNNER_TEMP/model/material-file.gltf" "$RUNNER_TEMP/model/baseline.glb"
+          /usr/bin/python3 "$GITHUB_WORKSPACE/experiments/textures/verify_transport.py" "$RUNNER_TEMP/transport/bound.gltf" "$RUNNER_TEMP/transport/bound.glb" "$RUNNER_TEMP/transport/textures.json" "$RUNNER_TEMP/transport/pixel-readback.json"
+          python3 "$GITHUB_WORKSPACE/experiments/gr2/verify_materials.py" "$RUNNER_TEMP/transport/bound.gltf" "$RUNNER_TEMP/transport/bound.glb" "$RUNNER_TEMP/transport/material-readback.json"
+          "$RUNNER_TEMP/runtime/kos_texture_bridge" inspect "$RUNNER_TEMP/transport/bound.glb" | tee "$RUNNER_TEMP/transport/native-readback.json"
+      - name: Render through the existing native loader and reject missing or altered data
+        shell: bash
+        run: |
+          set -euo pipefail
+          export WGPU_BACKEND=gl LIBGL_ALWAYS_SOFTWARE=1
+          xvfb-run -a "$RUNNER_TEMP/runtime/openm2" view model "$RUNNER_TEMP/model/baseline.glb" --anim "$RUNNER_TEMP/model/baseline.glb" --frames 4 --software --size 384x384 --screenshot "$RUNNER_TEMP/transport/baseline.png" 2>&1 | tee "$RUNNER_TEMP/transport/baseline-render.log"
+          xvfb-run -a "$RUNNER_TEMP/runtime/openm2" view model "$RUNNER_TEMP/transport/bound.glb" --anim "$RUNNER_TEMP/transport/bound.glb" --frames 4 --software --size 384x384 --screenshot "$RUNNER_TEMP/transport/textured.png" 2>&1 | tee "$RUNNER_TEMP/transport/native-render.log"
+          grep -F KOS_NATIVE_SOURCE_TEXTURES= "$RUNNER_TEMP/transport/native-render.log"
+          if grep -Ei 'texture not found|image .*error|panicked|validation error' "$RUNNER_TEMP/transport/native-render.log"; then exit 1; fi
+          /usr/bin/python3 "$GITHUB_WORKSPACE/experiments/textures/negative_transport.py" "$RUNNER_TEMP/runtime/kos_texture_bridge" "$RUNNER_TEMP/gltf/node_modules/.bin/gltf-transform" "$RUNNER_TEMP/model/material-file.gltf" "$RUNNER_TEMP/client" "$RUNNER_TEMP/transport"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: texture-transport-evidence
+          path: ${{ runner.temp }}/transport/
+          retention-days: 7
+          if-no-files-found: warn
