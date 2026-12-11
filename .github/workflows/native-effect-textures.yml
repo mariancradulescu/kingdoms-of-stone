@@ -45,6 +45,7 @@ jobs:
             grep -F "KOS_EFFECT_TEXTURE $extension exact frames" "$RUNNER_TEMP/evidence/effect-tests.log"
           done
           grep -F KOS_EFFECT_TEXTURE_NEGATIVES "$RUNNER_TEMP/evidence/effect-tests.log"
+          grep -F KOS_EFFECT_IMPORT "$RUNNER_TEMP/evidence/effect-tests.log"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
