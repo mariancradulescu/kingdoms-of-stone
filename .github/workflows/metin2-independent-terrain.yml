@@ -1,0 +1,53 @@
+name: Independent Metin2 terrain geometry qualification
+on:
+  pull_request:
+    branches: [main]
+    paths: ['tools/qualify_reference_terrain.py','experiments/openm2/qualify_native_terrain.rs','experiments/openm2/verify_terrain_oracle.py','.github/workflows/metin2-independent-terrain.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_DEV_STRIP: symbols
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Fetch exact independent MIT tool and native foundation
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/native" "$RUNNER_TEMP/oracle" "$RUNNER_TEMP/evidence"
+          git -C "$RUNNER_TEMP/oracle" init -q
+          git -C "$RUNNER_TEMP/oracle" remote add origin https://github.com/EnriqueGF/metin2-godot.git
+          git -C "$RUNNER_TEMP/oracle" fetch --depth=1 origin 078d39a41a3ef17c9e09fb9807956cb1a2f16641
+          git -C "$RUNNER_TEMP/oracle" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/oracle" rev-parse HEAD:LICENSE)" = cf0c5a4e2dd969881c61718c1def6cb6ef4a59bf
+          cp "$RUNNER_TEMP/oracle/LICENSE" "$RUNNER_TEMP/evidence/LICENSE-oracle"
+          python3 "$RUNNER_TEMP/oracle/tools/tests/test_convert_city_terrain.py" 2>&1 | tee "$RUNNER_TEMP/evidence/oracle-tests.log"
+          cd "$RUNNER_TEMP/native"
+          git init -q
+          git remote add origin https://github.com/OpenM2-dev/openm2.git
+          git fetch --depth=1 origin 6f6e5710d56439c2212725105d856aef410d007b
+          git checkout --detach FETCH_HEAD
+          python3 "$GITHUB_WORKSPACE/experiments/openm2/prepare_common_source.py" "$PWD" "$GITHUB_WORKSPACE" "$RUNNER_TEMP/evidence/common-source.json"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config
+          rustup toolchain install 1.99.1 --profile minimal
+          mkdir -p crates/m2-cli/examples
+          cp "$GITHUB_WORKSPACE/experiments/openm2/qualify_native_terrain.rs" crates/m2-cli/examples/kos_terrain_readback.rs
+          cargo +1.99.1 build --locked -p m2-cli --example kos_terrain_readback
+          python3 "$GITHUB_WORKSPACE/experiments/openm2/verify_terrain_oracle.py" "$PWD/target/debug/examples/kos_terrain_readback" "$RUNNER_TEMP/oracle" "$RUNNER_TEMP/evidence" "$GITHUB_WORKSPACE/tools/qualify_reference_terrain.py" | tee "$RUNNER_TEMP/evidence/native-tests.log"
+          grep -F KOS_NATIVE_TERRAIN_ORACLE_VALID_AND_NEGATIVE_PASS "$RUNNER_TEMP/evidence/native-tests.log"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: independent-terrain-qualification-test-only
+          path: ${{ runner.temp }}/evidence/
+          retention-days: 7
+          if-no-files-found: warn
