@@ -41,6 +41,7 @@ jobs:
           rustup toolchain install 1.99.1 --profile minimal
           cargo +1.99.1 test --locked -p m2-content -p m2-server-core -- --nocapture 2>&1 | tee "$RUNNER_TEMP/evidence/content-tests.log"
           cargo +1.99.1 test --locked -p m2-cli --test content -- --nocapture 2>&1 | tee "$RUNNER_TEMP/evidence/import-tests.log"
+          grep -F KOS_LYCAN_ITEM_RESTRICTIONS_AND_START_PASS "$RUNNER_TEMP/evidence/content-tests.log"
           grep -F KOS_LYCAN_SKILL_TEACHER_SCHEMA_PASS "$RUNNER_TEMP/evidence/content-tests.log"
           grep -F KOS_LYCAN_SKILL_SOURCE_READBACK_PASS "$RUNNER_TEMP/evidence/import-tests.log"
           grep -F KOS_SERVER_CONTENT_LYCAN_AND_COVERAGE_PASS "$RUNNER_TEMP/evidence/import-tests.log"
