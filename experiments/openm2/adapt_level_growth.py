@@ -99,3 +99,18 @@ patch(tests, "        assert_eq!(stored().mount_stamina, 65_535);",
       "        assert_eq!(stored().mount_stamina, 65_535);\n        assert_eq!(stored().level_growth, Some([440, 220]));")
 # Existing test exercises creation, save, stale saves, memory, file reopen and
 # PostgreSQL; subsequent behavior is unchanged when the profile is unknown.
+
+# This server registers migrations explicitly, not via a directory scan.
+patch(pg, '''        include_str!("migrations/0012_item_sockets.sql"),
+    ),
+];''', '''        include_str!("migrations/0012_item_sockets.sql"),
+    ),
+    (
+        13,
+        "level growth",
+        include_str!("migrations/0013_level_growth.sql"),
+    ),
+];''')
+patch(tests, "[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]",
+      "[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]")
+patch(tests, "[6, 7, 8, 9, 10, 11, 12]", "[6, 7, 8, 9, 10, 11, 12, 13]")
