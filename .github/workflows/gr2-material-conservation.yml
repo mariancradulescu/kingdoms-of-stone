@@ -2,7 +2,7 @@ name: GR2 material identity conservation
 on:
   pull_request:
     branches: [main]
-    paths: ['.github/workflows/gr2-material-conservation.yml','experiments/gr2/SourceMaterials.cs','experiments/gr2/MaterialGraphProbe.cs','experiments/gr2/adapt_materials.py','experiments/gr2/verify_materials.py','research/v16/gr2-material-conservation.md']
+    paths: ['.github/workflows/gr2-material-conservation.yml','experiments/gr2/SourceMaterials.cs','experiments/gr2/MaterialGraphProbe.cs','experiments/gr2/MaterialFileProbe.cs','experiments/gr2/material_file_fixture.py','experiments/gr2/adapt_materials.py','experiments/gr2/verify_materials.py','research/v16/gr2-material-conservation.md']
   workflow_dispatch:
 permissions:
   contents: read
@@ -101,6 +101,23 @@ jobs:
           ./node_modules/.bin/gltf-transform copy "$RUNNER_TEMP/materials.gltf" "$RUNNER_TEMP/materials.glb" 2>&1 | tee "$RUNNER_TEMP/evidence/pack.log"
           cp "$RUNNER_TEMP/materials.gltf" "$RUNNER_TEMP/materials.bin" "$RUNNER_TEMP/materials.glb" "$RUNNER_TEMP/evidence/"
           python3 "$GITHUB_WORKSPACE/experiments/gr2/verify_materials.py" "$RUNNER_TEMP/materials.gltf" "$RUNNER_TEMP/materials.glb" "$RUNNER_TEMP/evidence/result.json"
+      - name: Read materials from actual binary GR2 and verify the same packed graph
+        shell: bash
+        run: |
+          set -euo pipefail
+          scripts="$GITHUB_WORKSPACE/experiments/gr2"
+          python3 "$scripts/material_file_fixture.py" "$RUNNER_TEMP/gr2/examples/make_yarn_worm.py" "$RUNNER_TEMP/material-file.gr2"
+          sha256sum "$RUNNER_TEMP/material-file.gr2" | tee "$RUNNER_TEMP/evidence/material-file.sha256"
+          "$RUNNER_TEMP/gr2/build/gr2info" "$RUNNER_TEMP/material-file.gr2" | tee "$RUNNER_TEMP/evidence/material-file-source.log"
+          grep -F 'textures 2  materials 3' "$RUNNER_TEMP/evidence/material-file-source.log"
+          cd "$RUNNER_TEMP/knit"
+          cp "$scripts/MaterialFileProbe.cs" KOS.MaterialProbe/Program.cs
+          dotnet build -c Release KOS.MaterialProbe/KOS.MaterialProbe.csproj 2>&1 | tee "$RUNNER_TEMP/evidence/material-file-build.log"
+          dotnet run --no-build -c Release --project KOS.MaterialProbe/KOS.MaterialProbe.csproj -- "$RUNNER_TEMP/material-file.gr2" "$RUNNER_TEMP/material-file.gltf" 2>&1 | tee "$RUNNER_TEMP/evidence/material-file-export.log"
+          grep -F KOS_SOURCE_MATERIAL_FILE_READ "$RUNNER_TEMP/evidence/material-file-export.log"
+          "$RUNNER_TEMP/gltf/node_modules/.bin/gltf-transform" copy "$RUNNER_TEMP/material-file.gltf" "$RUNNER_TEMP/material-file.glb" 2>&1 | tee "$RUNNER_TEMP/evidence/material-file-pack.log"
+          cp "$RUNNER_TEMP/material-file.gr2" "$RUNNER_TEMP/material-file.gltf" "$RUNNER_TEMP/material-file.bin" "$RUNNER_TEMP/material-file.glb" "$RUNNER_TEMP/evidence/"
+          python3 "$scripts/verify_materials.py" "$RUNNER_TEMP/material-file.gltf" "$RUNNER_TEMP/material-file.glb" "$RUNNER_TEMP/evidence/material-file-result.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
