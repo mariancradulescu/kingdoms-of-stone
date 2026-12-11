@@ -8,13 +8,14 @@ runtime behavior, asset rights, or full version parity.
 import argparse
 from collections import Counter, defaultdict
 import importlib
+import hashlib
 import json
 from pathlib import Path
 import subprocess
 import sys
 
 if __package__:
-    from .assemble_reference_sources import scan, source_path, game_name, digest, unique_object
+    from .assemble_reference_sources import scan, source_path, game_name, unique_object
 else:
     from assemble_reference_sources import scan, source_path, game_name, digest, unique_object
 
@@ -77,6 +78,8 @@ def references(oracle,path,data):
                 yield ref,oracle.normalize_dependency(normalized,ref),"script_declared","declared"
 
 def audit(manifest_path,oracle):
+    if manifest_path.is_symlink() or not manifest_path.is_file() or manifest_path.stat().st_size>64*1024*1024:
+        raise ValueError("expected bounded local manifest")
     raw=manifest_path.read_bytes()
     manifest=json.loads(raw,object_pairs_hook=unique_object)
     roots,selection=scan(manifest,manifest_path.parent)
@@ -100,7 +103,7 @@ def audit(manifest_path,oracle):
             continue
         p=source_path(roots[row["source"]],row["path"])
         data=p.read_bytes()
-        if len(data)!=row["bytes"] or digest(p)!=row["sha256"]:
+        if len(data)!=row["bytes"] or hashlib.sha256(data).hexdigest()!=row["sha256"]:
             raise RuntimeError("source changed during scan")
         unique=set()
         sources[ext]+=1
