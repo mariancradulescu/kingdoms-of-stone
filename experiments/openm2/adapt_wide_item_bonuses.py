@@ -73,3 +73,9 @@ patch(p,'''pub async fn start(config: ServerConfig, store: Store) -> Result<Runn
             format!("item {vnum}: source apply {kind} has no qualified classic runtime behavior")).into());
     }
     let identity''')
+
+# Keep the original randomized regression's source u8 limits while testing
+# full u16 applies independently. No change to its iteration count.
+patch("crates/m2-content/tests/random.rs",
+      ".map(|(kind, value)| ItemBonus { kind, value })",
+      ".map(|(kind, value)| ItemBonus { kind: u16::from(kind), value })")
