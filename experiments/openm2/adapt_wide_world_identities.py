@@ -73,12 +73,28 @@ patch(p,"(any::<u8>(), any::<u8>(), any::<u16>()),\n            (any::<u16>(), a
 patch(p,"fn mount_offer() -> impl Strategy<Value = MountOffer> {\n    (\n        (\n            any::<u8>(),\n            any::<u8>(),\n            any::<u16>(),",
         "fn mount_offer() -> impl Strategy<Value = MountOffer> {\n    (\n        (\n            any::<u8>(),\n            any::<u8>(),\n            any::<u32>(),")
 
+
+patch("crates/m2-server-core/tests/mounts.rs","let seen: Vec<u16> = h","let seen: Vec<u32> = h")
+patch("crates/m2-core/tests/scenarios.rs",
+    "it speaks protocol versions 5 to 6, this client 4",
+    "it speaks protocol versions 5 to 6, this client 5")
+# Explicitly prove old v4 refusal and preserve the original error/log tests.
+patch("crates/m2-server-core/tests/scenarios.rs","h.hello(old, PROTOCOL + 1);","h.hello(old, PROTOCOL - 1);")
+p="crates/m2-content/tests/snapshots/parse__every_broken_rule_is_named_with_its_line.snap"
+patch(p,"monsters.toml:15:1: monster number 0: it must be from 1 to 65535",
+        "monsters.toml:15:1: monster number 0: it must be from 1 to 4294967295")
+patch(p,"monsters.toml:21:1: monster number 70000: it must be from 1 to 65535\n","")
+
 # Upstream's snapshot logs record the exact negotiated minor version.
 # Only version fields are changed; do not auto-accept other differences.
 import re
 for p in (root/"crates").rglob("*.snap"):
     original=p.read_text()
-    updated=re.sub(r"\b(protocol|oldest|newest)([:=] ?)4\b",r"\g<1>\g<2>5",original)
+    updated=re.sub(r"\b(protocol|oldest|newest)([:=] ?| )4\b",r"\g<1>\g<2>5",original)
+    updated=updated.replace("versions 4-4","versions 5-5")
+    if p.name=="scenarios__hello.snap":
+        updated=updated.replace('conn#1 sends Hello protocol=5','conn#1 sends Hello protocol=4',1)
+        updated=updated.replace("conn#1: openm2 test speaks protocol 5","conn#1: openm2 test speaks protocol 4",1)
     if updated!=original:
         p.write_text(updated)
 
