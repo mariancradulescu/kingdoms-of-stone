@@ -277,7 +277,8 @@ def server_spawn_inputs(root):
                for name, files in sorted(by_map.items())]
     return manifest, rows, missing
 
-def prepare(client,out,openm2,server,group_txt=None,group_encoding="utf-8-sig",server_map_root=None):
+def prepare(client,out,openm2,server,group_txt=None,group_encoding="utf-8-sig",server_map_root=None,
+            group_group_txt=None,collection_policy=None):
     client=client.resolve(strict=True)
     openm2=openm2.resolve(strict=True)
     server=server.resolve(strict=True)
@@ -308,6 +309,30 @@ def prepare(client,out,openm2,server,group_txt=None,group_encoding="utf-8-sig",s
                       "packs": len(groups), "members": sum(len(g["members"]) for g in groups),
                       "source_labels_not_used_by_target": True,
                       "group_group_supported": False}
+    collection_data = None
+    if (group_group_txt is None) != (collection_policy is None):
+        raise ValueError("group_group.txt requires an explicit collection policy")
+    if group_group_txt is not None:
+        if group_data is None:
+            raise ValueError("group_group.txt requires group.txt")
+        if __package__:
+            from .convert_group_collections import parse_collections, source
+        else:
+            from convert_group_collections import parse_collections, source
+        if group_group_txt.is_symlink():
+            raise ValueError("collection source must not be a symbolic link")
+        group_group_txt = group_group_txt.resolve(strict=True)
+        if group_group_txt.is_relative_to(out) or group_group_txt == group_txt:
+            raise ValueError("collection source must be distinct and outside output")
+        collection_raw = source(group_group_txt)
+        collections = parse_collections(collection_raw,{g["number"] for g in groups},
+                                        collection_policy,group_encoding)
+        collection_data = {"source_sha256":hashlib.sha256(collection_raw).hexdigest(),
+            "source_bytes":len(collection_raw),"policy":collection_policy,
+            "encoding":group_encoding,"definitions":len(collections),
+            "choices":sum(len(c["choices"]) for c in collections),
+            "source_labels_not_used_by_target":True,"official_fidelity_verified":False}
+        group_data["group_group_supported"] = True
     spawn_inputs = None
     if server_map_root is not None:
         if server_map_root.is_symlink():
@@ -336,13 +361,19 @@ def prepare(client,out,openm2,server,group_txt=None,group_encoding="utf-8-sig",s
             group_data["packs_sha256"] = digest(pack_path)
             manifest["server_group_table"] = group_data
         extra = []
+        if collection_data is not None:
+            collection_path = out/"collections.json"
+            write_json(collection_path,collections)
+            collection_data["normalized_sha256"] = digest(collection_path)
+            manifest["server_group_collections"] = collection_data
+            extra.extend(["--group-collections",collection_path])
         if spawn_inputs is not None:
             spawn_manifest = out/"server-spawn-manifest.json"
             write_json(spawn_manifest,spawn_inputs)
             spawn_hash = digest(spawn_manifest)
             manifest["server_map_sources"] = {"files":spawn_rows,"missing_by_map":spawn_missing,
                 "mode":"replace_client_spawns_for_supplied_maps"}
-            extra = ["--server-spawn-manifest",spawn_manifest]
+            extra.extend(["--server-spawn-manifest",spawn_manifest])
         # Both independent imports execute even if one fails. Do not start
         # any server or install anything onto a device automatically.
         g=run("assets-import",[openm2,"assets","import","--client",client,"--out",out/"assets",
@@ -362,6 +393,24 @@ def prepare(client,out,openm2,server,group_txt=None,group_encoding="utf-8-sig",s
             group_data["packs_unchanged"] = digest(pack_path) == group_data["packs_sha256"]
             if not (group_data["source_unchanged"] and group_data["packs_unchanged"]):
                 raise RuntimeError("group source or converted packs changed during import")
+        if collection_data is not None:
+            collection_data["source_unchanged"] = digest(group_group_txt) == collection_data["source_sha256"]
+            collection_data["normalized_unchanged"] = digest(collection_path) == collection_data["normalized_sha256"]
+            if not (collection_data["source_unchanged"] and collection_data["normalized_unchanged"]):
+                raise RuntimeError("group collection source or normalized definitions changed")
+            if s:
+                conversion = json.loads((out/"server.json").read_text(encoding="utf-8"))["spawn_conversion"]
+                if conversion["collection_definitions"] != len(collections):
+                    raise RuntimeError("native collection definition count mismatch")
+                known = {c["number"]:c for c in collections}
+                imported_spawns = out/"content/spawns/imported.toml"
+                rows = tomllib.loads(imported_spawns.read_text(encoding="utf-8")).get("group",[]) if imported_spawns.exists() else []
+                observed = [r["collection"] for r in rows if "collection" in r]
+                if len(observed) != conversion["converted_collection_groups"] or any(
+                    not isinstance(c,dict) or known.get(c.get("number")) != c for c in observed):
+                    raise RuntimeError("native collection choice readback mismatch")
+                collection_data["converted_spawn_rows"] = len(observed)
+                collection_data["source_selection_verified"] = True
         if spawn_inputs is not None:
             spawn_info = manifest["server_map_sources"]
             spawn_info["source_unchanged"] = server_spawn_inputs(server_map_root) == (spawn_inputs,spawn_rows,spawn_missing)
@@ -402,8 +451,12 @@ def main():
                         help="explicit source encoding, e.g. cp949; no lossy decoding")
     parser.add_argument("--server-map-root",type=Path,
                         help="local server map folders named exactly as the client atlas")
+    parser.add_argument("--group-group-txt",type=Path,help="local server group_group.txt")
+    parser.add_argument("--collection-policy",choices=["relative_weight_v1"],
+                        help="must be positively established for the source server")
     args=parser.parse_args()
-    passed=prepare(args.client,args.out,args.openm2,args.server,args.group_txt,args.group_encoding,args.server_map_root)
+    passed=prepare(args.client,args.out,args.openm2,args.server,args.group_txt,args.group_encoding,args.server_map_root,
+                   args.group_group_txt,args.collection_policy)
     print("Local conversion reports written. Review reconciliation and losses; no playability certification.")
     return 0 if passed else 2
 

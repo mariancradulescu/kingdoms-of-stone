@@ -2,7 +2,7 @@ name: Metin2 server content conversion and Lycan run motion
 on:
   pull_request:
     branches: [main]
-    paths: ['.github/workflows/metin2-server-content-coverage.yml','experiments/openm2/adapt_server_content.py','experiments/openm2/adapt_regen_flags.py','experiments/openm2/extend_server_content_fixture.py','experiments/openm2/server_content_coverage.rs','experiments/openm2/adapt_lycan_assets.py','experiments/textures/**']
+    paths: ['.github/workflows/metin2-server-content-coverage.yml','experiments/openm2/adapt_server_content.py','experiments/openm2/adapt_regen_flags.py','experiments/openm2/adapt_group_collections.py','tools/convert_group_collections.py','experiments/openm2/extend_server_content_fixture.py','experiments/openm2/server_content_coverage.rs','experiments/openm2/adapt_lycan_assets.py','experiments/textures/**']
   workflow_dispatch:
 permissions:
   contents: read
@@ -35,6 +35,8 @@ jobs:
           python3 "$GITHUB_WORKSPACE/experiments/openm2/extend_server_content_fixture.py" "$PWD"
           cat "$GITHUB_WORKSPACE/experiments/openm2/server_content_coverage.rs" >> crates/m2-cli/tests/content.rs
           python3 "$GITHUB_WORKSPACE/experiments/openm2/adapt_regen_flags.py" "$PWD"
+          python3 "$GITHUB_WORKSPACE/experiments/openm2/adapt_group_collections.py" "$PWD"
+          export KOS_COLLECTION_TOOL="$GITHUB_WORKSPACE/tools/convert_group_collections.py"
           git diff > "$RUNNER_TEMP/evidence/adaptation.patch"
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config
@@ -47,6 +49,9 @@ jobs:
           grep -F KOS_SERVER_CONTENT_LYCAN_AND_COVERAGE_PASS "$RUNNER_TEMP/evidence/import-tests.log"
           grep -F KOS_REGEN_SOURCE_FLAGS_READBACK_PASS "$RUNNER_TEMP/evidence/import-tests.log"
           grep -F KOS_REGEN_GROUP_AGGRESSION_RUNTIME_PASS "$RUNNER_TEMP/evidence/content-tests.log"
+          grep -F KOS_COLLECTION_SCHEMA_READBACK_PASS "$RUNNER_TEMP/evidence/content-tests.log"
+          grep -F KOS_COLLECTION_NATIVE_RESPAWN_PASS "$RUNNER_TEMP/evidence/content-tests.log"
+          grep -F KOS_COLLECTION_SOURCE_NATIVE_IMPORT_PASS "$RUNNER_TEMP/evidence/import-tests.log"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
