@@ -68,33 +68,60 @@ try:
     root=app("pwd")+"/files"
     args=common+["--slot","0","--no-browser","--device-key",root+"/device.pem",
                  "--settings",root+"/settings.toml","--mute"]
-    bundle=private/"stage.tar"
-    with tarfile.open(bundle,"w") as tar:
-        assets=host/"runtime-assets"
-        assert (assets/"assets.toml").is_file()
-        for p in sorted(assets.rglob("*")):
-            if p.is_symlink() or not (p.is_dir() or p.is_file()):
-                raise RuntimeError("unexpected asset type")
-            tar.add(p,arcname=str(Path("assets")/p.relative_to(assets)),recursive=False)
-        for name,data in [("launch.json",json.dumps(args).encode()),("device.pem",key.read_bytes())]:
-            info=tarfile.TarInfo(name); info.size=len(data); info.mode=0o600
-            tar.addfile(info,io.BytesIO(data))
-    with bundle.open("rb") as stream:
-        sp.run(["adb","exec-in","run-as",package,"tar","-xf","-","-C","files"],
-               stdin=stream,check=True,timeout=90)
+    # Exercise the production-side provisioning tool itself, not another
+    # ad-hoc transfer implementation. The host tool already checked assets.
+    sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
+    from tools.install_reference_content import Device, install
+    manifest=install(Device(timeout=120),host/"runtime-assets","127.0.0.1",
+                     11002,13001,pin,slot=0,mute=True)
+    (evidence/"provisioning-result.json").write_text(json.dumps({
+        "manifest_sha256":manifest,"device_sha256_verified":True,
+        "test_fixture_only":True},indent=2))
+    # No-overwrite check on the actual device.
+    try:
+        install(Device(timeout=120),host/"runtime-assets","127.0.0.1",
+                11002,13001,pin,slot=0,mute=True)
+    except sp.CalledProcessError:
+        pass
+    else:
+        raise RuntimeError("existing assets were overwritten")
+    # Transfer only the test identity into app-private storage.
+    sp.run(["adb","exec-in","run-as",package,"sh","-c",
+            "umask 077; cat > files/device.pem"],input=key.read_bytes(),
+           check=True,timeout=30)
     app("test","-f","files/assets/assets.toml")
     app("test","-f","files/launch.json")
     adb("logcat","-c")
     shell("am","start","-n",activity)
     log=wait_log("KOS_REFERENCE_SCREEN: KOSNative on m", "graphical-device.log")
     assert "KOS_REFERENCE_NATIVE_ENTRY" in log
-    shell("input","tap","400","300")
-    wait_log("KOS_REFERENCE_TOUCH","graphical-device.log",30)
-    shell("input","keyevent","KEYCODE_HOME")
-    wait_log("KOS_REFERENCE_SUSPENDED","graphical-device.log",40)
+    assert "KOS_ANDROID_SURFACE_SAMPLES=1" in log
+    # Keep graphics errors visible; a world title is not successful drawing.
+    def require_clean_gl(log):
+        errors=[x for x in log.splitlines() if
+                re.search(r"GL error 0x506|depth attachment not complete|FRAMEBUFFER_INCOMPLETE",x)]
+        if errors: raise RuntimeError(f"GPU framebuffer errors: {len(errors)}")
+    require_clean_gl(log)
+    shell("input","tap","400","200")
+    require_clean_gl(wait_log("KOS_REFERENCE_TOUCH","graphical-device.log",30))
+    # HOME on the tiny rotating emulator returned immediately to our task
+    # in the previous log. Launch an explicit opaque settings activity and
+    # require the OS to confirm that it is resumed before accepting suspend.
+    shell("am","start","-W","-a","android.settings.SETTINGS")
+    for _ in range(20):
+        state=shell("dumpsys","activity","activities")
+        (evidence/"background-activity.txt").write_text(state)
+        if re.search(r"(?:mResumedActivity|topResumedActivity).*com.android.settings",state):
+            break
+        time.sleep(1)
+    else:
+        raise RuntimeError("settings did not become the foreground Activity")
+    require_clean_gl(wait_log("KOS_REFERENCE_SUSPENDED","graphical-device.log",40))
     adb("logcat","-c")
-    shell("am","start","-n",activity)
-    wait_log("KOS_REFERENCE_SCREEN: KOSNative on m","graphical-resumed.log")
+    shell("am","start","-W","-n",activity)
+    require_clean_gl(wait_log("KOS_REFERENCE_SCREEN: KOSNative on m","graphical-resumed.log"))
+    time.sleep(2)
+    require_clean_gl(adb("logcat","-d").decode(errors="replace"))
     print("KOS_NATIVE_GRAPHICAL_REAL_SERVER_TOUCH_RESUME_PASS",flush=True)
     (evidence/"graphical-result.json").write_text(json.dumps({
         "native_activity":True,"same_patched_server":True,

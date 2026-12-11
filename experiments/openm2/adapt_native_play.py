@@ -207,3 +207,17 @@ patch("crates/m2-cli/src/window.rs",lambda s:one(s,'''        let instance =
         #[cfg(target_os = "android")]
         { descriptor.backends = wgpu::Backends::GL; }
         let instance = wgpu::Instance::new(descriptor);'''))
+
+# Android GLES emulator advertised a multisample configuration that produced
+# incomplete depth framebuffer attachments (GL 0x506 in run 48753243264).
+# Use the conservative single-sample surface path on Android only; do not
+# change shaders, textures, depth format or desktop rendering. Requalify.
+patch("crates/m2-cli/src/window.rs",lambda s:one(s,
+    "        let renderer = Renderer::new(&gpu, format, gpu.sample_count(format))?;",
+    """        #[cfg(not(target_os = "android"))]
+        let samples = gpu.sample_count(format);
+        #[cfg(target_os = "android")]
+        let samples = 1;
+        let renderer = Renderer::new(&gpu, format, samples)?;
+        #[cfg(target_os = "android")]
+        eprintln!("KOS_ANDROID_SURFACE_SAMPLES={samples}");"""))
