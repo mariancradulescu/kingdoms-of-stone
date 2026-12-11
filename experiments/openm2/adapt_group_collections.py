@@ -270,3 +270,159 @@ patch("crates/m2-content/tests/random.rs",'''|(x, y, radius, count, respawn, rot
                                 force_aggressive:''','''|(x, y, radius, count, respawn, rotation, size, packed)| Group {
                                 collection: None,
                                 force_aggressive:''')
+
+# Retain the old default fixture's skipped-row assertion, but describe the
+# actual reason now that explicit definitions can be supplied.
+patch(content,"spawn lines with a collection of groups (r) left out: openm2 has none yet",
+      "spawn lines with a collection of groups (r) left out: definition not supplied")
+patch("crates/m2-cli/tests/content.rs",
+      "spawn lines with a collection of groups (r) left out: openm2 has none yet",
+      "spawn lines with a collection of groups (r) left out: definition not supplied")
+
+# Test exact source choice boundaries and actual server group lifecycle,
+# not a separate simulation of the selection algorithm.
+patch(mobs,'''    #[test]
+    fn draws_stay_below_their_bound()''','''    #[test]
+    fn kos_collection_respawn_reselects_and_retires_old_entities() {
+        let mut sources = m2_content::Sources::new();
+        sources.insert("content.toml", "format = 1\\nname = \\"test collection\\"\\n").unwrap();
+        sources.insert("maps.toml", "format = 1\\n[[map]]\\nname = \\"test_map\\"\\nbase = [4600,9600]\\nsize = [256,256]\\n").unwrap();
+        sources.insert("monsters.toml", r#"format = 1
+[[monster]]
+vnum = 1001
+name = "First fixture"
+kind = "monster"
+hp = 50
+[[monster]]
+vnum = 1002
+name = "Second fixture"
+kind = "monster"
+hp = 60
+"#).unwrap();
+        sources.insert("packs.toml", r#"format = 1
+[[pack]]
+number = 7
+leader = 1001
+[[pack]]
+number = 8
+leader = 1002
+members = [{monster = 1002, count = 2}]
+"#).unwrap();
+        let spawns = r#"format = 1
+[[group]]
+map = "test_map"
+at = [150, 100]
+collection = {number = 7, policy = "relative_weight_v1", choices = [{pack = 7, weight = 1}, {pack = 8, weight = 3}]}
+respawn = 1
+force_aggressive = true
+"#;
+        sources.insert("spawns/field.toml", spawns).unwrap();
+        let content = m2_content::parse(&sources).unwrap();
+        assert_eq!(content.spawned(), 3); // safe maximum, not simultaneous alternatives
+        let definition = content.groups()[0].collection.as_ref().unwrap();
+        assert_eq!(definition.total_weight(), Some(4));
+        assert_eq!((0..4).map(|ticket| definition.choose(ticket).unwrap()).collect::<Vec<_>>(), [7,8,8,8]);
+        assert_eq!(definition.choose(4), None);
+        let mut server = Server::with_content(crate::Config::default(), Arc::new(content), [1;32]);
+        let mut seen = BTreeSet::new();
+        let mut now = Millis(0);
+        for _ in 0..64 {
+            let old = server.groups[0].members.clone();
+            assert!(server.groups[0].force_aggressive);
+            let kinds: BTreeSet<_> = old.iter().map(|v| server.mobs[v].vnum).collect();
+            assert_eq!(kinds.len(), 1);
+            let kind = *kinds.first().unwrap();
+            assert_eq!(old.len(), if kind == 1001 { 1 } else { assert_eq!(kind,1002); 3 });
+            seen.insert(kind);
+            assert_eq!(server.entities(), old.len());
+            // Use the actual corpse removal and scheduled world respawn path.
+            for vid in &old {
+                server.mobs.get_mut(vid).unwrap().doing = Doing::Dead;
+                server.remove_corpse(*vid, now);
+            }
+            assert_eq!(server.group_timers.len(), 1);
+            now = now.plus(1000);
+            server.world_tick(now);
+            assert!(old.iter().all(|v| !server.mobs.contains_key(v) && !server.vids.contains_key(v)));
+            assert_eq!(server.group_timers.len(), 0);
+        }
+        assert_eq!(seen, BTreeSet::from([1001,1002]));
+        println!("KOS_COLLECTION_NATIVE_RESPAWN_PASS");
+    }
+
+    #[test]
+    fn draws_stay_below_their_bound()''')
+patch("crates/m2-content/tests/parse.rs",'''#[test]
+fn teachers_are_npcs_of_a_job_without_a_shop()''','''#[test]
+fn kos_collection_schema_and_limits() {
+    let mut sources = folder();
+    let valid = r#"format = 1
+[[group]]
+map = "test_map"
+at = [100, 50]
+collection = {number = 7, policy = "relative_weight_v1", choices = [{pack = 7, weight = 2}, {pack = 7, weight = 3}]}
+"#;
+    sources.insert("spawns/field.toml", valid).unwrap();
+    let content = parse(&sources).unwrap();
+    assert_eq!(content.groups()[0].spawned, Spawned::Collection(7));
+    assert_eq!(content.spawned(), 3);
+    assert_eq!(parse(&sources_of(content.to_files(Header::Imported))).unwrap(),content);
+    for bad in [
+        valid.replace("relative_weight_v1","unknown"),
+        valid.replace("weight = 2","weight = 0"),
+        valid.replace("weight = 2","weight = 4294967295"),
+        valid.replace("pack = 7","pack = 999"),
+        valid.replace("number = 7","number = 0"),
+        valid.replace("collection =","pack = 7\\ncollection ="),
+    ] {
+        sources.insert("spawns/field.toml",bad).unwrap();
+        assert!(parse(&sources).is_err());
+    }
+    println!("KOS_COLLECTION_SCHEMA_READBACK_PASS");
+}
+
+#[test]
+fn teachers_are_npcs_of_a_job_without_a_shop()''')
+patch("crates/m2-cli/tests/content.rs",'''#[test]
+fn warps_go_onto_the_portal_their_map_draws_beside_them()''','''#[test]
+fn kos_collection_source_import() {
+    let folder = Folder::new();
+    client(&folder);
+    assert!(import(&folder, &[]).status.success());
+    std::fs::write(folder.0.join("content/packs.toml"), r#"format = 1
+[[pack]]
+number = 7
+leader = 1001
+[[pack]]
+number = 8
+leader = 1004
+members = [{monster=1004,count=1}]
+"#).unwrap();
+    let raw = folder.0.join("group_group.txt");
+    std::fs::write(&raw,b"Group fixture\\n{\\nVnum 2052\\n1 7 2\\n2 8 3\\n}\\n").unwrap();
+    let groups = folder.0.join("group.txt");
+    std::fs::write(&groups,b"Group a\\n{\\nVnum 7\\nLeader a 1001\\n}\\nGroup b\\n{\\nVnum 8\\nLeader b 1004\\n1 b 1004\\n}\\n").unwrap();
+    let out = folder.0.join("collections");
+    let conversion = Command::new("python3")
+        .arg(std::env::var("KOS_COLLECTION_TOOL").unwrap())
+        .arg("--group-txt").arg(&groups)
+        .arg("--group-group-txt").arg(&raw)
+        .arg("--policy").arg("relative_weight_v1")
+        .arg("--out").arg(&out).output().unwrap();
+    assert!(conversion.status.success(),"{}",text(&conversion.stderr));
+    let json = out.join("collections.json");
+    let output = import(&folder,&["--force","--group-collections",json.to_str().unwrap()]);
+    assert!(output.status.success(),"{}",text(&output.stderr));
+    let content = parse(&read_content(&folder.0.join("content"))).unwrap();
+    let group = content.groups().iter().find(|g|g.spawned==Spawned::Collection(2052)).unwrap();
+    let choices = &group.collection.as_ref().unwrap().choices;
+    assert_eq!(choices.iter().map(|c|(c.pack,c.weight)).collect::<Vec<_>>(),[(7,2),(8,3)]);
+    assert_eq!(group.count,1);
+    assert_eq!(group.centre,(461000,961000));
+    std::fs::write(&json,b"[{\\"number\\":2052,\\"policy\\":\\"unknown\\",\\"choices\\":[{\\"pack\\":7,\\"weight\\":2}]}]").unwrap();
+    assert!(!import(&folder,&["--force","--group-collections",json.to_str().unwrap()]).status.success());
+    println!("KOS_COLLECTION_SOURCE_NATIVE_IMPORT_PASS");
+}
+
+#[test]
+fn warps_go_onto_the_portal_their_map_draws_beside_them()''')
