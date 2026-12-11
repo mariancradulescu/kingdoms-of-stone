@@ -2,7 +2,7 @@ name: Metin2 same-source native client and server corpus audit
 on:
   pull_request:
     branches: [main]
-    paths: ['tools/prepare_reference_corpus.py','tools/assemble_reference_sources.py','tests/test_assemble_reference_sources.py','experiments/openm2/assemble_selected_pack.rs','experiments/openm2/modern_mob.rs','experiments/openm2/modern_item.rs','experiments/openm2/export_modern_corpus.rs','tools/prepare_modern_proto.py','experiments/openm2/adapt_modern_item_catalog.py','tools/convert_group_collections.py','tools/qualify_operator_content.py','tests/test_operator_content.py','tests/test_reference_corpus.py','experiments/openm2/same_source_corpus.rs','.github/workflows/metin2-same-source-corpus.yml','experiments/openm2/adapt_*.py','experiments/openm2/prepare_common_source.py','experiments/textures/**']
+    paths: ['tools/prepare_reference_corpus.py','tools/assemble_reference_sources.py','tests/test_assemble_reference_sources.py','experiments/openm2/assemble_selected_pack.rs','experiments/openm2/modern_mob.rs','experiments/openm2/modern_item.rs','experiments/openm2/export_modern_corpus.rs','experiments/openm2/read_native_server_catalog.rs','tools/reconcile_modern_server_fields.py','tools/prepare_modern_proto.py','experiments/openm2/adapt_modern_item_catalog.py','tools/convert_group_collections.py','tools/qualify_operator_content.py','tests/test_operator_content.py','tests/test_reference_corpus.py','experiments/openm2/same_source_corpus.rs','.github/workflows/metin2-same-source-corpus.yml','experiments/openm2/adapt_*.py','experiments/openm2/prepare_common_source.py','experiments/textures/**']
   workflow_dispatch:
 permissions:
   contents: read
@@ -38,6 +38,10 @@ jobs:
           cp "$GITHUB_WORKSPACE/experiments/openm2/export_modern_corpus.rs" crates/m2-cli/examples/kos_export_modern_corpus.rs
           cargo +1.99.1 build --locked -p m2-cli --example kos_export_modern_corpus
           export KOS_MODERN_EXPORTER="$PWD/target/debug/examples/kos_export_modern_corpus"
+          cp "$GITHUB_WORKSPACE/experiments/openm2/read_native_server_catalog.rs" crates/m2-cli/examples/kos_read_server_catalog.rs
+          cargo +1.99.1 build --locked -p m2-cli --example kos_read_server_catalog
+          export KOS_SERVER_CATALOG_READER="$PWD/target/debug/examples/kos_read_server_catalog"
+          export KOS_SERVER_RECONCILE_TOOL="$GITHUB_WORKSPACE/tools/reconcile_modern_server_fields.py"
           export KOS_ASSEMBLY_TOOL="$GITHUB_WORKSPACE/tools/assemble_reference_sources.py"
           cargo +1.99.1 build --locked -p m2-server --bin openm2-server
           cat "$GITHUB_WORKSPACE/experiments/openm2/same_source_corpus.rs" >> crates/m2-cli/tests/content.rs
@@ -55,6 +59,7 @@ jobs:
           grep -F KOS_MODERN_MOB_CATALOG_NATIVE_ASSET_PASS "$RUNNER_TEMP/evidence/corpus-tests.log"
           grep -F KOS_MODERN_ITEM_CATALOG_NATIVE_ASSET_PASS "$RUNNER_TEMP/evidence/corpus-tests.log"
           grep -F KOS_MODERN_CORPUS_LOSSLESS_VISUAL_INTAKE_PASS "$RUNNER_TEMP/evidence/corpus-tests.log"
+          grep -F KOS_MODERN_SERVER_FIELDS_NATIVE_LOADER_PASS "$RUNNER_TEMP/evidence/corpus-tests.log"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
