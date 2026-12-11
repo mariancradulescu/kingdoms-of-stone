@@ -103,3 +103,51 @@ for p in (root/"crates").rglob("*.snap"):
 sp.run(["rustup","toolchain","install","1.99.1","--profile","minimal","--component","rustfmt"],check=True,cwd=root)
 sp.run(["rustup","run","1.99.1","cargo","run","--locked","-p","xtask","--","gen"],check=True,cwd=root)
 sp.run(["rustup","run","1.99.1","cargo","run","--locked","-p","xtask","--","drift"],check=True,cwd=root)
+
+# Test actual native runtime spawn path, including a deliberately colliding
+# low 16-bit value. Use existing authored world fixture; no real game art.
+p=root/"crates/m2-server-core/tests/world.rs"
+with p.open("a") as out:
+    out.write("""
+#[test]
+fn kos_native_wide_monster_spawn_identity() {
+    let base=content();
+    let mut sources=Sources::new();
+    for (name,data) in base.to_files(m2_content::Header::Plain) {
+        let data=if name=="monsters.toml" {
+            data.replace("vnum = 1001", "vnum = 66537")
+        } else { data };
+        sources.insert(name,data).unwrap();
+    }
+    for (name,data) in base.spawn_files(m2_content::Header::Plain) {
+        sources.insert(name,data.replace("monster = 1001", "monster = 66537")).unwrap();
+    }
+    let wide=parse(&sources).unwrap();
+    assert!(wide.monster(66537).is_some());
+    assert!(wide.monster(1001).is_none());
+    let mut h=Harness::with_content(Config::default(),wide);
+    let alice=enter(&mut h,"alice","Hero",0);
+    let seen:Vec<_>=h.sent.iter().filter_map(|(to,p)| match p {
+        ServerMessage::EntitySpawn(s) if *to==alice && NEAR.contains(&s.vid) => Some(s.race),
+        _=>None,
+    }).collect();
+    assert_eq!(seen,vec![66537;3]);
+    println!("KOS_NATIVE_WIDE_MONSTER_SPAWN_PASS");
+}
+""")
+p=root/"crates/m2-core/tests/scenarios.rs"
+with p.open("a") as out:
+    out.write("""
+#[test]
+fn kos_client_wide_world_identity() {
+    let mut s=in_game();
+    s.message(140,GAME,spawn(MY_VID,6,3,START,150));
+    s.message(150,GAME,spawn(WOLF,0,66537,Point::new(959_000,273_000),100));
+    s.message(151,GAME,spawn(WOLF+1,0,1001,Point::new(959_100,273_000),100));
+    assert_eq!(s.session.world().entities[&WOLF].race,66537);
+    assert_eq!(s.session.world().entities[&(WOLF+1)].race,1001);
+    s.message(152,GAME,ServerMessage::EntityMount(msg::EntityMount {vid:MY_VID,look:66737}));
+    assert_eq!(s.session.world().my_entity().unwrap().mount,66737);
+    println!("KOS_NATIVE_WIDE_CLIENT_WORLD_PASS");
+}
+""")
