@@ -39,6 +39,7 @@ jobs:
           cargo +1.99.1 test --locked -p m2-cli --test content kos_ -- --nocapture 2>&1 | tee "$RUNNER_TEMP/evidence/corpus-tests.log"
           grep -F KOS_SAME_SOURCE_CORPUS_RECONCILIATION_PASS "$RUNNER_TEMP/evidence/corpus-tests.log"
           grep -F KOS_OPERATOR_TABLES_NATIVE_VALIDATION_PASS "$RUNNER_TEMP/evidence/corpus-tests.log"
+          grep -F KOS_NATIVE_GROUP_TABLE_RESTORES_SPAWNS_AND_CALLS_PASS "$RUNNER_TEMP/evidence/corpus-tests.log"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
