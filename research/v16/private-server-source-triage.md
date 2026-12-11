@@ -8,3 +8,5 @@ New direct inspection:
 - Search surfaced additional forks of Cemreefe native Android and Go server. Fork size is not evidence of more complete code or more recent Metin2 content. Existing qualified baseline work continues; no unrelated game content.
 
 Qualification scope: original M2MP tests on pinned commit, Python 3, C++17, Lua 5.0.3 test vendor, RapidJSON, libsodium and zstd required. No game connection, external server, commercial publishing, original Metin2 assets or claims of modern parity. Artifact records logs/licenses/source revision. Pending CI.
+
+First qualification run 48742655748 failed in the C++ tests: upstream test script passed `-isystem /usr/include`, disturbing GCC 15 include_next resolution (`cstdlib` could not find `stdlib.h`). Python cases ran and Lua test script executed; the entire qualification is not accepted. Use a dedicated include root containing only the installed RapidJSON headers, preserving all tests and mandatory dependencies. No upstream code or assertions changed.

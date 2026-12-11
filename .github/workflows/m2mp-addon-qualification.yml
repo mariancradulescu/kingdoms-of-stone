@@ -36,8 +36,10 @@ jobs:
           source "$RUNNER_TEMP/venv/bin/activate"
           python -m pip install PyNaCl==1.5.0 zstandard==0.23.0 PyYAML==6.0.2
           python -m pip freeze > "$RUNNER_TEMP/evidence/python-dependencies.txt"
-          export M2MP_ADDON_RAPIDJSON_DIR=/usr/include
-          test -f /usr/include/rapidjson/document.h
+          mkdir "$RUNNER_TEMP/rapidjson-headers"
+          cp -a /usr/include/rapidjson "$RUNNER_TEMP/rapidjson-headers/"
+          export M2MP_ADDON_RAPIDJSON_DIR="$RUNNER_TEMP/rapidjson-headers"
+          test -f "$M2MP_ADDON_RAPIDJSON_DIR/rapidjson/document.h"
           pkg-config --exists libsodium libzstd
           python -c "import nacl.signing, zstandard, yaml"
           sh tests/run_all.sh 2>&1 | tee "$RUNNER_TEMP/evidence/test.log"
