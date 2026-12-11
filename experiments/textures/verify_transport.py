@@ -25,7 +25,9 @@ assert len(g['images']) == 2
 assert len(g['materials']) == 2
 assert [m['extras']['kosGr2MaterialId'] for m in g['materials']] == [0, 1]
 assert [m['extras']['kosGr2SourceTextureId'] for m in g['materials']] == [0, 1]
-assert [m['alphaMode'] for m in g['materials']] == ['OPAQUE', 'MASK']
+# glTF 2.0 material.schema.json defines omitted alphaMode as OPAQUE; the
+# standard packer legitimately omits this default. Pixel checks stay exact.
+assert [m.get('alphaMode', 'OPAQUE') for m in g['materials']] == ['OPAQUE', 'MASK']
 checked = []
 for texture in data['textures']:
     identity = texture['image_name']
