@@ -6,7 +6,7 @@ import tarfile
 import tempfile
 import unittest
 
-from tools.install_reference_content import CHECK, COMMIT, inventory, launch_args, write_bundle, install
+from tools.install_reference_content import CHECK, COMMIT, Device, inventory, launch_args, write_bundle, install
 
 PIN="sha256:"+"a"*64
 
@@ -72,6 +72,53 @@ class ReferenceInstallTests(unittest.TestCase):
                 install(d,assets,"localhost",11002,13001,PIN)
             self.assertEqual((device/"files/launch.json").read_bytes(),original)
             self.assertFalse(any((device/"files").glob("kos-stage-*")))
+
+    def test_binary_shell_v2_transport_and_corruption(self):
+        import shlex
+        class LocalShellDevice(Device):
+            def __init__(self,root,mode="normal"):
+                self.root=root
+                self.mode=mode
+                self.calls=[]
+                super().__init__()
+            def run(self,*args,**kw):
+                self.calls.append(args)
+                if args[:2]==("shell","am"): return b""
+                assert args[0]=="shell" and "exec-in" not in args
+                if args[1]=="-T":
+                    argv=shlex.split(args[2])
+                    assert argv[:2]==["run-as","org.kos.referenceclient"]
+                    if self.mode=="no_ack":
+                        return b""
+                    result=subprocess.run(argv[2:],cwd=self.root,stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,check=True,**kw)
+                    if self.mode=="corrupt":
+                        target=self.root/argv[-1]
+                        target.write_bytes(target.read_bytes()+b"x")
+                    return result.stdout
+                argv=shlex.split(args[1])
+                assert argv[:2]==["run-as","org.kos.referenceclient"]
+                return subprocess.check_output(argv[2:],cwd=self.root)
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp); assets=self.assets(root)
+            # Binary data and names containing spaces survive the exact path.
+            (assets/"binary.dds").write_bytes(bytes(range(256))*1025)
+            for mode in ["no_ack","corrupt","normal"]:
+                device=root/mode; device.mkdir()
+                d=LocalShellDevice(device,mode)
+                if mode!="normal":
+                    with self.assertRaises(RuntimeError):
+                        install(d,assets,"localhost",11002,13001,PIN)
+                    self.assertFalse((device/"files/assets").exists())
+                    self.assertFalse((device/"files/launch.json").exists())
+                    self.assertFalse(any((device/"files").glob("kos-stage-*")))
+                else:
+                    install(d,assets,"localhost",11002,13001,PIN)
+                    self.assertEqual((device/"files/assets/binary.dds").read_bytes(),
+                                     (assets/"binary.dds").read_bytes())
+                    self.assertTrue(any(x[:2]==("shell","-T") for x in d.calls))
+                    with self.assertRaises(ValueError):
+                        d.write_private_file(assets/"binary.dds","files/../escape")
 
 if __name__=="__main__":
     unittest.main()

@@ -1,0 +1,201 @@
+#!/usr/bin/env python3
+"""Real native Activity session against the adapted server; test-only assets."""
+import io
+import json
+from pathlib import Path
+import re
+import shlex
+import shutil
+import subprocess as sp
+import sys
+import hashlib
+from collections import Counter
+import time
+
+host, evidence = (Path(x).resolve() for x in sys.argv[1:])
+package = "org.kos.referenceclient"
+activity = package+"/android.app.NativeActivity"
+evidence.mkdir(parents=True, exist_ok=True)
+private = evidence.parent/"native-session-private"
+private.mkdir()
+save=private/"save"
+save.mkdir()
+key=private/"device.pem"
+server=None
+
+def adb(*args, **kw):
+    return sp.run(["adb",*args], check=True, stdout=sp.PIPE, stderr=sp.PIPE,
+                  timeout=90, **kw).stdout
+def shell(*args):
+    return adb("shell",shlex.join(args)).decode(errors="replace").strip()
+def app(*args):
+    return shell("run-as",package,*args)
+def wait_log(marker, filename, seconds=100):
+    end=time.monotonic()+seconds
+    while time.monotonic()<end:
+        log=adb("logcat","-d").decode(errors="replace")
+        (evidence/filename).write_text(log)
+        if re.search(r"FATAL EXCEPTION|Fatal signal|UnsatisfiedLinkError|KOS_REFERENCE_NATIVE_ERROR",log):
+            raise RuntimeError("native error: inspect log")
+        if marker in log:
+            return log
+        time.sleep(2)
+    raise RuntimeError("missing native runtime marker: "+marker)
+def start_server():
+    global server
+    path=evidence/"graphical-server.log"
+    with path.open("wb") as stream:
+        server=sp.Popen([str(host/"openm2-server"),"serve","--listen","127.0.0.1",
+            "--auth-port","11002","--game-port","13001","--key-sign-in","--save",str(save),
+            "--content",str(host/"content"),"--ready-line"],stdout=stream,stderr=stream)
+    for _ in range(120):
+        if server.poll() is not None: raise RuntimeError("server exited")
+        match=re.search(r"ready auth=11002 game=13001 key=(sha256:[0-9a-f]{64})",path.read_text())
+        if match: return match[1]
+        time.sleep(.25)
+    raise RuntimeError("server not ready")
+try:
+    pin=start_server()
+    for port in (11002,13001): adb("reverse",f"tcp:{port}",f"tcp:{port}")
+    common=["--host","127.0.0.1","--auth-port","11002","--game-port","13001",
+            "--server-key",pin,"--provider","key"]
+    report=sp.check_output([str(host/"openm2"),"bot",*common,"--device-key",str(key),
+                            "--create","KOSNative","--empire","jinno","--stay","1"],
+                            stderr=sp.STDOUT,timeout=90,text=True)
+    (evidence/"graphical-create.log").write_text(report)
+    assert "game: created KOSNative" in report and "logged out" in report
+    # Use a normal landscape handset resolution rather than the tiny
+    # 640x320 default emulator surface. It also makes UI hit tests meaningful.
+    shell("wm","size","720x1280")
+    shell("wm","density","160")
+    (evidence/"display-config.txt").write_text(shell("wm","size")+"\n"+shell("wm","density")+"\n")
+    # Positive control: same adapted client, asset folder, server, character,
+    # default camera and interface, with a desktop offscreen GPU target.
+    from PIL import Image
+    desktop=private/"desktop.png"
+    out=sp.check_output(["xvfb-run","-a",str(host/"openm2"),"play",*common,
+        "--device-key",str(key),"--slot","0","--no-browser","--mute",
+        "--assets",str(host/"runtime-assets"),"--size","1280x720",
+        "--screen","game","--stay","2","--screenshot",str(desktop)],
+        stderr=sp.STDOUT,timeout=150,text=True)
+    (evidence/"desktop-reference.log").write_text(out)
+    assert "KOSNative on m" in out
+    def stats(raw):
+        image=Image.open(io.BytesIO(raw)).convert("RGB")
+        hist=image.getcolors(image.width*image.height)
+        assert hist is not None
+        total=image.width*image.height
+        green=sum(n for n,(r,g,b) in hist if g>r+20 and g>b+20 and g>40)
+        return {"width":image.width,"height":image.height,
+                "sha256":hashlib.sha256(raw).hexdigest(),
+                "green_fraction":green/total,
+                "unique_colors":len(hist),
+                "top_colors":sorted(hist,reverse=True)[:12],
+                "internal_fixture_only":True}
+    baseline=stats(desktop.read_bytes())
+    (evidence/"desktop-reference-frame.json").write_text(json.dumps(baseline,indent=2))
+    if baseline["green_fraction"]<0.01:
+        raise RuntimeError("desktop reference terrain not visible: "+str(baseline))
+    adb("shell","am","force-stop",package)
+    app("mkdir","-p","files")
+    root=app("pwd")+"/files"
+    args=common+["--slot","0","--no-browser","--device-key",root+"/device.pem",
+                 "--settings",root+"/settings.toml","--mute"]
+    # Exercise the production-side provisioning tool itself, not another
+    # ad-hoc transfer implementation. The host tool already checked assets.
+    sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
+    from tools.install_reference_content import Device, install
+    manifest=install(Device(timeout=120),host/"runtime-assets","127.0.0.1",
+                     11002,13001,pin,slot=0,mute=True)
+    (evidence/"provisioning-result.json").write_text(json.dumps({
+        "manifest_sha256":manifest,"device_sha256_verified":True,
+        "test_fixture_only":True},indent=2))
+    # No-overwrite check on the actual device.
+    # Establish the content remains byte-identical across a refused install.
+    before=app("sha256sum","files/assets/assets.toml","files/launch.json")
+    try:
+        install(Device(timeout=120),host/"runtime-assets","127.0.0.1",
+                11002,13001,pin,slot=0,mute=True)
+    except sp.CalledProcessError:
+        assert app("sha256sum","files/assets/assets.toml","files/launch.json")==before
+    else:
+        raise RuntimeError("existing assets were overwritten")
+    # Transfer only the test identity into app-private storage.
+    Device(timeout=30).write_private_file(key,"files/device.pem")
+    app("test","-f","files/assets/assets.toml")
+    app("test","-f","files/launch.json")
+    adb("logcat","-c")
+    shell("am","start","-n",activity)
+    log=wait_log("KOS_REFERENCE_SCREEN: KOSNative on m", "graphical-device.log")
+    assert "KOS_REFERENCE_NATIVE_ENTRY" in log
+    assert "KOS_ANDROID_SURFACE_SAMPLES=1" in log
+    # Keep graphics errors visible; a world title is not successful drawing.
+    def require_clean_gl(log):
+        errors=[x for x in log.splitlines() if
+                re.search(r"GL error 0x506|depth attachment not complete|FRAMEBUFFER_INCOMPLETE",x)]
+        if errors: raise RuntimeError(f"GPU framebuffer errors: {len(errors)}")
+    require_clean_gl(log)
+    # Verify a real displayed frame contains the upstream fixture terrain.
+    # This is only an internal graphics regression, never product imagery.
+    def check_frame(label):
+        # Wait for the compositor, not only the client's world title.
+        for _ in range(10):
+            raw=adb("exec-out","screencap","-p")
+            result=stats(raw)
+            (evidence/(label+"-frame.json")).write_text(json.dumps(result,indent=2))
+            if result["green_fraction"]>=0.01:
+                break
+            time.sleep(1)
+        else:
+            (evidence/(label+"-window.txt")).write_text(shell("dumpsys","window","windows"))
+            (evidence/(label+"-layers.txt")).write_text(shell("dumpsys","SurfaceFlinger","--list"))
+            raise RuntimeError("expected fixture terrain not visible: "+str(result))
+        return result
+    assert "KOS_ANDROID_FIRST_PRESENT" in log
+    assert "KOS_ANDROID_VULKAN_SHADER_DEBUG_METADATA_OFF" in log
+    assert "KOS_ANDROID_SURFACE_FORMAT" in log
+    assert "(Vulkan" in log, "Vulkan native path was not exercised"
+    require_clean_gl(log)
+    check_frame("before")
+    pid_before=shell("pidof",package)
+    assert pid_before
+    shell("input","tap","800","400")
+    require_clean_gl(wait_log("KOS_REFERENCE_TOUCH","graphical-device.log",30))
+    # HOME on the tiny rotating emulator returned immediately to our task
+    # in the previous log. Launch an explicit opaque settings activity and
+    # require the OS to confirm that it is resumed before accepting suspend.
+    shell("am","start","-W","-a","android.settings.SETTINGS")
+    for _ in range(20):
+        state=shell("dumpsys","activity","activities")
+        (evidence/"background-activity.txt").write_text(state)
+        if re.search(r"(?:mResumedActivity|topResumedActivity).*com.android.settings",state):
+            break
+        time.sleep(1)
+    else:
+        raise RuntimeError("settings did not become the foreground Activity")
+    require_clean_gl(wait_log("KOS_REFERENCE_SUSPENDED","graphical-device.log",40))
+    adb("logcat","-c")
+    shell("am","start","-W","-n",activity)
+    resumed=wait_log("KOS_REFERENCE_SCREEN: KOSNative on m","graphical-resumed.log")
+    require_clean_gl(resumed)
+    assert "KOS_ANDROID_FIRST_PRESENT" in resumed
+    assert "KOS_REFERENCE_NATIVE_ENTRY" not in resumed, "Activity restarted instead of resumed"
+    assert shell("pidof",package)==pid_before, "process changed across suspend"
+    time.sleep(2)
+    require_clean_gl(adb("logcat","-d").decode(errors="replace"))
+    check_frame("resumed")
+    print("KOS_NATIVE_GRAPHICAL_REAL_SERVER_TOUCH_RESUME_PASS",flush=True)
+    (evidence/"graphical-result.json").write_text(json.dumps({
+        "native_activity":True,"same_patched_server":True,
+        "touch_event":True,"suspend_resume":True,"test_fixture_only":True},indent=2))
+finally:
+    sp.run(["adb","shell","am","force-stop",package],check=False)
+    for port in (11002,13001):
+        sp.run(["adb","reverse","--remove",f"tcp:{port}"],check=False)
+    if server:
+        server.terminate()
+        try: server.wait(timeout=20)
+        except sp.TimeoutExpired: server.kill(); server.wait()
+    sp.run(["adb","shell","wm","size","reset"],check=False)
+    sp.run(["adb","shell","wm","density","reset"],check=False)
+    shutil.rmtree(private)

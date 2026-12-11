@@ -30,6 +30,13 @@ shared='''
 thread_local! {
     static ANDROID_APP: std::cell::RefCell<Option<winit::platform::android::activity::AndroidApp>> =
         const { std::cell::RefCell::new(None) };
+    static ANDROID_BACKEND: std::cell::Cell<wgpu::Backends> =
+        const { std::cell::Cell::new(wgpu::Backends::VULKAN) };
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn android_backends() -> wgpu::Backends {
+    ANDROID_BACKEND.with(|slot| slot.get())
 }
 
 #[cfg(target_os = "android")]
@@ -58,7 +65,19 @@ fn android_play(app: winit::platform::android::activity::AndroidApp) -> Result<(
         anyhow::bail!("authorized local reference asset folder required");
     }
     let raw = std::fs::read(root.join("launch.json")).context("local launch configuration required")?;
-    let args: Vec<String> = serde_json::from_slice(&raw)?;
+    let mut args: Vec<String> = serde_json::from_slice(&raw)?;
+    // Native Vulkan is the default. GLES remains an explicit alternative
+    // for devices lacking a compatible Vulkan implementation.
+    if let Some(at) = args.iter().position(|a| a == "--android-backend") {
+        if at + 1 >= args.len() { anyhow::bail!("missing Android backend"); }
+        let backend = match args[at+1].as_str() {
+            "vulkan" => wgpu::Backends::VULKAN,
+            "gles" => wgpu::Backends::GL,
+            _ => anyhow::bail!("Android backend must be vulkan or gles"),
+        };
+        args.drain(at..at+2);
+        ANDROID_BACKEND.with(|slot| slot.set(backend));
+    }
     let mut argv = vec!["openm2".to_owned(), "play".to_owned(), "--assets".to_owned(),
                         assets.to_string_lossy().into_owned()];
     argv.extend(args);
@@ -144,6 +163,7 @@ def play(s):
         self.client.interface.detach_gpu();
         self.surface = None;
         self.last_frame = None;
+        self.title.clear();
         eprintln!("KOS_REFERENCE_SUSPENDED");
     }
 
@@ -204,5 +224,56 @@ patch("crates/m2-cli/src/window.rs",lambda s:one(s,'''        let instance =
             Box::new(event_loop.owned_display_handle()),
         );
         #[cfg(target_os = "android")]
-        { descriptor.backends = wgpu::Backends::GL; }
+        {
+            descriptor.backends = crate::android_backends();
+            // The Android emulator SwiftShader SPIR-V parser predates
+            // SourceLanguage WGSL (10). wgpu-hal 30.0.1 emits Naga DEBUG
+            // metadata when InstanceFlags::DEBUG is set. Remove only
+            // non-semantic shader debug info for native Vulkan.
+            if descriptor.backends == wgpu::Backends::VULKAN {
+                descriptor.flags.remove(wgpu::InstanceFlags::DEBUG);
+                eprintln!("KOS_ANDROID_VULKAN_SHADER_DEBUG_METADATA_OFF");
+            }
+        }
         let instance = wgpu::Instance::new(descriptor);'''))
+
+# Android GLES emulator advertised a multisample configuration that produced
+# incomplete depth framebuffer attachments (GL 0x506 in run 48753243264).
+# Use the conservative single-sample surface path on Android only; do not
+# change shaders, textures, depth format or desktop rendering. Requalify.
+patch("crates/m2-cli/src/window.rs",lambda s:one(s,
+    "        let renderer = Renderer::new(&gpu, format, gpu.sample_count(format))?;",
+    """        #[cfg(not(target_os = "android"))]
+        let samples = gpu.sample_count(format);
+        #[cfg(target_os = "android")]
+        let samples = 1;
+        let renderer = Renderer::new(&gpu, format, samples)?;
+        #[cfg(target_os = "android")]
+        eprintln!("KOS_ANDROID_SURFACE_SAMPLES={samples}");"""))
+
+# Native app must not try to foreground itself on a desktop-style sign-in
+# callback. Android's system controls task foreground and resume.
+patch("crates/m2-cli/src/play.rs",lambda s:one(s,
+    "        if std::mem::take(&mut self.client.come_back) {",
+    """        let come_back = std::mem::take(&mut self.client.come_back);
+        #[cfg(not(target_os = "android"))]
+        if come_back {
+            // Desktop-only focus request is preserved below."""))
+# Record successful present once per newly attached surface, not once per title
+# or log line. This distinguishes surface recovery from server-only readiness.
+patch("crates/m2-cli/src/play.rs",lambda s:one(s,
+    "        surface.present(frame);\n        let come_back",
+    """        surface.present(frame);
+        #[cfg(target_os = "android")]
+        if self.title.is_empty() {
+            eprintln!("KOS_ANDROID_FIRST_PRESENT");
+        }
+        let come_back"""))
+# The desktop focus flag is intentionally discarded on Android.
+patch("crates/m2-cli/src/play.rs",lambda s:one(s,
+    "        let come_back = std::mem::take(&mut self.client.come_back);",
+    "        let _come_back = std::mem::take(&mut self.client.come_back);"))
+patch("crates/m2-cli/src/play.rs",lambda s:one(s,
+    "        if come_back {",
+    "        if _come_back {"))
+

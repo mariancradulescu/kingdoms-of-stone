@@ -118,22 +118,54 @@ class Device:
         return sp.run(self.command+list(args),check=True,timeout=self.timeout,
                       stdout=sp.PIPE,stderr=sp.PIPE,**kw).stdout
     def app(self,*args):
-        return self.run("shell",shlex.join(["run-as",PACKAGE,*args])).decode().strip()
-    def stream(self,stage,files,args):
-        with tempfile.TemporaryFile() as logs:
-            proc=sp.Popen(self.command+["exec-in","run-as",PACKAGE,"tar","-xf","-","-C","files/"+stage],
-                          stdin=sp.PIPE,stdout=logs,stderr=logs)
+        try:
+            return self.run("shell",shlex.join(["run-as",PACKAGE,*args])).decode().strip()
+        except sp.CalledProcessError as error:
+            # Do not hide the device-side reason (including a failing file name).
+            for label, raw in [("stdout",error.stdout),("stderr",error.stderr)]:
+                if raw:
+                    print("ADB "+label+": "+raw.decode(errors="replace")[-8000:],flush=True)
+            raise
+    def write_private_file(self, source, target):
+        # shell v2 without PTY preserves binary stdin and reports the remote
+        # exit status. exec-in did not create its target in run 48758266863.
+        # Restrict writes to app-private, relative paths.
+        if not re.fullmatch(r"files/(?:[A-Za-z0-9._-]+/)*[A-Za-z0-9._-]+",target) or any(
+                part in (".","..") for part in target.split("/")):
+            raise ValueError("invalid private transfer target")
+        expected=digest(source)
+        size=source.stat().st_size
+        command=shlex.join(["run-as",PACKAGE,"sh","-c",
+            'set -eu; umask 077; test ! -e "$1"; cat > "$1"; printf "KOS_PRIVATE_WRITE_OK\\n"',
+            "transfer",target])
+        with source.open("rb") as stream:
             try:
-                checksum=write_bundle(proc.stdin,files,args)
-                proc.stdin.close()
-                if proc.wait(timeout=self.timeout):
-                    logs.seek(0)
-                    raise RuntimeError("ADB asset transfer failed: "+logs.read().decode(errors="replace")[-2000:])
-                return checksum
-            except BaseException:
-                if proc.poll() is None: proc.kill()
-                proc.wait()
-                raise
+                reply=self.run("shell","-T",command,stdin=stream)
+            except sp.CalledProcessError as error:
+                raise RuntimeError("ADB private write failed: "+(error.stderr or b"").decode(errors="replace")[-2000:]) from error
+        if reply.strip()!=b"KOS_PRIVATE_WRITE_OK":
+            raise RuntimeError("ADB private write did not acknowledge completion")
+        remote_size=int(self.app("stat","-c","%s",target))
+        remote_hash=self.app("sha256sum",target).split()[0]
+        if remote_size!=size or remote_hash!=expected:
+            raise RuntimeError("ADB private file size or SHA-256 mismatch")
+        return size,expected
+
+    def stream(self,stage,files,args):
+        # ADB exec-in streaming directly to tar can leave an incomplete
+        # extraction without a useful diagnosis. Stage the archive privately,
+        # verify its complete bytes, then extract. No shared /sdcard or
+        # world-readable temp file; clean up only the unique private stage.
+        target="files/"+stage+"/bundle.tar"
+        with tempfile.TemporaryDirectory(prefix="kos-archive-") as directory:
+            archive=Path(directory)/"bundle.tar"
+            with archive.open("wb") as stream:
+                checksum=write_bundle(stream,files,args)
+            size,expected=self.write_private_file(archive,target)
+            self.app("tar","-xf",target,"-C","files/"+stage)
+            self.app("rm",target)
+            print(f"KOS_REFERENCE_ARCHIVE_VERIFIED bytes={size} sha256={expected}",flush=True)
+            return checksum
 
 def install(device, assets, host, auth_port, game_port, pin, slot=None, mute=False):
     files=inventory(assets)
@@ -155,6 +187,11 @@ def install(device, assets, host, auth_port, game_port, pin, slot=None, mute=Fal
             raise RuntimeError("device manifest digest mismatch")
         if not result:
             raise RuntimeError("device did not report file checks")
+        expected_count=len(files)+1 # assets plus launch.json
+        verified_count=sum(line.endswith(": OK") for line in result.splitlines())
+        if verified_count != expected_count:
+            raise RuntimeError(f"device file verification incomplete: {verified_count}/{expected_count}\n{result[-8000:]}")
+        print(f"KOS_REFERENCE_FILES_VERIFIED count={verified_count}",flush=True)
         device.app("sh","-c",COMMIT,"commit",stage)
         print(f"KOS_REFERENCE_CONTENT_INSTALLED files={len(files)} manifest_sha256={manifest}")
         return manifest
