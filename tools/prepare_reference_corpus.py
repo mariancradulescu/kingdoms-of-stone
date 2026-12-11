@@ -13,7 +13,7 @@ import subprocess as sp
 import tomllib
 
 ASSET_REVISION=10010
-CONTENT_REVISION=10002
+CONTENT_REVISION=10003
 
 def digest(path):
     with path.open("rb") as f:
