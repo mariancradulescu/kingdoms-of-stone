@@ -27,6 +27,7 @@ if ! mv "$1/launch.json" launch.json; then
     mv assets "$1/assets"
     exit 1
 fi
+printf "KOS_REFERENCE_COMMIT_OK\n"
 """
 CHECK = """set -eu
 cd "files/$1"
@@ -192,12 +193,23 @@ def install(device, assets, host, auth_port, game_port, pin, slot=None, mute=Fal
         if verified_count != expected_count:
             raise RuntimeError(f"device file verification incomplete: {verified_count}/{expected_count}\n{result[-8000:]}")
         print(f"KOS_REFERENCE_FILES_VERIFIED count={verified_count}",flush=True)
-        device.app("sh","-c",COMMIT,"commit",stage)
-        print(f"KOS_REFERENCE_CONTENT_INSTALLED files={len(files)} manifest_sha256={manifest}")
-        return manifest
+        acknowledgement=device.app("sh","-c",COMMIT,"commit",stage)
+        if acknowledgement!="KOS_REFERENCE_COMMIT_OK":
+            raise RuntimeError("installation commit not acknowledged; inspect device before retry")
+        # Verify the committed destination, not just the staging archive.
+        installed=device.app("sh","-c",
+            'set -eu; cd files; sha256sum -c "$1/SHA256SUMS"; printf "KOS_REFERENCE_READBACK_OK\\n"',
+            "readback",stage)
+        lines=installed.splitlines()
+        if not lines or lines[-1]!="KOS_REFERENCE_READBACK_OK" or sum(
+                line.endswith(": OK") for line in lines)!=expected_count:
+            raise RuntimeError("installed content readback incomplete; inspect device before retry")
     finally:
         # Only the unique staging directory created by this invocation.
         device.app("rm","-rf","files/"+stage)
+    # No success marker if commit, destination readback or cleanup failed.
+    print(f"KOS_REFERENCE_CONTENT_INSTALLED files={len(files)} manifest_sha256={manifest}")
+    return manifest
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
