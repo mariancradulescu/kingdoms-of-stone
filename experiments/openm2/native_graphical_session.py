@@ -86,8 +86,8 @@ try:
     else:
         raise RuntimeError("existing assets were overwritten")
     # Transfer only the test identity into app-private storage.
-    sp.run(["adb","exec-in","run-as",package,"sh","-c",
-            "umask 077; cat > files/device.pem"],input=key.read_bytes(),
+    sp.run(["adb","exec-in",shlex.join(["run-as",package,"sh","-c",
+            "umask 077; cat > files/device.pem"])],input=key.read_bytes(),
            check=True,timeout=30)
     app("test","-f","files/assets/assets.toml")
     app("test","-f","files/launch.json")
@@ -102,6 +102,24 @@ try:
                 re.search(r"GL error 0x506|depth attachment not complete|FRAMEBUFFER_INCOMPLETE",x)]
         if errors: raise RuntimeError(f"GPU framebuffer errors: {len(errors)}")
     require_clean_gl(log)
+    # Verify a real displayed frame contains the upstream fixture terrain.
+    # This is only an internal graphics regression, never product imagery.
+    def check_frame(label):
+        from PIL import Image
+        import hashlib
+        raw=adb("exec-out","screencap","-p")
+        image=Image.open(io.BytesIO(raw)).convert("RGB")
+        pixels=list(image.getdata())
+        green=sum(g>r+20 and g>b+20 and g>40 for r,g,b in pixels)
+        ratio=green/len(pixels)
+        result={"width":image.width,"height":image.height,
+                "sha256":hashlib.sha256(raw).hexdigest(),
+                "green_fraction":ratio,"internal_fixture_only":True}
+        (evidence/(label+"-frame.json")).write_text(json.dumps(result,indent=2))
+        if ratio<0.01:
+            raise RuntimeError("expected fixture terrain not visible: "+str(result))
+    time.sleep(2)
+    check_frame("before")
     shell("input","tap","400","200")
     require_clean_gl(wait_log("KOS_REFERENCE_TOUCH","graphical-device.log",30))
     # HOME on the tiny rotating emulator returned immediately to our task
@@ -122,6 +140,7 @@ try:
     require_clean_gl(wait_log("KOS_REFERENCE_SCREEN: KOSNative on m","graphical-resumed.log"))
     time.sleep(2)
     require_clean_gl(adb("logcat","-d").decode(errors="replace"))
+    check_frame("resumed")
     print("KOS_NATIVE_GRAPHICAL_REAL_SERVER_TOUCH_RESUME_PASS",flush=True)
     (evidence/"graphical-result.json").write_text(json.dumps({
         "native_activity":True,"same_patched_server":True,
