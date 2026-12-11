@@ -144,6 +144,7 @@ def play(s):
         self.client.interface.detach_gpu();
         self.surface = None;
         self.last_frame = None;
+        self.title.clear();
         eprintln!("KOS_REFERENCE_SUSPENDED");
     }
 
