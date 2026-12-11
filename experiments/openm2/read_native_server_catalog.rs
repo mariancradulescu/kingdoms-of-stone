@@ -8,7 +8,7 @@ fn main() -> Result<()> {
     let mut args=std::env::args_os().skip(1);
     let path=PathBuf::from(args.next().context("missing server content folder")?);
     ensure!(args.next().is_none(),"unexpected arguments");
-    let content=m2_server::content::load_dir(&path)?;
+    let content=m2_server::content::load_catalog_dir(&path)?;
     let items:Vec<_>=content.items().map(|r|json!({
         "vnum":r.vnum, "name":r.name, "type":r.kind, "subtype":r.subtype,
         "size":r.size, "anti_flags":r.anti_flags, "flags":r.flags,
@@ -34,6 +34,8 @@ fn main() -> Result<()> {
     })).collect();
     println!("{}",json!({"schema":1,"native_content_validated":true,
         "monster_vnum_limit":m2_content::MAX_MONSTER_VNUM,
+        "source_apply_kind_limit":u16::MAX,
+        "runtime_wide_apply_blocker":content.first_wide_apply(),
         "item_size_limit":m2_content::MAX_ITEM_SIZE,
         "items":items,"mobs":mobs,
         "modern_gameplay_verified":false,"server_started":false}));
