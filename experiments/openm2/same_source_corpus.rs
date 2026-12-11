@@ -705,6 +705,22 @@ fn kos_modern_records_compare_actual_server_model() {
     assert_eq!(m["extended_or_unqualified_values"]["sungma_exp"],999);
     assert_eq!(m["unmapped_source_fields_hex"]["unknown_data2"],"000000ff");
     assert_eq!(m["semantic_equivalence_verified"],false);
+    // After widening the actual native catalog, the exact modern apply can
+    // be represented without aliasing, but gameplay is still not authorized.
+    let path=folder.0.join("content/items.toml");
+    let original=std::fs::read_to_string(&path).unwrap();
+    let wide=original.replacen("values = ",
+        "applies = [{ kind = 321, value = -123 }]\nvalues = ",1);
+    assert_ne!(wide,original);
+    std::fs::write(&path,wide).unwrap();
+    let next=run("modern-server-wide");
+    assert!(next.status.success(),"{}{}",text(&next.stdout),text(&next.stderr));
+    let wide_report:serde_json::Value=serde_json::from_slice(
+        &std::fs::read(folder.0.join("modern-server-wide/result.json")).unwrap()).unwrap();
+    assert_eq!(wide_report["items"]["matched"][0]["field_comparison"]["applies"]["equal"],true);
+    assert_eq!(wide_report["modern_gameplay_verified"],false);
+    assert_eq!(wide_report["runtime_wide_apply_blocker"],serde_json::json!([2001,321]));
+
     std::fs::write(folder.0.join("content/items.toml"),b"format=99\n").unwrap();
     let bad=run("modern-server-invalid");
     assert!(!bad.status.success());
@@ -713,4 +729,74 @@ fn kos_modern_records_compare_actual_server_model() {
     assert_eq!(failed["complete"],false);
     assert!(!folder.0.join("modern-server-invalid/native-catalog.json").exists());
     println!("KOS_MODERN_SERVER_FIELDS_NATIVE_LOADER_PASS");
+}
+
+
+#[test]
+fn kos_native_wide_apply_catalog_roundtrip_and_runtime_guard() {
+    // Real native importer and content loader, using authored test data only.
+    let folder=Folder::new();
+    client(&folder);
+    let imported=import(&folder,&[]);
+    assert!(imported.status.success(),"{}{}",text(&imported.stdout),text(&imported.stderr));
+    let dir=folder.0.join("content");
+    let path=dir.join("items.toml");
+    let original=std::fs::read_to_string(&path).unwrap();
+    let wide=original.replacen("values = ",
+        "applies = [{ kind = 321, value = -123 }, { kind = 65, value = 9 }, { kind = 65535, value = 8 }]\nvalues = ",1);
+    assert_ne!(wide,original);
+    std::fs::write(&path,&wide).unwrap();
+    let catalog=m2_server::content::load_catalog_dir(&dir).unwrap();
+    let item=catalog.item(2001).unwrap();
+    assert_eq!(item.applied_source(321),-123);
+    assert_eq!(item.applied_source(65535),8);
+    // 321 narrowed to u8 would equal 65. Never alias it.
+    assert_eq!(item.applied(65),9);
+    assert_eq!(item.applied_source(65),9);
+    assert_eq!(catalog.first_wide_apply(),Some((2001,321)));
+    let mut rebuilt=Sources::new();
+    for (name,data) in catalog.to_files(m2_content::Header::Plain) {
+        rebuilt.insert(name,data).unwrap();
+    }
+    for (name,data) in catalog.walk_files(m2_content::Header::Plain).unwrap() {
+        rebuilt.insert_walk(name,data).unwrap();
+    }
+    let roundtrip=parse(&rebuilt).unwrap();
+    assert_eq!(catalog,roundtrip);
+    // The network entry point must reject the catalog before binding either
+    // listener, even if a caller bypasses the normal folder loader.
+    let config=m2_server::ServerConfig {
+        content:std::sync::Arc::new(catalog.clone()),
+        auth_port:0,game_port:0,..m2_server::ServerConfig::default()
+    };
+    let start=m2_server::runtime().unwrap().block_on(
+        m2_server::start(config,m2_server::store::Store::memory()));
+    match start {
+        Err(err)=>assert!(err.to_string().contains("source apply 321")),
+        Ok(_)=>panic!("unsupported wide apply must not start a server"),
+    }
+    let actual=m2_server::content::load_dir(&dir).unwrap_err();
+    assert!(actual.to_string().contains("source apply 321"));
+    let check=Command::new(std::env::var("KOS_CORPUS_SERVER").unwrap())
+        .args(["content","check"]).arg(&dir).output().unwrap();
+    assert!(!check.status.success());
+    // Actual standalone reader must preserve the new width.
+    let reader=Command::new(std::env::var("KOS_SERVER_CATALOG_READER").unwrap())
+        .arg(&dir).output().unwrap();
+    assert!(reader.status.success(),"{}{}",text(&reader.stdout),text(&reader.stderr));
+    let result:serde_json::Value=serde_json::from_slice(&reader.stdout).unwrap();
+    assert_eq!(result["source_apply_kind_limit"],65535);
+    assert_eq!(result["runtime_wide_apply_blocker"],serde_json::json!([2001,321]));
+    let i=result["items"].as_array().unwrap().iter().find(|i|i["vnum"]==2001).unwrap();
+    assert_eq!(i["applies"],serde_json::json!([[321,-123],[65,9],[65535,8]]));
+    // Preserve the actual source width, not arbitrary widening of limits.
+    std::fs::write(&path,wide.replace("kind = 65535","kind = 65536")).unwrap();
+    assert!(m2_server::content::load_catalog_dir(&dir).is_err());
+    let limit=wide.replacen("kind = 1, value = 3","kind = 256, value = 3",1);
+    assert_ne!(limit,wide);
+    std::fs::write(&path,limit).unwrap();
+    assert!(m2_server::content::load_catalog_dir(&dir).is_err());
+    std::fs::write(&path,original).unwrap();
+    assert!(m2_server::content::load_dir(&dir).is_ok());
+    println!("KOS_NATIVE_WIDE_ITEM_APPLY_ROUNDTRIP_AND_GUARD_PASS");
 }

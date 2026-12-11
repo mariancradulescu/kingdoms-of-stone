@@ -26,6 +26,21 @@ server=None
 def adb(*args, **kw):
     return sp.run(["adb",*args], check=True, stdout=sp.PIPE, stderr=sp.PIPE,
                   timeout=90, **kw).stdout
+def require_device_ready(label, seconds=30):
+    # Retry only read-only transport checks before beginning a phase.
+    # Never replay a mutating install or activity operation after lost ACK.
+    end=time.monotonic()+seconds
+    observations=[]
+    while time.monotonic()<end:
+        result=sp.run(["adb","get-state"],capture_output=True,text=True,timeout=10)
+        observations.append({"returncode":result.returncode,
+                             "stdout":result.stdout.strip(),"stderr":result.stderr.strip()})
+        (evidence/(label+"-adb-state.json")).write_text(json.dumps(observations,indent=2))
+        if result.returncode==0 and result.stdout.strip()=="device":
+            return
+        time.sleep(2)
+    raise RuntimeError("ADB transport unavailable before "+label)
+
 def shell(*args):
     return adb("shell",shlex.join(args)).decode(errors="replace").strip()
 def app(*args):
@@ -55,6 +70,7 @@ def start_server():
         time.sleep(.25)
     raise RuntimeError("server not ready")
 try:
+    require_device_ready("graphical-entry")
     pin=start_server()
     for port in (11002,13001): adb("reverse",f"tcp:{port}",f"tcp:{port}")
     common=["--host","127.0.0.1","--auth-port","11002","--game-port","13001",
@@ -105,6 +121,7 @@ try:
     (evidence/"desktop-reference-frame.json").write_text(json.dumps(baseline,indent=2))
     if baseline["green_fraction"]<0.01:
         raise RuntimeError("desktop reference terrain not visible: "+str(baseline))
+    require_device_ready("before-provisioning")
     adb("shell","am","force-stop",package)
     app("mkdir","-p","files")
     root=app("pwd")+"/files"
@@ -133,6 +150,7 @@ try:
     Device(timeout=30).write_private_file(key,"files/device.pem")
     app("test","-f","files/assets/assets.toml")
     app("test","-f","files/launch.json")
+    require_device_ready("before-native-activity")
     adb("logcat","-c")
     shell("am","start","-n",activity)
     log=wait_log("KOS_REFERENCE_SCREEN: KOSNative on m", "graphical-device.log")

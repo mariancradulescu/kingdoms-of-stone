@@ -147,6 +147,8 @@ def qualify(item,mob,content,reader,out,layout):
         catalog=json.loads(result.stdout)
         if catalog["schema"]!=1 or catalog["native_content_validated"] is not True or catalog["server_started"] is not False:
             raise RuntimeError("unexpected native catalog result")
+        report["source_apply_kind_limit"]=catalog["source_apply_kind_limit"]
+        report["runtime_wide_apply_blocker"]=catalog["runtime_wide_apply_blocker"]
         write_json(out/"native-catalog.json",catalog)
         report["items"]=reconcile("ItemTable",items,native_index(catalog["items"]))
         report["mobs"]=reconcile("MobTable",mobs,native_index(catalog["mobs"]))

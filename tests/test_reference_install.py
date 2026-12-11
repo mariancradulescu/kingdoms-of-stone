@@ -120,5 +120,38 @@ class ReferenceInstallTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         d.write_private_file(assets/"binary.dds","files/../escape")
 
+
+    def test_commit_and_destination_acknowledgement_fail_closed(self):
+        import contextlib
+        class LocalDevice:
+            def __init__(self,root,mode): self.root=root; self.mode=mode
+            def run(self,*args): return b""
+            def app(self,*args):
+                if args[:4]==("sh","-c",COMMIT,"commit"):
+                    if self.mode=="commit_no_ack":
+                        return ""
+                    result=subprocess.check_output(args,cwd=self.root,text=True).strip()
+                    if self.mode=="corrupt_after_commit":
+                        (self.root/"files/assets/with space/source.dds").write_bytes(b"corrupt")
+                    return result
+                if len(args)>3 and args[0]=="sh" and args[3]=="readback" and self.mode=="readback_no_ack":
+                    return ""
+                return subprocess.check_output(args,cwd=self.root,text=True).strip()
+            def stream(self,stage,files,args):
+                stream=io.BytesIO()
+                h=write_bundle(stream,files,args)
+                subprocess.run(["tar","-xf","-","-C",str(self.root/"files"/stage)],
+                               input=stream.getvalue(),check=True)
+                return h
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp); assets=self.assets(root)
+            for mode in ("commit_no_ack","readback_no_ack","corrupt_after_commit"):
+                device=root/mode; device.mkdir()
+                log=io.StringIO()
+                with contextlib.redirect_stdout(log), self.assertRaises((RuntimeError,subprocess.CalledProcessError)):
+                    install(LocalDevice(device,mode),assets,"localhost",11002,13001,PIN)
+                self.assertNotIn("KOS_REFERENCE_CONTENT_INSTALLED",log.getvalue())
+                self.assertFalse(any((device/"files").glob("kos-stage-*")))
+
 if __name__=="__main__":
     unittest.main()
