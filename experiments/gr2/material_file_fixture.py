@@ -8,7 +8,9 @@ from pathlib import Path
 import sys
 
 
-def build(generator_path, output_path):
+def build(generator_path, output_path, extension='tga'):
+    if extension not in ('tga', 'jpg', 'jpeg'):
+        raise ValueError('unsupported fixture extension')
     spec = importlib.util.spec_from_file_location("original_gr2_fixture", generator_path)
     generator = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(generator)
@@ -53,7 +55,7 @@ def build(generator_path, output_path):
                    "BitsForComponent": [8, 8, 8, 8]},
     }
     second_texture = {
-        "FromFileName": r"D:\ymir work\test\b.tga",
+        "FromFileName": r"D:\ymir work\test\b." + extension,
         "Width": 16, "Height": 32, "SubFormat": 2,
     }
     first = {"Name": "same", "Texture": first_texture}

@@ -6,6 +6,7 @@ use anyhow::{Context, Result, ensure};
 use m2_formats::{RawStr, RgbaImage};
 use m2_formats::dds::{Dds, DdsFormat};
 use m2_formats::tga::Tga;
+use m2_formats::jpeg::Jpeg;
 use m2_formats::gltf::Gltf;
 use m2_formats::model::{Alpha, Model};
 use m2_update::Sha256;
@@ -26,6 +27,12 @@ pub fn decode_embedded(name: &str, bytes: &[u8]) -> Result<m2_render::TextureDat
         Ok(m2_render::TextureData::from_dds(&Dds::parse(bytes)?)?)
     } else if lower.ends_with(".tga") {
         Ok(m2_render::TextureData::from_tga(&Tga::parse(bytes)?)?)
+    } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+        // The original JPEG decoder returns opaque RGBA. Reuse the renderer's
+        // existing PNG-to-mip path without JPEG re-encoding or alpha coverage.
+        let image=Jpeg::parse(bytes)?.decode()?;
+        Ok(m2_render::TextureData::from_png(&m2_render::png::encode(&image)?)?
+            .with_alpha(Alpha::Opaque))
     } else { Ok(m2_render::TextureData::from_png(bytes)?) }
 }
 
@@ -67,11 +74,14 @@ pub fn restore(bytes: &[u8], gltf: &Gltf<'_>, model: &mut Model,
             let coverage=match dds.format { DdsFormat::Bc1=>true,
                 DdsFormat::Masked(m)=>m.a.count_ones()==1, DdsFormat::Bc2|DdsFormat::Bc3=>false };
             (dds.decode(0)?,dds.levels().len(),coverage)
-        } else {
-            ensure!(source.file.ends_with(".tga"),"unsupported native texture container");
+        } else if source.file.ends_with(".tga") {
             let tga=Tga::parse(&payload)?;
             let coverage=tga.depth==32 || (tga.depth==16 && tga.alpha_bits>0);
             (tga.decode()?,1,coverage)
+        } else if source.file.ends_with(".jpg") || source.file.ends_with(".jpeg") {
+            (Jpeg::parse(&payload)?.decode()?,1,false)
+        } else {
+            anyhow::bail!("unsupported native texture container");
         };
         ensure!(levels==source.levels && (first.width(),first.height())==(source.width,source.height),
             "native texture dimensions or mip count changed");
@@ -82,7 +92,9 @@ pub fn restore(bytes: &[u8], gltf: &Gltf<'_>, model: &mut Model,
         let original_lower=source.original_path.to_ascii_lowercase();
         ensure!(!source.original_path.is_empty() &&
             ((source.file.ends_with(".dds") && original_lower.ends_with(".dds")) ||
-             (source.file.ends_with(".tga") && original_lower.ends_with(".tga"))),"source identity/container mismatch");
+             (source.file.ends_with(".tga") && original_lower.ends_with(".tga")) ||
+             (source.file.ends_with(".jpg") && original_lower.ends_with(".jpg")) ||
+             (source.file.ends_with(".jpeg") && original_lower.ends_with(".jpeg"))),"source identity/container mismatch");
         texture.file=RawStr::from(source.original_path.as_str());
         texture.alpha=Alpha::AsFile;
         payloads.insert(index,payload);
