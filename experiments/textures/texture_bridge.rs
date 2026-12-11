@@ -158,7 +158,9 @@ fn inspect(path: &Path) -> Result<()> {
     for texture in &part.textures {
         let payload=payloads.get(&texture.embedded.context("native source image")?).context("native source payload")?;
         let data=kos_texture_sidecars::decode_embedded(&texture.file.to_string(),payload)?;
-        let receipt=receipts.iter().find(|r|r.original_path==texture.file.to_string()).context("native receipt")?;
+        // RawStr Display escapes backslashes and non-ASCII bytes for terminals.
+        // Identity comparisons must use original bytes, not escaped diagnostics.
+        let receipt=receipts.iter().find(|r|r.original_path.as_bytes()==texture.file.as_bytes()).context("native receipt")?;
         ensure!(data.coverage()==receipt.coverage,"GPU texture coverage policy differs");
         ensure!(!data.levels().is_empty(),"no renderer texture levels");
     }
