@@ -194,3 +194,60 @@ fn kos_native_server_map_spawns_replace_client_map_sources() {
         .contains("unknown or duplicate atlas map"));
     println!("KOS_SERVER_MAP_SPAWN_NATIVE_READBACK_PASS");
 }
+
+
+#[test]
+fn kos_native_combined_group_collection_and_map_source() {
+    let folder = Folder::new();
+    client(&folder);
+    let output=folder.0.join("all-server-inputs");
+    let root=folder.0.join("server-maps");
+    let map=root.join("test_map");
+    std::fs::create_dir_all(&map).unwrap();
+    let groups=folder.0.join("group.txt");
+    let collections=folder.0.join("group_group.txt");
+    std::fs::write(&groups,b"Group a\n{\nVnum 7\nLeader a 1001\n}\nGroup b\n{\nVnum 8\nLeader b 1004\n1 b 1004\n}\n").unwrap();
+    std::fs::write(&collections,b"Group alternatives\n{\nVnum 2052\n1 7 2\n2 8 3\n}\n").unwrap();
+    std::fs::write(map.join("regen.txt"),b"ra 20 30 1 1 0 1 1m 100 2 2052\n").unwrap();
+    std::fs::write(map.join("npc.txt"),b"m 30 40 0 0 0 3 1m 100 1 1002\n").unwrap();
+    let execute=|name:&Path, policy:bool| {
+        let mut command=Command::new("python3");
+        command.arg(std::env::var("KOS_CORPUS_TOOL").unwrap())
+            .arg("--client").arg(folder.0.join("client"))
+            .arg("--out").arg(name)
+            .arg("--openm2").arg(env!("CARGO_BIN_EXE_openm2"))
+            .arg("--server").arg(std::env::var("KOS_CORPUS_SERVER").unwrap())
+            .arg("--server-map-root").arg(&root)
+            .arg("--group-txt").arg(&groups)
+            .arg("--group-group-txt").arg(&collections)
+            .env("OPENM2_KEYS",folder.0.join("keys.toml"));
+        if policy { command.args(["--collection-policy","relative_weight_v1"]); }
+        command.output().unwrap()
+    };
+    let rejected=folder.0.join("no-policy");
+    assert!(!execute(&rejected,false).status.success());
+    assert!(!rejected.exists());
+    let result=execute(&output,true);
+    let report:serde_json::Value=serde_json::from_slice(
+        &std::fs::read(output.join("result.json")).unwrap()).unwrap();
+    assert_eq!(report["steps"]["content-import"],0,"{report}");
+    assert_eq!(report["steps"]["content-check"],0,"{report}");
+    assert_eq!(report["reconciliation_completed"],true);
+    assert_eq!(result.status.success(),report["commands_succeeded"].as_bool().unwrap());
+    assert_eq!(report["server_group_table"]["packs"],2);
+    assert_eq!(report["server_group_collections"]["source_selection_verified"],true);
+    assert_eq!(report["server_group_collections"]["source_unchanged"],true);
+    assert_eq!(report["server_group_collections"]["normalized_unchanged"],true);
+    assert_eq!(report["server_group_collections"]["converted_spawn_rows"],1);
+    assert_eq!(report["server_map_sources"]["source_selection_verified"],true);
+    let content=parse(&read_content(&output.join("content"))).unwrap();
+    let spawn=content.groups().iter().find(|g|g.spawned==Spawned::Collection(2052)).unwrap();
+    assert_eq!(spawn.centre,(462000,963000));
+    assert_eq!(spawn.count,2);
+    assert!(spawn.force_aggressive);
+    let choices=&spawn.collection.as_ref().unwrap().choices;
+    assert_eq!(choices.iter().map(|c|(c.pack,c.weight)).collect::<Vec<_>>(),[(7,2),(8,3)]);
+    assert!(content.npcs().iter().any(|n|n.monster==1002&&n.at==(463000,964000)));
+    assert_eq!(content.monster(1005).unwrap().calls,[7,8]);
+    println!("KOS_COMBINED_NATIVE_SERVER_INPUTS_PASS");
+}
