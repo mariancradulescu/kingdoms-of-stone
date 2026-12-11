@@ -2,7 +2,7 @@ name: Metin2 server content conversion and Lycan run motion
 on:
   pull_request:
     branches: [main]
-    paths: ['.github/workflows/metin2-server-content-coverage.yml','experiments/openm2/adapt_server_content.py','experiments/openm2/adapt_wide_item_bonuses.py','experiments/openm2/adapt_extended_item_template.py','experiments/openm2/adapt_regen_flags.py','experiments/openm2/adapt_group_collections.py','tools/convert_group_collections.py','experiments/openm2/extend_server_content_fixture.py','experiments/openm2/server_content_coverage.rs','experiments/openm2/adapt_lycan_assets.py','experiments/textures/**']
+    paths: ['.github/workflows/metin2-server-content-coverage.yml','experiments/openm2/adapt_server_content.py','experiments/openm2/adapt_wide_item_bonuses.py','experiments/openm2/adapt_extended_item_template.py','experiments/openm2/adapt_wide_world_identities.py','experiments/openm2/adapt_regen_flags.py','experiments/openm2/adapt_group_collections.py','tools/convert_group_collections.py','experiments/openm2/extend_server_content_fixture.py','experiments/openm2/server_content_coverage.rs','experiments/openm2/adapt_lycan_assets.py','experiments/textures/**']
   workflow_dispatch:
 permissions:
   contents: read
@@ -38,12 +38,13 @@ jobs:
           python3 "$GITHUB_WORKSPACE/experiments/openm2/adapt_group_collections.py" "$PWD"
           python3 "$GITHUB_WORKSPACE/experiments/openm2/adapt_wide_item_bonuses.py" "$PWD"
           python3 "$GITHUB_WORKSPACE/experiments/openm2/adapt_extended_item_template.py" "$PWD"
+          python3 "$GITHUB_WORKSPACE/experiments/openm2/adapt_wide_world_identities.py" "$PWD"
           export KOS_COLLECTION_TOOL="$GITHUB_WORKSPACE/tools/convert_group_collections.py"
           git diff > "$RUNNER_TEMP/evidence/adaptation.patch"
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config
           rustup toolchain install 1.99.1 --profile minimal
-          cargo +1.99.1 test --locked -p m2-content -p m2-server-core -- --nocapture 2>&1 | tee "$RUNNER_TEMP/evidence/content-tests.log"
+          cargo +1.99.1 test --locked -p m2-content -p m2-server-core -p m2-protocol -p m2-core -- --nocapture 2>&1 | tee "$RUNNER_TEMP/evidence/content-tests.log"
           cargo +1.99.1 test --locked -p m2-cli --test content -- --nocapture 2>&1 | tee "$RUNNER_TEMP/evidence/import-tests.log"
           grep -F KOS_LYCAN_ITEM_RESTRICTIONS_AND_START_PASS "$RUNNER_TEMP/evidence/content-tests.log"
           grep -F KOS_LYCAN_SKILL_TEACHER_SCHEMA_PASS "$RUNNER_TEMP/evidence/content-tests.log"
@@ -54,6 +55,8 @@ jobs:
           grep -F KOS_COLLECTION_SCHEMA_READBACK_PASS "$RUNNER_TEMP/evidence/content-tests.log"
           grep -F KOS_COLLECTION_NATIVE_RESPAWN_PASS "$RUNNER_TEMP/evidence/content-tests.log"
           grep -F KOS_COLLECTION_SOURCE_NATIVE_IMPORT_PASS "$RUNNER_TEMP/evidence/import-tests.log"
+          grep -F KOS_NATIVE_WIDE_MONSTER_SPAWN_PASS "$RUNNER_TEMP/evidence/content-tests.log"
+          grep -F KOS_NATIVE_WIDE_CLIENT_WORLD_PASS "$RUNNER_TEMP/evidence/content-tests.log"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
