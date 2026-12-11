@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""Widen entity and mount identities in our own protocol, not Gameforge's.
+
+Use the upstream protocol generator and version negotiation. Preserve
+player class and per-instance inventory widths. No asset or gameplay
+semantics are inferred from the widened identifier.
+"""
+from pathlib import Path
+import subprocess as sp
+import sys
+root=Path(sys.argv[1])
+def patch(path,old,new,count=1):
+    p=root/path
+    s=p.read_text()
+    if s.count(old)!=count:
+        raise ValueError(f"{path}: unexpected boundary {old[:120]}")
+    p.write_text(s.replace(old,new))
+
+p="crates/m2-protocol/packets/openm2.toml"
+patch(p,'{ name = "race", type = "u16", doc = "Players: class and gender. Others: the monster number." }',
+        '{ name = "race", type = "u32", doc = "Players: class and gender. Others: the monster number." }')
+patch(p,'{ name = "look", type = "u16", doc = "The monster','{ name = "look", type = "u32", doc = "The monster',3)
+patch("crates/m2-protocol/src/profile/openm2/mod.rs","pub const PROTOCOL: u16 = 4;","pub const PROTOCOL: u16 = 5;")
+patch("docs/specs/protocol/openm2/README.md","**The minor version** is 4,","**The minor version** is 5,")
+patch("docs/specs/protocol/openm2/session.md","the server speaks only 4,","the server speaks only 5,")
+p="crates/m2-content/src/validate.rs"
+patch(p,"/// The highest monster number: EntitySpawn's race is 16 bits.\npub const MAX_MONSTER_VNUM: u32 = 65_535;",
+        "/// The highest monster number: the native version 5 entity identity is 32 bits.\npub const MAX_MONSTER_VNUM: u32 = u32::MAX;")
+# MAX is the entire u32 domain; retain the explicit zero rejection.
+patch(p,"if m.vnum == 0 || m.vnum > MAX_MONSTER_VNUM {","if m.vnum == 0 {")
+p="crates/m2-server-core/src/server/mobs.rs"
+patch(p,"race: u16::try_from(mob.vnum).unwrap_or(0),","race: mob.vnum,")
+patch("crates/m2-server-core/src/server/world.rs","race: u16::from(player.character.class),","race: u32::from(player.character.class),")
+p="crates/m2-server-core/src/server/mounts.rs"
+patch(p,"grade.and_then(|g| u16::try_from(g.look).ok()).unwrap_or(0)","grade.map_or(0, |g| g.look)")
+patch(p,".and_then(|grade| u16::try_from(grade.look).ok())",".map(|grade| grade.look)",2)
+patch(p,"look: u16::try_from(grade.look).unwrap_or(0),","look: grade.look,")
+patch(p,"fn tell_mount(&mut self, conn: ConnId, vid: u32, look: u16)","fn tell_mount(&mut self, conn: ConnId, vid: u32, look: u32)")
+p="crates/m2-core/src/world.rs"
+patch(p,"pub race: u16,","pub race: u32,")
+patch(p,"pub mount: u16,","pub mount: u32,")
+patch(p,"pub look: u16,","pub look: u32,",2)
+p="crates/m2-core/src/session.rs"
+patch(p,"        race: u16,","        race: u32,")
+patch(p,"        look: u16,","        look: u32,")
+p="crates/m2-cli/src/play.rs"
+patch(p,"    Monster(u16),","    Monster(u32),")
+# The already existing class/race branch proves the cast is exact.
+# Do not widen unrelated player equipment fields.
+patch(p,"                race: entity.race,","                race: entity.race as u16,")
+patch(p,"    look: u16,\n    model: Option<usize>,","    look: u32,\n    model: Option<usize>,")
+p="crates/m2-cli/src/actors.rs"
+patch(p,"fn load_monster(source: &Source, vnum: u16)","fn load_monster(source: &Source, vnum: u32)")
+patch(p,".find(|m| m.vnum == u32::from(vnum))",".find(|m| m.vnum == vnum)")
+for p in ("crates/m2-core/tests/scenarios.rs","crates/m2-cli/tests/bot_transcript.rs"):
+    patch(p,"race: u16,","race: u32,")
+p="crates/m2-protocol/tests/openm2_vectors.rs"
+patch(p,"0x21, // frame length = 33\n        0x0F,","0x23, // frame length = 35\n        0x0F,")
+patch(p,"0xE9, 0x03, // race = 1001","0xE9, 0x03, 0x01, 0x00, // race = 66537")
+patch(p,"        race: 1001,","        race: 66537,")
+patch(p,"&[0x07],                   // frame length = 7\n        &[0x30],","&[0x09],                   // frame length = 9\n        &[0x30],")
+patch(p,"&[0xB1, 0x04],             // look = 1201","&[0xB1, 0x04, 0x01, 0x00], // look = 66737")
+patch(p,"&[0x13],                         // frame length = 19\n        &[0x31],","&[0x15],                         // frame length = 21\n        &[0x31],")
+patch(p,"&[0xB1, 0x04],                   // look = 1201","&[0xB1, 0x04, 0x01, 0x00],       // look = 66737")
+patch(p,"        look: 1201,","        look: 66737,",2)
+patch(p,"&[0x1A],                   // frame length = 26\n        &[0x33],","&[0x1C],                   // frame length = 28\n        &[0x33],")
+patch(p,"&[0xB2, 0x04],             //   look = 1202","&[0xB2, 0x04, 0x01, 0x00], //   look = 66738")
+patch(p,"            look: 1202,","            look: 66738,")
+patch(p,"(any::<u32>(), any::<u16>())\n            .prop_map(|(vid, look)| ServerMessage::EntityMount",
+        "(any::<u32>(), any::<u32>())\n            .prop_map(|(vid, look)| ServerMessage::EntityMount")
+patch(p,"(any::<u8>(), any::<u8>(), any::<u16>()),\n            (any::<u16>(), any::<u16>(), any::<u16>()),",
+        "(any::<u8>(), any::<u8>(), any::<u32>()),\n            (any::<u16>(), any::<u16>(), any::<u16>()),")
+patch(p,"fn mount_offer() -> impl Strategy<Value = MountOffer> {\n    (\n        (\n            any::<u8>(),\n            any::<u8>(),\n            any::<u16>(),",
+        "fn mount_offer() -> impl Strategy<Value = MountOffer> {\n    (\n        (\n            any::<u8>(),\n            any::<u8>(),\n            any::<u32>(),")
+
+# Upstream's snapshot logs record the exact negotiated minor version.
+# Only version fields are changed; do not auto-accept other differences.
+import re
+for p in (root/"crates").rglob("*.snap"):
+    original=p.read_text()
+    updated=re.sub(r"\b(protocol|oldest|newest)([:=] ?)4\b",r"\g<1>\g<2>5",original)
+    if updated!=original:
+        p.write_text(updated)
+
+# Generate from the protocol source of truth using the pinned upstream
+# generator, including Markdown. No hand editing of generated.rs.
+sp.run(["rustup","toolchain","install","1.99.1","--profile","minimal","--component","rustfmt"],check=True,cwd=root)
+sp.run(["rustup","run","1.99.1","cargo","run","--locked","-p","xtask","--","gen"],check=True,cwd=root)
+sp.run(["rustup","run","1.99.1","cargo","run","--locked","-p","xtask","--","drift"],check=True,cwd=root)
