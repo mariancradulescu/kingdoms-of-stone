@@ -18,7 +18,7 @@ struct Sources { schema: u32, images: Vec<Source> }
 #[derive(Deserialize)]
 struct Source { name: String, source_texture_id: usize, file: String, original_path: String, sha256: String, width: u32, height: u32, levels: usize }
 #[derive(Serialize)]
-pub struct Readback { name: String, original_path: String, source_sha256: String, stored_levels: usize, coverage: bool }
+pub struct Readback { name: String, pub original_path: String, source_sha256: String, stored_levels: usize, pub coverage: bool }
 
 /// Existing native texture decoding, for an embedded original source or a PNG.
 pub fn decode_embedded(name: &str, bytes: &[u8]) -> Result<m2_render::TextureData> {
