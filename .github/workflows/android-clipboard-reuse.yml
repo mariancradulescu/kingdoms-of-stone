@@ -1,0 +1,92 @@
+name: Reuse Android clipboard backend
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/android-clipboard-reuse.yml', 'experiments/openm2/adapt_clipboard.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  existing-clipboard-adapter:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Fetch pinned source and configure Android toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          mkdir "$RUNNER_TEMP/openm2"
+          cd "$RUNNER_TEMP/openm2"
+          git init -q
+          git remote add origin https://github.com/OpenM2-dev/openm2.git
+          git fetch --depth=1 origin 6f6e5710d56439c2212725105d856aef410d007b
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 6f6e5710d56439c2212725105d856aef410d007b
+          test "$(git hash-object LICENSE-MIT)" = f8e47884f6d2f7817c35bf5c6df954c903d859fd
+          rustup toolchain install 1.99.1 --profile minimal
+          rustup target add --toolchain 1.99.1 aarch64-linux-android
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;28.0.13004108"
+      - name: Fetch exact independent clipboard backend and inspect license
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          cd "$RUNNER_TEMP"
+          git init -q clipawl
+          cd clipawl
+          git remote add origin https://github.com/mlm-games/clipawl.git
+          git fetch --depth=1 origin 110e82c3d178b1c80a2d312fb85ce4995216bc94
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 110e82c3d178b1c80a2d312fb85ce4995216bc94
+          test "$(git hash-object LICENSE-MIT)" = eca88b4c689de6aedfd27f39ce4c1975038d8797
+          test "$(git hash-object Cargo.toml)" = db1d29a6c65579ddf307fe9e9411499760eba04d
+          test "$(git hash-object src/lib.rs)" = 03dca6cc1b0e43e65016d8083e98675177971746
+      - name: Adapt only platform clipboard boundary and retain dependency delta
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/openm2"
+          for file in crates/m2-cli/src/clipboard.rs crates/m2-cli/Cargo.toml; do
+            committed=$(git rev-parse "HEAD:$file")
+            actual=$(git hash-object "$file")
+            printf '%s committed=%s worktree=%s\n' "$file" "$committed" "$actual"
+            test "$committed" = "$actual"
+          done
+          test "$(git rev-parse HEAD)" = 6f6e5710d56439c2212725105d856aef410d007b
+          git status --porcelain
+          test -z "$(git status --porcelain)"
+          test -s "$GITHUB_WORKSPACE/experiments/openm2/adapt_clipboard.py"
+          python3 "$GITHUB_WORKSPACE/experiments/openm2/adapt_clipboard.py" "$RUNNER_TEMP/openm2" "$RUNNER_TEMP/clipawl"
+          git diff > "$RUNNER_TEMP/clipboard-source.patch"
+          cargo +1.99.1 metadata --filter-platform aarch64-linux-android --format-version 1 > "$RUNNER_TEMP/clipboard-metadata.json"
+          git diff -- Cargo.lock > "$RUNNER_TEMP/clipboard-lock.patch"
+          cargo +1.99.1 tree --locked --target aarch64-linux-android -p m2-cli --features winit/android-native-activity > "$RUNNER_TEMP/clipboard-tree.txt"
+      - name: Check client with real existing Android clipboard backend
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/openm2"
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.0.13004108"
+          bin="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$bin/aarch64-linux-android24-clang"
+          export CC_aarch64_linux_android="$bin/aarch64-linux-android24-clang"
+          export CXX_aarch64_linux_android="$bin/aarch64-linux-android24-clang++"
+          export AR_aarch64_linux_android="$bin/llvm-ar"
+          cargo +1.99.1 check --locked --target aarch64-linux-android -p m2-cli --bin openm2 --features winit/android-native-activity 2>&1 | tee "$RUNNER_TEMP/clipboard-check.log"
+      - name: Preserve adapter and actual compile diagnostics
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: android-clipboard-adaptation
+          path: |
+            ${{ runner.temp }}/clipboard-source.patch
+            ${{ runner.temp }}/clipboard-lock.patch
+            ${{ runner.temp }}/clipboard-metadata.json
+            ${{ runner.temp }}/clipboard-tree.txt
+            ${{ runner.temp }}/clipboard-check.log
+          retention-days: 7
+          if-no-files-found: warn
