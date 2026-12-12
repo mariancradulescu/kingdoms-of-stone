@@ -1,0 +1,20 @@
+name: Private client archive layout qualification
+on:
+  pull_request:
+    branches: [main]
+    paths: ['tools/probe_remote_zip_layout.py','.github/workflows/private-client-archive-layout.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  layout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify metadata parser
+        run: python3 tools/probe_remote_zip_layout.py --self-test
+      - name: Inspect public Novaris archive central directory only
+        run: python3 tools/probe_remote_zip_layout.py https://descargas.novaris-metin2.com/Novaris.zip
