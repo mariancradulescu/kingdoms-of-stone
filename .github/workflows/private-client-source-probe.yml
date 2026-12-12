@@ -1,0 +1,35 @@
+name: Private client distribution reachability
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/private-client-source-probe.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  public-endpoints:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check operator-distributed sources using HTTP HEAD only
+        shell: bash
+        run: |
+          set -eu
+          probe() {
+            local label="$1" url="$2" rc=0
+            echo "::group::$label"
+            curl --head --silent --show-error --location --max-redirs 4 \
+              --proto '=https' --proto-redir '=https' \
+              --connect-timeout 8 --max-time 25 --output /dev/null \
+              --write-out 'http=%{http_code} content_type=%{content_type} redirects=%{num_redirects}\n' \
+              "$url" || rc=$?
+            echo "curl_exit=$rc"
+            echo "::endgroup::"
+          }
+          probe novaris-archive https://descargas.novaris-metin2.com/Novaris.zip
+          probe novaris-download-page https://www.novaris-metin2.com/descargas.php?lang=ro
+          probe midnight-download-page https://metin2midnight.com/descargas.html
+          probe metopia-download-page https://metopia.global/downloads
+          probe infinity2-download-page https://infinity2.ro/download/
+          probe singleplayer-download-page https://mt2sp.com/ro/
+          echo 'Transport observations only; no payload downloaded, executed or published.'
