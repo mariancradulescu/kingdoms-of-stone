@@ -197,3 +197,12 @@ patch(p,"assert_eq!(parse(&sources).unwrap().monsters().count(), 6);",
         '''let loaded = parse(&sources).unwrap();
     assert_eq!(loaded.monsters().count(), 7);
     assert_eq!(loaded.monster(70_000).unwrap().vnum, 70_000);''')
+
+# The graphical binary unit-test harness also constructs entities. Keep
+# test identities full width, like the production world model.
+patch("crates/m2-cli/src/interface.rs",
+      "let entity = |vid: u32, kind: EntityKind, race: u16| Entity {",
+      "let entity = |vid: u32, kind: EntityKind, race: u32| Entity {")
+patch("crates/m2-cli/src/nametags.rs",
+      "fn entity(kind: EntityKind, race: u16, info: Option<(&str, u32)>) -> Entity {",
+      "fn entity(kind: EntityKind, race: u32, info: Option<(&str, u32)>) -> Entity {")
