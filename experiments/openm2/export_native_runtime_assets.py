@@ -76,4 +76,38 @@ fn kos_export_existing_runtime_assets() {
 
     println!("KOS_EXISTING_NATIVE_RUNTIME_ASSET_EXPORT_PASS");
 }
+
+#[test]
+fn kos_export_existing_runtime_assets_locale_zip() {
+    let dir=Dir::new("kos-native-locale-zip");
+    let client=client_with_skills(&dir);
+    let source=Path::new(&client);
+    let root=source.parent().unwrap();
+    let staged=root.join("staged-locale");
+    let result=std::process::Command::new("python3")
+        .arg("-c")
+        .arg("import sys, zipfile, hashlib, subprocess; from pathlib import Path; c=Path(sys.argv[1]); z=Path(sys.argv[2]+'.zip'); files=sorted(p for p in (c/'pack').iterdir() if p.is_file() and p.suffix.lower() in ('.eix','.epk')); assert files; a=zipfile.ZipFile(z,'x'); [a.write(p,'Client/pack/'+p.name) for p in files]; a.write(c/'locale.cfg','Client/locale.cfg'); a.close(); h=hashlib.sha256(z.read_bytes()).hexdigest(); subprocess.run([sys.executable,sys.argv[3],'--archive',str(z),'--out',sys.argv[2],'--sha256',h,'--provenance','Pinned upstream authored locale fixture'],check=True)")
+        .arg(&client).arg(&staged).arg(std::env::var("KOS_REFERENCE_STAGE_TOOL").unwrap())
+        .output().unwrap();
+    assert!(result.status.success(),"{}{}",text(&result.stdout),text(&result.stderr));
+    let sc=staged.join("client");
+    assert_eq!(std::fs::read(sc.join("locale.cfg")).unwrap(),std::fs::read(source.join("locale.cfg")).unwrap());
+    let direct=root.join("direct-locale-assets");
+    let from_zip=root.join("staged-locale-assets");
+    for (input,output) in [(source,&direct),(sc.as_path(),&from_zip)] {
+        let run=openm2(&["assets","import","--client",input.to_str().unwrap(),"--out",output.to_str().unwrap()]);
+        assert!(run.status.success(),"{}{}",text(&run.stdout),text(&run.stderr));
+        let check=openm2(&["assets","check",output.to_str().unwrap()]);
+        assert!(check.status.success(),"{}{}",text(&check.stdout),text(&check.stderr));
+    }
+    let skills=std::fs::read(from_zip.join("skills.toml")).unwrap();
+    assert_eq!(skills,std::fs::read(direct.join("skills.toml")).unwrap());
+    assert!(String::from_utf8_lossy(&skills).contains("Flying Talisman"));
+    let equality=std::process::Command::new("python3").arg("-c")
+        .arg("import sys, hashlib; from pathlib import Path; inventory=lambda r:{p.relative_to(r).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in r.rglob('*') if p.is_file()}; a=inventory(Path(sys.argv[1])); b=inventory(Path(sys.argv[2])); assert a and a==b; print(len(a))")
+        .arg(&direct).arg(&from_zip).output().unwrap();
+    assert!(equality.status.success(),"{}{}",text(&equality.stdout),text(&equality.stderr));
+    println!("KOS_ZIP_LOCALE_NATIVE_PARITY_PASS files={}",text(&equality.stdout).trim());
+}
+
 ''')
