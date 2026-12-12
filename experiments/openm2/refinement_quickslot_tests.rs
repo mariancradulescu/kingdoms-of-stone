@@ -77,3 +77,56 @@ fn kos_refinement_partial_stack_and_refusal_preserve_bindings() {
     assert_eq!(c.items.iter().find(|i|i.slot==grit).unwrap().count,1);
     println!("KOS_REFINEMENT_QUICKSLOT_PARTIAL_AND_REFUSAL_PASS");
 }
+
+
+#[test]
+fn kos_refinement_dead_confirmation_refused_until_restart() {
+    use m2_server_core::store::{StoredItem, QuickSlot};
+    let mut h=harness();
+    let game=player(&mut h,"alice",|c| {
+        c.hp=0;
+        c.gold=1000;
+        c.items=vec![
+            StoredItem { slot:0,vnum:BLADE,count:1,sockets:[0;3] },
+            StoredItem { slot:1,vnum:SURE,count:1,sockets:[0;3] },
+        ];
+        c.quickslots=vec![
+            QuickSlot { index:0,kind:1,position:0 },
+            QuickSlot { index:1,kind:1,position:1 },
+        ];
+    });
+    h.sent.clear();
+    h.use_item_on_item(game,1,0);
+    h.upgrade(game,None,Some(1),0,BLADE);
+    h.upgrade(game,Some(SMITH),None,0,BLADE);
+    assert!(h.sent.is_empty(),"{:?}",h.sent);
+    h.close(game);
+    let (_,c)=h.store.characters.values().find(|(_,c)|c.name=="alice").unwrap();
+    assert_eq!(c.hp,0);
+    assert_eq!(c.gold,1000);
+    assert_eq!(c.items.len(),2);
+    assert_eq!(c.items.iter().find(|i|i.slot==0).unwrap().vnum,BLADE);
+    assert_eq!(c.items.iter().find(|i|i.slot==1).unwrap().vnum,SURE);
+    assert_eq!(c.quickslots.len(),2);
+    let game=h.join("alice");
+    h.select(game,0);
+    h.enter(game);
+    h.restart(game,false);
+    h.sent.clear();
+    // Reject invalid scroll or target positions before doing any work.
+    for (scroll,target,vnum) in [(90,0,BLADE),(1,90,BLADE),(1,1,SURE)] {
+        h.upgrade(game,None,Some(scroll),target,vnum);
+    }
+    assert!(h.sent.is_empty(),"{:?}",h.sent);
+    h.use_item_on_item(game,1,0);
+    assert!(offer(&h,game).is_some());
+    h.upgrade(game,None,Some(1),0,BLADE);
+    assert_eq!(item_at(&h,game,0),Some(BLADE_1));
+    assert_eq!(kos_cleared(&h,game),vec![1]);
+    h.close(game);
+    let (_,c)=h.store.characters.values().find(|(_,c)|c.name=="alice").unwrap();
+    assert_eq!(c.gold,900);
+    assert_eq!(c.quickslots.len(),1);
+    assert_eq!(c.items.len(),1);
+    println!("KOS_REFINEMENT_CONFIRMATION_LIFE_AND_BAG_PASS");
+}

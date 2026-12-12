@@ -46,3 +46,22 @@ patch(p,"""        for (place, held) in changes {
             self.send(conn, ServerMessage::QuickSlotCleared(QuickSlotCleared { index }));
         }
         let was = name(plan.held.vnum);""")
+
+
+# The preview already requires a living player and a distinct bag
+# scroll. Enforce those same preconditions on the confirmation path.
+patch(p,"""        if self.stage(conn) != Some(Stage::Game) {
+            self.close(now, conn, "a game message outside the game");
+            return;
+        }
+        let by = match (upgrade.smith, upgrade.scroll) {""",
+      """        if !self.may_handle_items(now, conn) {
+            return;
+        }
+        let by = match (upgrade.smith, upgrade.scroll) {""")
+patch(p,"        let slot = upgrade.slot;\n        let still = self",
+      """        let slot = upgrade.slot;
+        if slot >= BAG || matches!(by, By::Scroll(at) if at >= BAG || at == slot) {
+            return;
+        }
+        let still = self""")
