@@ -938,3 +938,103 @@ flags = 4
     assert_eq!(std::fs::read_to_string(&items).unwrap(),existing);
     println!("KOS_GO_REFINEMENT_NATIVE_CONTENT_PASS");
 }
+
+
+#[test]
+fn kos_multiple_zip_sources_feed_both_native_importers() {
+    // All content is the pinned upstream's authored synthetic corpus.
+    // The test keys apply exclusively to that fixture; outer ZIP packs
+    // are written clear. This is not a route to protected game content.
+    let folder=Folder::new();
+    client(&folder);
+    let original=folder.0.join("client");
+    let vfs=m2_assets::Vfs::open_client(&original,&keys()).unwrap();
+    let mut writers=[ArchiveWriter::new(),ArchiveWriter::new()];
+    let mut counts=[0usize,0usize];
+    for (i,(name,_,_)) in vfs.files().enumerate() {
+        let n=if name==b"atlasinfo.txt" {0} else {i%2};
+        writers[n].add(name,&vfs.read(name).unwrap(),EntryKind::Stored,&Keys::none()).unwrap();
+        counts[n]+=1;
+    }
+    // A conflicting alternate must not replace the valid atlas.
+    writers[1].add(b"atlasinfo.txt",b"unselected test alternate",EntryKind::Stored,&Keys::none()).unwrap();
+    assert!(counts.iter().all(|n|*n>0));
+    for (n,writer) in writers.into_iter().enumerate() {
+        let root=folder.0.join(format!("zip-source-{n}"));
+        std::fs::create_dir_all(root.join("pack")).unwrap();
+        let (eix,epk)=writer.finish(None).unwrap();
+        std::fs::write(root.join("pack/root.eix"),eix).unwrap();
+        std::fs::write(root.join("pack/root.epk"),epk).unwrap();
+        if n==0 {
+            std::fs::copy(original.join("locale.cfg"),root.join("locale.cfg")).unwrap();
+        }
+    }
+    let draft=folder.0.join("zip-draft");
+    let made=Command::new("python3").arg("-c")
+        .arg("import sys, zipfile, hashlib, json; from pathlib import Path; r=Path(sys.argv[1]); sources=[]\nfor i in range(2):\n c=r/f'zip-source-{i}'; z=r/f'zip-source-{i}.zip'\n with zipfile.ZipFile(z,'x') as a:\n  for p in sorted(c.rglob('*')):\n   if p.is_file(): a.write(p,'Client/'+p.relative_to(c).as_posix())\n sources.append(dict(id=f's{i}',archive=z.name,sha256=hashlib.sha256(z.read_bytes()).hexdigest(),version='test-only',provenance='Pinned upstream authored synthetic fixture',permission='test-only'))\n(r/'zip-plan.json').write_text(json.dumps(dict(schema=1,sources=sources,locale_source='s0')))")
+        .arg(&folder.0).output().unwrap();
+    assert!(made.status.success(),"{}{}",text(&made.stdout),text(&made.stderr));
+    let prepare=Command::new("python3").arg(std::env::var("KOS_MULTI_ZIP_TOOL").unwrap())
+        .arg("--plan").arg(folder.0.join("zip-plan.json")).arg("--out").arg(&draft)
+        .arg("--exporter").arg(std::env::var("KOS_CLEAR_PACK_EXPORTER").unwrap())
+        .output().unwrap();
+    assert!(prepare.status.success(),"{}{}",text(&prepare.stdout),text(&prepare.stderr));
+    let q:serde_json::Value=serde_json::from_slice(&std::fs::read(draft.join("qualification.json")).unwrap()).unwrap();
+    assert_eq!(q["packed_conflicts"].as_array().unwrap().len(),1);
+    assert_eq!(q["packed_conflicts"][0]["name"],"atlasinfo.txt");
+    assert_eq!(q["selection_finalized"],false);
+    assert_eq!(q["rights_verified"],false);
+    let mut plan:serde_json::Value=serde_json::from_slice(&std::fs::read(draft.join("assembly.json")).unwrap()).unwrap();
+    plan["choices"]=serde_json::json!({"atlasinfo.txt":"s0"});
+    let chosen=draft.join("chosen.json");
+    std::fs::write(&chosen,serde_json::to_vec(&plan).unwrap()).unwrap();
+    let assembled=folder.0.join("zip-assembled");
+    let built=Command::new("python3").arg(std::env::var("KOS_ASSEMBLY_TOOL").unwrap())
+        .arg("--manifest").arg(&chosen).arg("--out").arg(&assembled)
+        .arg("--packer").arg(std::env::var("KOS_NATIVE_PACKER").unwrap())
+        .output().unwrap();
+    assert!(built.status.success(),"{}{}",text(&built.stdout),text(&built.stderr));
+    let report:serde_json::Value=serde_json::from_slice(&std::fs::read(assembled.join("result.json")).unwrap()).unwrap();
+    assert_eq!(report["complete"],true);
+    assert_eq!(report["selected_files"],vfs.files().count());
+    assert_eq!(report["conflicts_resolved"],1);
+    let rebuilt=assembled.join("client");
+    let combined=m2_assets::Vfs::open_client(&rebuilt,&keys()).unwrap();
+    assert_eq!(combined.files().count(),vfs.files().count());
+    assert!(combined.shadowed().is_empty());
+    for (name,_,_) in vfs.files() {
+        assert_eq!(combined.read(name).unwrap(),vfs.read(name).unwrap(),"source bytes changed for {:?}",name);
+    }
+    assert_eq!(std::fs::read(rebuilt.join("locale.cfg")).unwrap(),std::fs::read(original.join("locale.cfg")).unwrap());
+    let paired=|name:&str,input:&Path| {
+        let output=folder.0.join(name);
+        let result=Command::new("python3").arg(std::env::var("KOS_CORPUS_TOOL").unwrap())
+            .arg("--client").arg(input).arg("--out").arg(&output)
+            .arg("--openm2").arg(env!("CARGO_BIN_EXE_openm2"))
+            .arg("--server").arg(std::env::var("KOS_CORPUS_SERVER").unwrap())
+            .env("OPENM2_KEYS",folder.0.join("keys.toml")).output().unwrap();
+        let report:serde_json::Value=serde_json::from_slice(&std::fs::read(output.join("result.json")).unwrap()).unwrap();
+        for step in ["assets-import","content-import","content-check"] {
+            assert_eq!(report["steps"][step],0,"{report}");
+        }
+        assert_eq!(report["source_unchanged"],true);
+        assert_eq!(report["reconciliation_completed"],true);
+        assert_eq!(report["playability_verified"],false);
+        assert_eq!(result.status.success(),report["commands_succeeded"].as_bool().unwrap());
+        output
+    };
+    let before=paired("direct-paired",&original);
+    let after=paired("zip-paired",&rebuilt);
+    assert_eq!(parse(&read_content(&before.join("content"))).unwrap(),parse(&read_content(&after.join("content"))).unwrap());
+    let read_report=|root:&Path| serde_json::from_slice::<serde_json::Value>(&std::fs::read(root.join("reconciliation.json")).unwrap()).unwrap();
+    let a=read_report(&before);
+    let b=read_report(&after);
+    for field in ["races","monster_actor_ids","item_ids","skill_ids","maps"] {
+        assert_eq!(a[field],b[field],"paired identity mismatch for {field}");
+    }
+    let equality=Command::new("python3").arg("-c")
+        .arg("import sys, hashlib; from pathlib import Path; inventory=lambda r:{p.relative_to(r).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in r.rglob('*') if p.is_file()}; a=inventory(Path(sys.argv[1])); b=inventory(Path(sys.argv[2])); assert a and a==b, (a.keys()^b.keys(), [k for k in a.keys()&b.keys() if a[k]!=b[k]]); print(len(a))")
+        .arg(before.join("assets")).arg(after.join("assets")).output().unwrap();
+    assert!(equality.status.success(),"{}{}",text(&equality.stdout),text(&equality.stderr));
+    println!("KOS_MULTI_ZIP_PAIRED_IMPORT_PASS sources=2 files={} assets={}",vfs.files().count(),text(&equality.stdout).trim());
+}
