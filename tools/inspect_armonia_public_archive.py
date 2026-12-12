@@ -18,15 +18,15 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):
         return None
 
-def inspect():
+def inspect(url=URL,max_bytes=MAX_BYTES):
     opener=urllib.request.build_opener(NoRedirect())
     with tempfile.TemporaryDirectory(prefix="kos-public-client-") as tmp:
         path=Path(tmp)/"client.rar"
-        with opener.open(urllib.request.Request(URL,headers={"Accept-Encoding":"identity"}),timeout=45) as r:
-            if r.status!=200 or r.geturl()!=URL:
+        with opener.open(urllib.request.Request(url,headers={"Accept-Encoding":"identity"}),timeout=45) as r:
+            if r.status!=200 or r.geturl()!=url:
                 raise ValueError("unexpected distribution response")
             length=r.headers.get("Content-Length")
-            if length is not None and not 0<int(length)<=MAX_BYTES:
+            if length is not None and not 0<int(length)<=max_bytes:
                 raise ValueError("declared archive exceeds transfer limit")
             if r.headers.get("Content-Encoding","identity")!="identity":
                 raise ValueError("unexpected transfer encoding")
@@ -35,7 +35,7 @@ def inspect():
             with path.open("xb") as f:
                 while chunk:=r.read(1024*1024):
                     count+=len(chunk)
-                    if count>MAX_BYTES:
+                    if count>max_bytes:
                         raise ValueError("download exceeds transfer limit")
                     h.update(chunk)
                     f.write(chunk)
