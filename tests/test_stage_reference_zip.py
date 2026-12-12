@@ -68,3 +68,34 @@ class LocalZipTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     stage(p,root/"out",digest(p),"test-only")
                 self.assertFalse((root/"out").exists())
+
+
+    def test_preserve_bgm_from_selected_root(self):
+        import json
+        with tempfile.TemporaryDirectory() as t:
+            root=Path(t)
+            p=self.make(root,[("Client/pack/a.eix",b"a"),("Client/pack/a.epk",b"b"),
+                ("Client/BGM/M2BG.MP3",b"loose m2bg"),
+                ("Client/bgm/desert.mp3",b"loose desert"),
+                ("Other/BGM/m2bg.mp3",b"unrelated"),
+                ("Client/BGM/launcher.exe",b"never extract")])
+            client=stage(p,root/"out",digest(p),"test-only")
+            self.assertEqual((client/"BGM/m2bg.mp3").read_bytes(),b"loose m2bg")
+            self.assertEqual((client/"BGM/desert.mp3").read_bytes(),b"loose desert")
+            self.assertFalse((client/"BGM/launcher.exe").exists())
+            m=json.loads((root/"out/manifest.json").read_text())
+            self.assertEqual(len(m["music_files"]),2)
+            for row in m["music_files"]:
+                self.assertEqual(row["sha256"],digest(client/row["path"]))
+            self.assertEqual(len(m["pack_files"]),2)
+
+    def test_refuse_ambiguous_bgm(self):
+        for entries in [[("Client/BGM/m2bg.mp3",b"a"),("client/bgm/M2BG.MP3",b"b")],
+                        [("Client/BGM/.hidden.mp3",b"x")],
+                        [("Client/BGM/m2bg.mp3",b"")]]:
+            with tempfile.TemporaryDirectory() as t:
+                root=Path(t)
+                p=self.make(root,[("Client/pack/a.eix",b"a"),("Client/pack/a.epk",b"b")]+entries)
+                with self.assertRaises(ValueError):
+                    stage(p,root/"out",digest(p),"test-only")
+                self.assertFalse((root/"out").exists())
