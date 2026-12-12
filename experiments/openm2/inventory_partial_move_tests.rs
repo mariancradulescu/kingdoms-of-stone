@@ -27,8 +27,17 @@ fn kos_partial_inventory_move_and_reconnect() {
     send(&mut h, game, 3, 6, 14); // exceeds 13 remaining
     send(&mut h, game, 2, 8, 2); // exceeds nonstackable count
     send(&mut h, game, 4, 94, 1); // partial move to worn slot refused
-    send(&mut h, game, 4, 7, 5); // second item type
-    send(&mut h, game, 7, 4, 0); // zero retains legacy full move
+    let before = h.sent.len();
+    send(&mut h, game, 4, 7, 5); // occupied by the blade footprint: refused
+    assert!(!h.sent[before..].iter().any(|(_, m)| matches!(m, ServerMessage::ItemSet(_))));
+    let before = h.sent.len();
+    send(&mut h, game, 4, 6, 5); // second item type
+    let changes = h.sent[before..].iter().filter_map(|(conn,m)| match m {
+        ServerMessage::ItemSet(i) if *conn == game => Some((i.slot,i.count)),
+        _ => None,
+    }).collect::<Vec<_>>();
+    assert_eq!(changes,vec![(4,7),(6,5)]);
+    send(&mut h, game, 6, 4, 0); // zero retains legacy full move
     send(&mut h, game, 3, 3, 1); // same cell refused
     h.close(game);
     let expected = vec![(0, RED_DROP, 132), (1, RED_DROP, 200),
