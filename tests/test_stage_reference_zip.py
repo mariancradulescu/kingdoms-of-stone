@@ -40,3 +40,31 @@ class LocalZipTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 stage(p,root/"out",digest(p),"test",limit=1)
             self.assertFalse((root/"out").exists())
+
+
+    def test_preserve_exact_locale_from_same_client_root(self):
+        import json
+        with tempfile.TemporaryDirectory() as t:
+            root=Path(t)
+            raw=b"10002 1252 en\r\n"
+            p=self.make(root,[("Client/pack/a.eix",b"a"),("Client/pack/a.epk",b"b"),
+                ("Client/LOCALE.CFG",raw),("Other/locale.cfg",b"unrelated"),
+                ("Client/launcher.exe",b"never extract")])
+            client=stage(p,root/"out",digest(p),"test-only")
+            self.assertEqual((client/"locale.cfg").read_bytes(),raw)
+            self.assertFalse((client/"launcher.exe").exists())
+            m=json.loads((root/"out/manifest.json").read_text())
+            self.assertEqual(m["locale_cfg"]["sha256"],digest(client/"locale.cfg"))
+            self.assertEqual(m["locale_cfg_original_member"],"Client/LOCALE.CFG")
+            self.assertEqual(len(m["pack_files"]),2)
+
+    def test_reject_ambiguous_or_oversized_locale(self):
+        for entries in [[("Client/locale.cfg",b"a"),("client/LOCALE.CFG",b"b")],
+                        [("Client/locale.cfg",b"x"*4097)],
+                        [("Client/locale.cfg",b"")]]:
+            with tempfile.TemporaryDirectory() as t:
+                root=Path(t)
+                p=self.make(root,[("Client/pack/a.eix",b"a"),("Client/pack/a.epk",b"b")]+entries)
+                with self.assertRaises(ValueError):
+                    stage(p,root/"out",digest(p),"test-only")
+                self.assertFalse((root/"out").exists())
