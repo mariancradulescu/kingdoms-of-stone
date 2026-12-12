@@ -1,0 +1,47 @@
+name: Native complementary pack source bridge
+on:
+  pull_request:
+    branches: [main]
+    paths: ['experiments/openm2/export_clear_pack_source.rs','experiments/openm2/verify_clear_pack_source_bridge.py','experiments/openm2/assemble_selected_pack.rs','tools/assemble_reference_sources.py','.github/workflows/native-pack-source-bridge.yml','experiments/openm2/prepare_common_source.py','experiments/openm2/adapt_*.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  source-bridge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_DEV_STRIP: symbols
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build pinned native archive reader and writer
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/openm2" "$RUNNER_TEMP/evidence"
+          cd "$RUNNER_TEMP/openm2"
+          git init -q
+          git remote add origin https://github.com/OpenM2-dev/openm2.git
+          git fetch --depth=1 origin 6f6e5710d56439c2212725105d856aef410d007b
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 6f6e5710d56439c2212725105d856aef410d007b
+          python3 "$GITHUB_WORKSPACE/experiments/openm2/prepare_common_source.py" "$PWD" "$GITHUB_WORKSPACE" "$RUNNER_TEMP/evidence/common-source.json"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config
+          rustup toolchain install 1.99.1 --profile minimal
+          mkdir -p crates/m2-cli/examples
+          cp "$GITHUB_WORKSPACE/experiments/openm2/assemble_selected_pack.rs" crates/m2-cli/examples/kos_pack_selected.rs
+          cp "$GITHUB_WORKSPACE/experiments/openm2/export_clear_pack_source.rs" crates/m2-cli/examples/kos_export_clear_pack.rs
+          cargo +1.99.1 build --locked -p m2-cli --example kos_pack_selected --example kos_export_clear_pack
+          python3 "$GITHUB_WORKSPACE/experiments/openm2/verify_clear_pack_source_bridge.py" "$PWD/target/debug/examples/kos_pack_selected" "$PWD/target/debug/examples/kos_export_clear_pack" "$GITHUB_WORKSPACE/tools/assemble_reference_sources.py" | tee "$RUNNER_TEMP/evidence/bridge.log"
+          grep -F 'KOS_NATIVE_COMPLEMENTARY_PACK_BRIDGE_PASS sources=2 selected=4 conflicts=1' "$RUNNER_TEMP/evidence/bridge.log"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: native-pack-bridge-fixture-evidence
+          path: ${{ runner.temp }}/evidence/
+          retention-days: 7
+          if-no-files-found: warn
