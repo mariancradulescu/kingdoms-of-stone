@@ -12,7 +12,10 @@ import urllib.parse
 import urllib.request
 import zipfile
 
-from probe_remote_zip_layout import summarize
+if __package__:
+    from .probe_remote_zip_layout import summarize
+else:
+    from probe_remote_zip_layout import summarize
 
 PAGE="https://www.mediafire.com/file/bl7dlsumm50fmxs/Midnight.zip/file"
 MAX_BYTES=4*1024**3
