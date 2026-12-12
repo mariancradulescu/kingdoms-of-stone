@@ -30,7 +30,9 @@ fn kos_server_import_preserves_lycan_run_motion_and_reports_losses() {
     assert_eq!(json["converted"]["races"][8]["creation_qualified"],false);
     assert_eq!(json["converted"]["races"][3]["run_speed"],serde_json::Value::Null);
     assert_eq!(json["converted"]["maps"].as_array().unwrap().len(),3);
-    assert_eq!(json["conversion_losses"]["skipped_vnums"],2);
+    assert_eq!(json["conversion_losses"]["skipped_vnums"],1);
+    assert_eq!(content.monster(70_000).unwrap().vnum,70_000);
+    assert!(content.monster(0).is_none());
     assert_eq!(json["conversion_losses"]["unread_formulas"],1);
     assert!(json["spawn_conversion"]["missing_packs"].is_object());
     assert!(json["operator_only_tables_not_imported"].as_array().unwrap().contains(&serde_json::json!("drops.toml")));
