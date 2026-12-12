@@ -2,7 +2,7 @@ name: Metin2 same-source native client and server corpus audit
 on:
   pull_request:
     branches: [main]
-    paths: ['tools/prepare_reference_corpus.py','tools/convert_go_refinement.py','tests/test_go_refinement.py','tools/assemble_reference_sources.py','tools/prepare_complementary_zips.py','tools/stage_reference_zip.py','experiments/openm2/export_clear_pack_source.rs','tests/test_assemble_reference_sources.py','experiments/openm2/assemble_selected_pack.rs','experiments/openm2/modern_mob.rs','experiments/openm2/modern_item.rs','experiments/openm2/export_modern_corpus.rs','experiments/openm2/read_native_server_catalog.rs','tools/reconcile_modern_server_fields.py','tools/prepare_modern_proto.py','experiments/openm2/adapt_modern_item_catalog.py','tools/convert_group_collections.py','tools/qualify_operator_content.py','tests/test_operator_content.py','tests/test_reference_corpus.py','experiments/openm2/same_source_corpus.rs','experiments/openm2/refinement_quickslot_tests.rs','.github/workflows/metin2-same-source-corpus.yml','experiments/openm2/adapt_*.py','experiments/openm2/prepare_common_source.py','experiments/textures/**']
+    paths: ['tools/prepare_reference_corpus.py','tools/convert_go_refinement.py','tests/test_go_refinement.py','tools/assemble_reference_sources.py','tools/reconcile_server_suite_item_index.py','tools/prepare_complementary_zips.py','tools/stage_reference_zip.py','experiments/openm2/export_clear_pack_source.rs','tests/test_assemble_reference_sources.py','experiments/openm2/assemble_selected_pack.rs','experiments/openm2/modern_mob.rs','experiments/openm2/modern_item.rs','experiments/openm2/export_modern_corpus.rs','experiments/openm2/read_native_server_catalog.rs','tools/reconcile_modern_server_fields.py','tools/prepare_modern_proto.py','experiments/openm2/adapt_modern_item_catalog.py','tools/convert_group_collections.py','tools/qualify_operator_content.py','tests/test_operator_content.py','tests/test_reference_corpus.py','experiments/openm2/same_source_corpus.rs','experiments/openm2/refinement_quickslot_tests.rs','.github/workflows/metin2-same-source-corpus.yml','experiments/openm2/adapt_*.py','experiments/openm2/prepare_common_source.py','experiments/textures/**']
   workflow_dispatch:
 permissions:
   contents: read
@@ -45,6 +45,14 @@ jobs:
           cp "$GITHUB_WORKSPACE/experiments/openm2/read_native_server_catalog.rs" crates/m2-cli/examples/kos_read_server_catalog.rs
           cargo +1.99.1 build --locked -p m2-cli --example kos_read_server_catalog
           export KOS_SERVER_CATALOG_READER="$PWD/target/debug/examples/kos_read_server_catalog"
+          suite="$RUNNER_TEMP/server-suite-reference"
+          git init -q "$suite"
+          git -C "$suite" fetch --depth=1 https://github.com/balarohitnelluri/metin2-singleplayer-serverfiles-linux.git ba8c0a99f7ad3a668c167f7c7618b5aff81f2bd7
+          test "$(git -C "$suite" rev-parse FETCH_HEAD)" = ba8c0a99f7ad3a668c167f7c7618b5aff81f2bd7
+          test "$(git -C "$suite" rev-parse FETCH_HEAD:files/items.json)" = 76c86e869db7d3daa496474b6cea170fd2f2b147
+          git -C "$suite" show FETCH_HEAD:files/items.json > "$RUNNER_TEMP/suite-items.json"
+          export KOS_SUITE_INDEX="$RUNNER_TEMP/suite-items.json"
+          export KOS_SUITE_INDEX_TOOL="$GITHUB_WORKSPACE/tools/reconcile_server_suite_item_index.py"
           export KOS_SERVER_RECONCILE_TOOL="$GITHUB_WORKSPACE/tools/reconcile_modern_server_fields.py"
           export KOS_ASSEMBLY_TOOL="$GITHUB_WORKSPACE/tools/assemble_reference_sources.py"
           cargo +1.99.1 build --locked -p m2-server --bin openm2-server
@@ -68,6 +76,7 @@ jobs:
           grep -F KOS_COMBINED_NATIVE_SERVER_INPUTS_PASS "$RUNNER_TEMP/evidence/corpus-tests.log"
           grep -F KOS_COMPLEMENTARY_SOURCES_NATIVE_PAIRED_PASS "$RUNNER_TEMP/evidence/corpus-tests.log"
           grep -F KOS_MULTI_ZIP_PAIRED_IMPORT_PASS "$RUNNER_TEMP/evidence/corpus-tests.log"
+          grep -F KOS_ACTUAL_SUITE_INDEX_NATIVE_RECONCILIATION_PASS "$RUNNER_TEMP/evidence/corpus-tests.log"
           grep -F KOS_MODERN_MOB_CATALOG_NATIVE_ASSET_PASS "$RUNNER_TEMP/evidence/corpus-tests.log"
           grep -F KOS_MODERN_ITEM_CATALOG_NATIVE_ASSET_PASS "$RUNNER_TEMP/evidence/corpus-tests.log"
           grep -F KOS_MODERN_CORPUS_LOSSLESS_VISUAL_INTAKE_PASS "$RUNNER_TEMP/evidence/corpus-tests.log"
