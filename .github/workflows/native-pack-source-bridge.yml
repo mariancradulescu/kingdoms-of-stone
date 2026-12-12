@@ -2,7 +2,7 @@ name: Native complementary pack source bridge
 on:
   pull_request:
     branches: [main]
-    paths: ['experiments/openm2/export_clear_pack_source.rs','experiments/openm2/verify_clear_pack_source_bridge.py','experiments/openm2/assemble_selected_pack.rs','tools/assemble_reference_sources.py','tools/stage_reference_zip.py','tests/test_stage_reference_zip.py','.github/workflows/native-pack-source-bridge.yml','experiments/openm2/prepare_common_source.py','experiments/openm2/adapt_*.py']
+    paths: ['experiments/openm2/export_clear_pack_source.rs','experiments/openm2/verify_clear_pack_source_bridge.py','experiments/openm2/assemble_selected_pack.rs','tools/assemble_reference_sources.py','tools/prepare_complementary_zips.py','tools/stage_reference_zip.py','tests/test_stage_reference_zip.py','.github/workflows/native-pack-source-bridge.yml','experiments/openm2/prepare_common_source.py','experiments/openm2/adapt_*.py']
   workflow_dispatch:
 permissions:
   contents: read
@@ -40,6 +40,7 @@ jobs:
           grep -F 'KOS_NATIVE_COMPLEMENTARY_PACK_BRIDGE_PASS sources=2 selected=4 conflicts=1' "$RUNNER_TEMP/evidence/bridge.log"
           grep -F 'KOS_COMPLEMENTARY_BGM_ASSEMBLY_PASS tracks=3 packed_override=1' "$RUNNER_TEMP/evidence/bridge.log"
           grep -F 'KOS_NATIVE_CLIENT_PACK_PRIORITY_PASS effective=3 shadowed=1' "$RUNNER_TEMP/evidence/bridge.log"
+          grep -F 'KOS_MULTI_ZIP_SOURCE_ASSEMBLY_PASS sources=2 files=4 tracks=2 conflicts=2' "$RUNNER_TEMP/evidence/bridge.log"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
