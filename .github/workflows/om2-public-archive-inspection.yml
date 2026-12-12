@@ -1,0 +1,25 @@
+name: Public OM2 client archive inspection
+on:
+  pull_request:
+    branches: [main]
+    paths: ['tools/inspect_om2_public_archive.py','.github/workflows/om2-public-archive-inspection.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Inspect public archive temporarily
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v 7z >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends 7zip
+          fi
+          timeout 540 python3 "$GITHUB_WORKSPACE/tools/inspect_om2_public_archive.py"
