@@ -98,6 +98,59 @@ def main(packer,exporter,assembler):
         assert (root/"a/BGM/M2BG.mp3").read_bytes()==b"first-track"
         assert (root/"b/BGM/m2bg.mp3").read_bytes()==b"chosen-track"
         print("KOS_COMPLEMENTARY_BGM_ASSEMBLY_PASS tracks=3 packed_override=1")
+        # Exercise the actual native mount-order parser, not a second
+        # implementation of the priority rules. Names are authored fixtures.
+        import zipfile
+        import hashlib
+        priority=root/"priority-client"
+        pack=priority/"pack"
+        pack.mkdir(parents=True)
+        for stem,items in (
+            ("a_base",{"shared.txt":b"base","base-only.txt":b"base-only"}),
+            ("z_patch",{"shared.txt":b"patch","patch-only.txt":b"patch-only"})):
+            rows=[]
+            for n,(name,payload) in enumerate(items.items()):
+                data=root/f"{stem}-{n}.dat"
+                data.write_bytes(payload)
+                rows.append({"name":name,"path":str(data),"bytes":len(payload)})
+            plan=root/f"{stem}.json"
+            plan.write_text(json.dumps(rows))
+            run(packer,plan,pack/stem)
+        plain=root/"without-index"
+        run(exporter,"--client",priority,plain)
+        assert (plain/"relative/shared.txt").read_bytes()==b"base"
+        index=b"PACK\r\n*\r\nz_patch\r\n*\r\na_base\r\n"
+        (pack/"Index").write_bytes(index)
+        direct=root/"direct-priority"
+        run(exporter,"--client",priority,direct)
+        archive=root/"priority.zip"
+        with zipfile.ZipFile(archive,"x") as z:
+            for p in pack.iterdir():
+                z.write(p,"Client/pack/"+p.name)
+        staged=root/"staged-priority"
+        stage_tool=Path(assembler).with_name("stage_reference_zip.py")
+        run(sys.executable,stage_tool,"--archive",archive,"--out",staged,
+            "--sha256",hashlib.sha256(archive.read_bytes()).hexdigest(),
+            "--provenance","authored priority fixture")
+        assert (staged/"client/pack/Index").read_bytes()==index
+        sm=json.loads((staged/"manifest.json").read_text())
+        assert sm["pack_index"]["sha256"]==hashlib.sha256(index).hexdigest()
+        assert len(sm["pack_files"])==4
+        recovered=root/"recovered-priority"
+        run(exporter,"--client",staged/"client",recovered)
+        for out in (direct,recovered):
+            assert (out/"relative/shared.txt").read_bytes()==b"patch"
+            assert (out/"relative/base-only.txt").read_bytes()==b"base-only"
+            assert (out/"relative/patch-only.txt").read_bytes()==b"patch-only"
+            report=json.loads((out/"pack-export.json").read_text())
+            assert report["mode"]=="client_native_vfs" and report["written"]==3 and report["skipped"]==0
+            assert len(report["shadowed"])==1
+            assert report["shadowed"][0]["used"]=="z_patch.eix"
+            assert report["shadowed"][0]["ignored"]=="a_base.eix"
+            assert next(r for r in report["entries"] if r["game_path"]=="shared.txt")["source_archive"]=="z_patch.eix"
+        assert (direct/"pack-export.json").read_bytes()==(recovered/"pack-export.json").read_bytes()
+        print("KOS_NATIVE_CLIENT_PACK_PRIORITY_PASS effective=3 shadowed=1")
+
 
 
 if __name__=="__main__":
