@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage unencrypted EIX/EPK pairs from an eligible local ZIP.
+"""Stage unencrypted EIX/EPK pairs and original locale.cfg from an eligible local ZIP.
 Never run a client executable or extract arbitrary ZIP paths.
 """
 import argparse
@@ -30,10 +30,14 @@ def stage(archive,out,expected_sha256,provenance,limit=12*1024**3):
         raise ValueError("source archive SHA-256 mismatch")
     with zipfile.ZipFile(archive) as z:
         roots={}
+        locales={}
         for m in z.infolist():
             if m.is_dir():
                 continue
             p=PurePosixPath(m.filename.replace("\\","/"))
+            if p.name.lower()=="locale.cfg":
+                locales.setdefault(str(p.parent).casefold(),[]).append(m)
+                continue
             if p.suffix.lower() not in (".eix",".epk") or p.parent.name.lower()!="pack":
                 continue
             if (p.is_absolute() or ".." in p.parts or ":" in str(p) or
@@ -49,12 +53,23 @@ def stage(archive,out,expected_sha256,provenance,limit=12*1024**3):
             root[name]=m
         if len(roots)!=1:
             raise ValueError("expected one unambiguous pack directory")
-        files=next(iter(roots.values()))
+        pack_root,files=next(iter(roots.items()))
+        locale_candidates=locales.get(str(PurePosixPath(pack_root).parent).casefold(),[])
+        if len(locale_candidates)>1:
+            raise ValueError("duplicate or case-conflicting locale.cfg")
+        locale=locale_candidates[0] if locale_candidates else None
+        if locale is not None:
+            p=PurePosixPath(locale.filename.replace("\\","/"))
+            kind=stat.S_IFMT(locale.external_attr>>16)
+            if (p.is_absolute() or ".." in p.parts or ":" in str(p) or
+                    kind not in (0,stat.S_IFREG) or locale.flag_bits&1 or
+                    not 0<locale.file_size<=4096):
+                raise ValueError("unsafe, encrypted or oversized locale.cfg")
         indexes={n[:-4] for n in files if n.endswith(".eix")}
         data={n[:-4] for n in files if n.endswith(".epk")}
         if not indexes or indexes!=data:
             raise ValueError("incomplete EIX/EPK pairs")
-        size=sum(m.file_size for m in files.values())
+        size=sum(m.file_size for m in files.values())+(locale.file_size if locale else 0)
         if size>limit:
             raise ValueError("uncompressed pack limit exceeded")
         with tempfile.TemporaryDirectory(prefix=".kos-pack-",dir=out.parent) as tmp:
@@ -66,12 +81,20 @@ def stage(archive,out,expected_sha256,provenance,limit=12*1024**3):
                     shutil.copyfileobj(source,target,1024*1024)
                 if (pack/name).stat().st_size!=m.file_size:
                     raise ValueError("member size mismatch")
+            if locale is not None:
+                with z.open(locale) as source, (work/"client/locale.cfg").open("xb") as target:
+                    shutil.copyfileobj(source,target,4096)
+                if (work/"client/locale.cfg").stat().st_size!=locale.file_size:
+                    raise ValueError("locale.cfg size mismatch")
             if digest(archive)!=expected_sha256:
                 raise ValueError("archive changed during staging")
             manifest=inventory(work/"client")
             write_json(work/"manifest.json",{"archive_sha256":expected_sha256,
                 "declared_provenance":provenance,"pairs":len(indexes),
-                "pack_files":manifest,"source_rights_verified":False,
+                "pack_files":[r for r in manifest if r["path"].startswith("pack/")],
+                "locale_cfg":next((r for r in manifest if r["path"]=="locale.cfg"),None),
+                "locale_cfg_original_member":locale.filename if locale else None,
+                "source_rights_verified":False,
                 "native_import_verified":False,"client_executables_extracted":False})
             if out.exists():
                 raise FileExistsError(out)
