@@ -1,0 +1,11 @@
+# Go refinement source intake
+
+PR85 exact head 01a93bee80fedeb7d3d2974bf4810306949fe338: Foundation 48942206125 and native complementary pack source bridge 48942206224 SUCCESS, native job 150529605146 records KOS_NATIVE_COMPLEMENTARY_PACK_BRIDGE_PASS sources=2 selected=4 conflicts=1. Merged fbf898e7c70e05ef3aab2a03897838c250d06a17. Authored byte fixtures only.
+
+Independent source: https://github.com/MikelCalvo/go-metin2-server/blob/bced45fd3b6118581a0b94113d487c78d1b5fe5d/internal/itemstore/store.go (MIT, copyright 2026 Mikel Calvo; README and clean-room policy checked). Its actual RefineInfo schema contains result_vnum, cost, probability, keep_on_fail, fail_result_vnum and materials. The current native OpenM2 importer does not populate upgrades.toml. The new converter reuses this source schema with the existing native upgrade system, without introducing an additional server. No source-specific probability values assumed.
+
+Only a representable subset can activate: native item and result IDs agree, same native set has identical cost and materials, all items activated by a set are qualified, material count fits four kinds, probability 1–100, exact downgrade predecessor or keep/destroy behavior agrees with explicitly selected smith policy. Zero-probability, mixed failure policies, a fifth material, and arbitrary failure-result IDs are refused, not rounded or silently mapped. Other template fields and scroll policies are not converted. Native loader checks actual material/stack limits and smith eligibility. Output is a new validated content directory with source and item hashes; original tables untouched. No gameplay or modern reference parity claim. New checks pending, no authentic third-party game data imported.
+
+Example with eligible local snapshot: python3 tools/convert_go_refinement.py --snapshot /local/templates.json --content /local/imported/content --out /local/qualified --server /local/openm2-server --smith <actual-eligible-npc> --mode destroyed --provenance '<actual source>'. The mode must agree with the source, not a default economic policy.
+
+Metin2AssetStudio: web index advertises MIT and particle tools, but connector retrieval of actual repository, license and package metadata returned 404. No code reused. No new complete client archive obtained this turn.

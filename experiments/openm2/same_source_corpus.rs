@@ -876,3 +876,65 @@ fn kos_native_extended_item_templates_roundtrip_and_guard() {
     assert!(m2_server::content::load_dir(&dir).is_ok());
     println!("KOS_NATIVE_EXTENDED_TEMPLATE_ROUNDTRIP_AND_GUARD_PASS");
 }
+
+
+#[test]
+fn kos_go_refinement_source_native_loader() {
+    let folder=Folder::new();
+    client(&folder);
+    let imported=import(&folder,&[]);
+    assert!(imported.status.success(),"{}",text(&imported.stderr));
+    // Upstream m2-content authored upgrade fixture identities and schema.
+    // These are test-only, not production item data.
+    let items=folder.0.join("content/items.toml");
+    let mut existing=std::fs::read_to_string(&items).unwrap();
+    existing.push_str(r#"
+[[item]]
+vnum = 2301
+name = "Pale Blade+0"
+kind = 1
+wear_flags = 16
+upgrade = 2302
+upgrade_set = 1
+
+[[item]]
+vnum = 2302
+name = "Pale Blade+1"
+kind = 1
+wear_flags = 16
+
+[[item]]
+vnum = 2311
+name = "Grey Grit"
+kind = 5
+flags = 4
+"#);
+    std::fs::write(&items,&existing).unwrap();
+    let source=folder.0.join("go-refine.json");
+    let input=serde_json::json!({"templates":[
+        {"vnum":2301,"refineable":true,"refine_info":{
+            "result_vnum":2302,"cost":300,"probability":90,
+            "materials":[{"vnum":2311,"count":2}]}},
+        {"vnum":2302},{"vnum":2311}]});
+    std::fs::write(&source,serde_json::to_vec(&input).unwrap()).unwrap();
+    let out=folder.0.join("qualified-refine");
+    let result=Command::new("python3").arg(std::env::var("KOS_GO_REFINE_TOOL").unwrap())
+        .arg("--snapshot").arg(&source).arg("--content").arg(folder.0.join("content"))
+        .arg("--out").arg(&out).arg("--server").arg(std::env::var("KOS_CORPUS_SERVER").unwrap())
+        .args(["--smith","1002","--mode","destroyed","--provenance","authored cross-schema fixture"])
+        .output().unwrap();
+    assert!(result.status.success(),"{}{}",text(&result.stdout),text(&result.stderr));
+    let report:serde_json::Value=serde_json::from_slice(
+        &std::fs::read(out.join("refine-source.json")).unwrap()).unwrap();
+    assert_eq!(report["native_content_accepted"],true);
+    assert_eq!(report["source_unchanged"],true);
+    assert_eq!(report["sets"],1);
+    assert_eq!(report["runtime_verified"],false);
+    let mut sources=read_content(&out.join("content"));
+    sources.insert("upgrades.toml",std::fs::read_to_string(out.join("content/upgrades.toml")).unwrap()).unwrap();
+    let content=parse(&sources).unwrap();
+    assert!(content.upgrades().smith(1002).is_some());
+    assert_eq!(content.upgrades().sets().count(),1);
+    assert_eq!(std::fs::read_to_string(&items).unwrap(),existing);
+    println!("KOS_GO_REFINEMENT_NATIVE_CONTENT_PASS");
+}
