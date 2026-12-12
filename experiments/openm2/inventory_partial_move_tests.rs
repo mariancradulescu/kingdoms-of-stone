@@ -1,0 +1,53 @@
+
+// Reuse the pinned upstream items.rs test harness and its authored content.
+#[test]
+fn kos_partial_inventory_move_and_reconnect() {
+    use m2_protocol::profile::openm2::{ClientMessage, MoveItem};
+    let mut h = harness();
+    let game = edited(&mut h, "alice", "Alice", |c| {
+        c.items = items(&[(0, RED_DROP, 150), (1, RED_DROP, 195),
+                          (2, IRON_BLADE, 1), (4, PEBBLE, 12)]);
+    });
+    enter(&mut h, game);
+    let send = |h: &mut Harness, game: ConnId, from: u16, to: u16, count: u8| {
+        h.send(game, ClientMessage::MoveItem(MoveItem {
+            from_window: 1, from_slot: from, to_window: 1, to_slot: to, count,
+        }));
+    };
+    let snapshot = |h: &Harness| {
+        let c = &h.store.characters.values().find(|(_, c)| c.name == "Alice").unwrap().1;
+        let mut rows = c.items.iter().map(|i| (i.slot, i.vnum, i.count)).collect::<Vec<_>>();
+        rows.sort_unstable();
+        rows
+    };
+    send(&mut h, game, 0, 3, 20); // split into empty cell
+    send(&mut h, game, 0, 1, 10); // capacity only 5
+    send(&mut h, game, 3, 0, 7); // merge only requested 7
+    send(&mut h, game, 3, 1, 4); // full target, no change
+    send(&mut h, game, 3, 6, 14); // exceeds 13 remaining
+    send(&mut h, game, 2, 8, 2); // exceeds nonstackable count
+    send(&mut h, game, 4, 94, 1); // partial move to worn slot refused
+    let before = h.sent.len();
+    send(&mut h, game, 4, 7, 5); // occupied by the blade footprint: refused
+    assert!(!h.sent[before..].iter().any(|(_, m)| matches!(m, ServerMessage::ItemSet(_))));
+    let before = h.sent.len();
+    send(&mut h, game, 4, 6, 5); // second item type
+    let changes = h.sent[before..].iter().filter_map(|(conn,m)| match m {
+        ServerMessage::ItemSet(i) if *conn == game => Some((i.slot,i.count)),
+        _ => None,
+    }).collect::<Vec<_>>();
+    assert_eq!(changes,vec![(4,7),(6,5)]);
+    send(&mut h, game, 6, 4, 0); // zero retains legacy full move
+    send(&mut h, game, 3, 3, 1); // same cell refused
+    h.close(game);
+    let expected = vec![(0, RED_DROP, 132), (1, RED_DROP, 200),
+                        (2, IRON_BLADE, 1), (3, RED_DROP, 13), (4, PEBBLE, 12)];
+    assert_eq!(snapshot(&h), expected);
+    let game = h.join("alice");
+    enter(&mut h, game);
+    send(&mut h, game, 3, 8, 0);
+    h.close(game);
+    assert_eq!(snapshot(&h), vec![(0, RED_DROP, 132), (1, RED_DROP, 200),
+                        (2, IRON_BLADE, 1), (4, PEBBLE, 12), (8, RED_DROP, 13)]);
+    println!("KOS_INVENTORY_PARTIAL_MOVE_RECONNECT_PASS");
+}
