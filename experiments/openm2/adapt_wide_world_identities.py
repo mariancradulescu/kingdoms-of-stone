@@ -177,3 +177,27 @@ fn kos_native_refuses_previous_world_protocol() {
     println!("KOS_NATIVE_WORLD_PROTOCOL_VERSION_GUARD_PASS");
 }
 """)
+
+# The wider runtime intentionally imports a previously rejected valid
+# monster (70000). Verify the actual extra row, and retain zero rejection.
+patch("crates/m2-cli/src/content.rs",
+      "entries with a number of 0 or above 65535 left out",
+      "entries with a number of 0 left out")
+p="crates/m2-cli/tests/content.rs"
+patch(p,"6 monsters (1 with a run speed), 2 items, 3 skills, 1 races",
+        "7 monsters (1 with a run speed), 2 items, 3 skills, 1 races")
+patch(p,"note: 2 entries with a number of 0 or above 65535 left out",
+        "note: 1 entries with a number of 0 left out")
+patch(p,"assert!(content.monster(70_000).is_none() && content.monster(1003).is_none());",
+        '''let wide = content.monster(70_000).expect("wide source monster preserved");
+    assert_eq!(wide.vnum, 70_000);
+    assert_eq!(wide.name, "Too Big");
+    assert!(content.monster(0).is_none() && content.monster(1003).is_none());''')
+patch(p,"assert_eq!(parse(&sources).unwrap().monsters().count(), 6);",
+        '''let loaded = parse(&sources).unwrap();
+    assert_eq!(loaded.monsters().count(), 7);
+    assert_eq!(loaded.monster(70_000).unwrap().vnum, 70_000);''')
+patch(p,'assert_eq!(json["conversion_losses"]["skipped_vnums"],2);',
+        '''assert_eq!(json["conversion_losses"]["skipped_vnums"],1);
+    assert_eq!(content.monster(70_000).unwrap().vnum,70_000);
+    assert!(content.monster(0).is_none());''')
