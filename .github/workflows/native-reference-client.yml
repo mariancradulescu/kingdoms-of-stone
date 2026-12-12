@@ -2,7 +2,7 @@ name: Existing full play client NativeActivity
 on:
   pull_request:
     branches: [main]
-    paths: ['.github/workflows/native-reference-client.yml','experiments/openm2/adapt_native_play.py','experiments/openm2/adapt_gamma_surface.py','experiments/openm2/adapt_lycan_assets.py','experiments/openm2/adapt_level_growth.py','experiments/openm2/adapt_server_content.py','experiments/openm2/adapt_regen_flags.py','experiments/openm2/prepare_common_source.py','experiments/openm2/export_native_runtime_assets.py','experiments/openm2/native_graphical_session.py','experiments/openm2/android_gameplay.py','experiments/openm2/export_fixture.py','tools/install_reference_content.py','tools/render_reference_map.py','tools/stage_reference_zip.py','experiments/textures/**','experiments/renderer_portability/**','research/v16/native-reference-client.md']
+    paths: ['.github/workflows/native-reference-client.yml','experiments/openm2/adapt_native_play.py','experiments/openm2/adapt_inventory_quantity_ui.py','experiments/openm2/adapt_gamma_surface.py','experiments/openm2/adapt_lycan_assets.py','experiments/openm2/adapt_level_growth.py','experiments/openm2/adapt_server_content.py','experiments/openm2/adapt_regen_flags.py','experiments/openm2/prepare_common_source.py','experiments/openm2/export_native_runtime_assets.py','experiments/openm2/native_graphical_session.py','experiments/openm2/android_gameplay.py','experiments/openm2/export_fixture.py','tools/install_reference_content.py','tools/render_reference_map.py','tools/stage_reference_zip.py','experiments/textures/**','experiments/renderer_portability/**','research/v16/native-reference-client.md']
   workflow_dispatch:
 permissions:
   contents: read
@@ -49,6 +49,8 @@ jobs:
           grep -F KOS_ZIP_RUNTIME_BYTE_PARITY_PASS "$dest/asset-export.log"
           grep -F KOS_ZIP_LOCALE_NATIVE_PARITY_PASS "$dest/asset-export.log"
           grep -F KOS_ZIP_BGM_NATIVE_DECODE_PARITY_PASS "$dest/asset-export.log"
+          cargo +1.99.1 test --locked -p m2-cli --bin openm2 inventory::tests -- --nocapture 2>&1 | tee "$dest/quantity-ui-tests.log"
+          grep -F KOS_NATIVE_QUANTITY_UI_PASS "$dest/quantity-ui-tests.log"
           cargo +1.99.1 test --locked -p m2-cli --test bot_transcript 2>&1 | tee "$dest/wire-tests.log"
           cargo +1.99.1 test --locked -p m2-cli --test own_server -- --skip play_draws_an_import_of_the_players_client 2>&1 | tee -a "$dest/wire-tests.log"
           cargo +1.99.1 build --locked -p m2-server -p m2-cli --bin openm2-server --bin openm2
