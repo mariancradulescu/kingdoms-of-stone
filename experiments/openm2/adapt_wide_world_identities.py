@@ -55,6 +55,13 @@ patch(p,"fn load_monster(source: &Source, vnum: u16)","fn load_monster(source: &
 patch(p,".find(|m| m.vnum == u32::from(vnum))",".find(|m| m.vnum == vnum)")
 for p in ("crates/m2-core/tests/scenarios.rs","crates/m2-cli/tests/bot_transcript.rs"):
     patch(p,"race: u16,","race: u32,")
+patch("crates/m2-cli/src/fight.rs",
+      '''                let class = world.me.as_ref().map_or(me.race, |m| m.class);
+                let grade = skill_of_motion(class, number)''',
+      '''                let class = world.me.as_ref().map(|m| m.class)
+                    .or_else(|| u16::try_from(me.race).ok());
+                let grade = class.and_then(|class| skill_of_motion(class, number))''')
+patch("crates/m2-cli/tests/play.rs","race: u16,","race: u32,")
 p="crates/m2-protocol/tests/openm2_vectors.rs"
 patch(p,"0x21, // frame length = 33\n        0x0F,","0x23, // frame length = 35\n        0x0F,")
 patch(p,"0xE9, 0x03, // race = 1001","0xE9, 0x03, 0x01, 0x00, // race = 66537")
