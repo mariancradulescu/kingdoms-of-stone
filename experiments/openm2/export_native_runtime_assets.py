@@ -22,11 +22,12 @@ fn kos_export_existing_runtime_assets() {
     let dir = Dir::new("kos-native-runtime");
     let client = kos_runtime_client(&dir);
     let out = std::env::var("KOS_NATIVE_ASSETS_OUT").unwrap();
-    let output = openm2(&["assets","import","--client",&client,"--out",&out]);
+    // Keep an independent direct import as an oracle, not the Android input.
+    let direct = format!("{out}-direct");
+    let output = openm2(&["assets","import","--client",&client,"--out",&direct]);
     assert!(output.status.success(), "{}{}", text(&output.stdout), text(&output.stderr));
-    let output = openm2(&["assets","check",&out]);
+    let output = openm2(&["assets","check",&direct]);
     assert!(output.status.success(), "{}{}", text(&output.stdout), text(&output.stderr));
-    assert!(Path::new(&out).join("assets.toml").is_file());
     // Exercise the new source-bound pipeline on the actual upstream authored
     // archive fixture, not the preconverted asset folder. Keep its explicit
     // fixture-only classification in every report and artifact.
@@ -44,6 +45,22 @@ fn kos_export_existing_runtime_assets() {
     assert!(staged_result.status.success(), "{}{}", text(&staged_result.stdout), text(&staged_result.stderr));
     assert!(text(&staged_result.stdout).contains("KOS_LOCAL_PACK_STAGED"));
     let staged_client = format!("{staged}/client");
+    // The exported runtime-assets directory is consumed by the Android
+    // package-and-entry job. Populate it solely from the staged ZIP input.
+    let output = openm2(&["assets","import","--client",&staged_client,"--out",&out]);
+    assert!(output.status.success(), "{}{}", text(&output.stdout), text(&output.stderr));
+    let output = openm2(&["assets","check",&out]);
+    assert!(output.status.success(), "{}{}", text(&output.stdout), text(&output.stderr));
+    assert!(Path::new(&out).join("assets.toml").is_file());
+    let equality = std::process::Command::new("python3")
+        .arg("-c")
+        .arg("import sys, hashlib; from pathlib import Path; inventory=lambda root: {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in root.rglob('*') if p.is_file()}; a=inventory(Path(sys.argv[1])); b=inventory(Path(sys.argv[2])); assert a and a==b, 'direct and ZIP-staged native assets differ'; print('KOS_ZIP_RUNTIME_BYTE_PARITY_PASS files='+str(len(b)))")
+        .arg(&direct).arg(&out)
+        .output().unwrap();
+    assert!(equality.status.success(), "{}{}", text(&equality.stdout), text(&equality.stderr));
+    assert!(text(&equality.stdout).contains("KOS_ZIP_RUNTIME_BYTE_PARITY_PASS"));
+    print!("{}", text(&equality.stdout));
+    std::fs::remove_dir_all(&direct).unwrap();
     let captured = std::process::Command::new("python3")
         .arg(render_tool).arg("--client").arg(&staged_client)
         .arg("--openm2").arg(env!("CARGO_BIN_EXE_openm2"))
