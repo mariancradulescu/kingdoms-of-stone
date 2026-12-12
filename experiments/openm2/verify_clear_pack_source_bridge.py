@@ -150,6 +150,71 @@ def main(packer,exporter,assembler):
             assert next(r for r in report["entries"] if r["game_path"]=="shared.txt")["source_archive"]=="z_patch.eix"
         assert (direct/"pack-export.json").read_bytes()==(recovered/"pack-export.json").read_bytes()
         print("KOS_NATIVE_CLIENT_PACK_PRIORITY_PASS effective=3 shadowed=1")
+        # Full multi-ZIP intake: no manual unpacking or hand-written mounts.
+        first_zip=root/"first-complement.zip"
+        with zipfile.ZipFile(first_zip,"x") as z:
+            for p in pack.iterdir():
+                z.write(p,"Client/pack/"+p.name)
+            z.writestr("Client/locale.cfg",b"10002 1252 en")
+            z.writestr("Client/BGM/m2bg.mp3",b"first audio fixture")
+        second_pack=root/"second-pack"
+        second_pack.mkdir()
+        rows=[]
+        for n,(name,payload) in enumerate({"shared.txt":b"second","new.txt":b"additional"}.items()):
+            p=root/f"second-{n}.dat"
+            p.write_bytes(payload)
+            rows.append({"name":name,"path":str(p),"bytes":len(payload)})
+        plan=root/"second-pack.json"
+        plan.write_text(json.dumps(rows))
+        run(packer,plan,second_pack/"additional")
+        second_zip=root/"second-complement.zip"
+        with zipfile.ZipFile(second_zip,"x") as z:
+            for p in second_pack.iterdir():
+                z.write(p,"pack/"+p.name)
+            z.writestr("BGM/M2BG.MP3",b"second audio fixture")
+            z.writestr("BGM/desert.mp3",b"additional audio fixture")
+        cfg={"schema":1,"locale_source":"first","sources":[
+            {"id":sid,"archive":p.name,"sha256":hashlib.sha256(p.read_bytes()).hexdigest(),
+             "version":"test-only","provenance":"authored ZIP fixture","permission":"test-only"}
+            for sid,p in (("first",first_zip),("second",second_zip))]}
+        cfg_path=root/"zip-plan.json"
+        cfg_path.write_text(json.dumps(cfg))
+        prepare_tool=Path(assembler).with_name("prepare_complementary_zips.py")
+        draft=root/"draft"
+        run(sys.executable,prepare_tool,"--plan",cfg_path,"--out",draft,"--exporter",exporter)
+        qualification=json.loads((draft/"qualification.json").read_text())
+        assert not qualification["selection_finalized"] and not qualification["rights_verified"]
+        assert [x["name"] for x in qualification["packed_conflicts"]]==["shared.txt"]
+        assert [x["name"] for x in qualification["music_conflicts"]]==["m2bg.mp3"]
+        assert qualification["sources"][0]["shadowed"]==1
+        assert (draft/"sources/first/relative/shared.txt").read_bytes()==b"patch"
+        assert (draft/"sources/first/locale.cfg").read_bytes()==b"10002 1252 en"
+        draft_manifest=draft/"assembly.json"
+        run(sys.executable,assembler,"--manifest",draft_manifest,"--out",root/"unresolved-draft","--packer",packer,ok=False)
+        assert not (root/"unresolved-draft").exists()
+        selection=json.loads(draft_manifest.read_text())
+        selection["choices"]={"shared.txt":"first"}
+        selection["music"]["choices"]={"m2bg.mp3":"second"}
+        chosen=draft/"chosen.json"
+        chosen.write_text(json.dumps(selection))
+        combined=root/"combined-zips"
+        run(sys.executable,assembler,"--manifest",chosen,"--out",combined,"--packer",packer)
+        r=json.loads((combined/"result.json").read_text())
+        assert r["complete"] and r["selected_files"]==4 and len(r["music_files"])==2
+        check=root/"combined-export"
+        run(exporter,"--client",combined/"client",check)
+        assert {p.name:p.read_bytes() for p in (check/"relative").iterdir()}=={
+            "shared.txt":b"patch","base-only.txt":b"base-only",
+            "patch-only.txt":b"patch-only","new.txt":b"additional"}
+        assert (combined/"client/BGM/m2bg.mp3").read_bytes()==b"second audio fixture"
+        assert (combined/"client/BGM/desert.mp3").read_bytes()==b"additional audio fixture"
+        assert (combined/"client/locale.cfg").read_bytes()==b"10002 1252 en"
+        cfg["sources"][1]["sha256"]="0"*64
+        cfg_path.write_text(json.dumps(cfg))
+        run(sys.executable,prepare_tool,"--plan",cfg_path,"--out",root/"bad-source","--exporter",exporter,ok=False)
+        assert not (root/"bad-source").exists()
+        print("KOS_MULTI_ZIP_SOURCE_ASSEMBLY_PASS sources=2 files=4 tracks=2 conflicts=2")
+
 
 
 
