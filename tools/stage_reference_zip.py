@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage unencrypted EIX/EPK pairs and original locale.cfg from an eligible local ZIP.
+"""Stage unencrypted EIX/EPK pairs and original locale.cfg and BGM MP3 files from an eligible local ZIP.
 Never run a client executable or extract arbitrary ZIP paths.
 """
 import argparse
@@ -31,10 +31,14 @@ def stage(archive,out,expected_sha256,provenance,limit=12*1024**3):
     with zipfile.ZipFile(archive) as z:
         roots={}
         locales={}
+        music={}
         for m in z.infolist():
             if m.is_dir():
                 continue
             p=PurePosixPath(m.filename.replace("\\","/"))
+            if p.parent.name.lower()=="bgm" and p.suffix.lower()==".mp3":
+                music.setdefault(str(p.parent.parent).casefold(),[]).append(m)
+                continue
             if p.name.lower()=="locale.cfg":
                 locales.setdefault(str(p.parent).casefold(),[]).append(m)
                 continue
@@ -65,11 +69,23 @@ def stage(archive,out,expected_sha256,provenance,limit=12*1024**3):
                     kind not in (0,stat.S_IFREG) or locale.flag_bits&1 or
                     not 0<locale.file_size<=4096):
                 raise ValueError("unsafe, encrypted or oversized locale.cfg")
+        tracks={}
+        for m in music.get(str(PurePosixPath(pack_root).parent).casefold(),[]):
+            p=PurePosixPath(m.filename.replace("\\","/"))
+            kind=stat.S_IFMT(m.external_attr>>16)
+            if p.is_absolute() or ".." in p.parts or ":" in str(p) or kind not in (0,stat.S_IFREG) or m.flag_bits&1:
+                raise ValueError("unsafe or encrypted BGM file")
+            if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*",p.name) or not 0<m.file_size<=64*1024**2:
+                raise ValueError("unsupported BGM name or size")
+            name=p.name.lower()
+            if name in tracks:
+                raise ValueError("duplicate or case-conflicting BGM file")
+            tracks[name]=m
         indexes={n[:-4] for n in files if n.endswith(".eix")}
         data={n[:-4] for n in files if n.endswith(".epk")}
         if not indexes or indexes!=data:
             raise ValueError("incomplete EIX/EPK pairs")
-        size=sum(m.file_size for m in files.values())+(locale.file_size if locale else 0)
+        size=sum(m.file_size for m in files.values())+(locale.file_size if locale else 0)+sum(m.file_size for m in tracks.values())
         if size>limit:
             raise ValueError("uncompressed pack limit exceeded")
         with tempfile.TemporaryDirectory(prefix=".kos-pack-",dir=out.parent) as tmp:
@@ -86,6 +102,14 @@ def stage(archive,out,expected_sha256,provenance,limit=12*1024**3):
                     shutil.copyfileobj(source,target,4096)
                 if (work/"client/locale.cfg").stat().st_size!=locale.file_size:
                     raise ValueError("locale.cfg size mismatch")
+            if tracks:
+                bgm=work/"client/BGM"
+                bgm.mkdir()
+                for name,m in sorted(tracks.items()):
+                    with z.open(m) as source, (bgm/name).open("xb") as target:
+                        shutil.copyfileobj(source,target,1024*1024)
+                    if (bgm/name).stat().st_size!=m.file_size:
+                        raise ValueError("BGM size mismatch")
             if digest(archive)!=expected_sha256:
                 raise ValueError("archive changed during staging")
             manifest=inventory(work/"client")
@@ -94,6 +118,7 @@ def stage(archive,out,expected_sha256,provenance,limit=12*1024**3):
                 "pack_files":[r for r in manifest if r["path"].startswith("pack/")],
                 "locale_cfg":next((r for r in manifest if r["path"]=="locale.cfg"),None),
                 "locale_cfg_original_member":locale.filename if locale else None,
+                "music_files":[{**r,"original_member":tracks[PurePosixPath(r["path"]).name].filename} for r in manifest if r["path"].startswith("BGM/")],
                 "source_rights_verified":False,
                 "native_import_verified":False,"client_executables_extracted":False})
             if out.exists():
