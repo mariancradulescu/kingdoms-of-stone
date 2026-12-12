@@ -18,8 +18,9 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):
         return None
 
-def inspect(url=URL,max_bytes=MAX_BYTES):
-    opener=urllib.request.build_opener(NoRedirect())
+def inspect(url=URL,opener=None,max_bytes=MAX_BYTES):
+    if opener is None:
+        opener=urllib.request.build_opener(NoRedirect())
     with tempfile.TemporaryDirectory(prefix="kos-public-client-") as tmp:
         path=Path(tmp)/"client.rar"
         with opener.open(urllib.request.Request(url,headers={"Accept-Encoding":"identity"}),timeout=45) as r:
