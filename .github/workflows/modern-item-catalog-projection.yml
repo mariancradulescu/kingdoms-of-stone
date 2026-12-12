@@ -1,0 +1,45 @@
+name: Modern native item catalog projection
+on:
+  pull_request:
+    branches: [main]
+    paths: ['tools/project_modern_item_catalog.py','tools/prepare_modern_proto.py','tools/reconcile_modern_server_fields.py','experiments/openm2/verify_modern_item_projection.py','experiments/openm2/read_native_server_catalog.rs','experiments/openm2/prepare_common_source.py','experiments/openm2/adapt_*.py','.github/workflows/modern-item-catalog-projection.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  projection:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_DEV_STRIP: symbols
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Validate modern projection with pinned native server catalog reader
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/openm2" "$RUNNER_TEMP/evidence"
+          cd "$RUNNER_TEMP/openm2"
+          git init -q
+          git remote add origin https://github.com/OpenM2-dev/openm2.git
+          git fetch --depth=1 origin 6f6e5710d56439c2212725105d856aef410d007b
+          git checkout --detach FETCH_HEAD
+          python3 "$GITHUB_WORKSPACE/experiments/openm2/prepare_common_source.py" "$PWD" "$GITHUB_WORKSPACE" "$RUNNER_TEMP/evidence/common-source.json"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config
+          rustup toolchain install 1.99.1 --profile minimal
+          mkdir -p crates/m2-cli/examples
+          cp "$GITHUB_WORKSPACE/experiments/openm2/read_native_server_catalog.rs" crates/m2-cli/examples/kos_read_server_catalog.rs
+          cargo +1.99.1 build --locked -p m2-cli --example kos_read_server_catalog
+          python3 "$GITHUB_WORKSPACE/experiments/openm2/verify_modern_item_projection.py" "$GITHUB_WORKSPACE/tools/project_modern_item_catalog.py" "$PWD/target/debug/examples/kos_read_server_catalog" | tee "$RUNNER_TEMP/evidence/projection.log"
+          grep -F 'KOS_MODERN_ITEM_NATIVE_PROJECTION_PASS source=3 projected=1 withheld=2' "$RUNNER_TEMP/evidence/projection.log"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: modern-item-projection-fixture-evidence
+          path: ${{ runner.temp }}/evidence/
+          retention-days: 7
+          if-no-files-found: warn
