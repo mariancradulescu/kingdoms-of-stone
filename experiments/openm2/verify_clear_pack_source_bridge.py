@@ -70,6 +70,35 @@ def main(packer,exporter,assembler):
         # Reject an existing destination before writing.
         run(exporter,root/"a-inputs/source.eix",root/"a",ok=False)
         print("KOS_NATIVE_COMPLEMENTARY_PACK_BRIDGE_PASS sources=2 selected=4 conflicts=1")
+        # Extend the same two-source native archive round trip with separate
+        # loose music. Byte fixtures only; not decoder or soundtrack tests.
+        for sid in ("a","b"):
+            (root/sid/"BGM").mkdir()
+        (root/"a/BGM/M2BG.mp3").write_bytes(b"first-track")
+        (root/"b/BGM/m2bg.mp3").write_bytes(b"chosen-track")
+        (root/"a/BGM/login_window.mp3").write_bytes(b"login-track")
+        (root/"b/BGM/desert.mp3").write_bytes(b"desert-track")
+        (root/"a/relative/bgm").mkdir()
+        (root/"a/relative/bgm/m2bg.mp3").write_bytes(b"packed-alternative")
+        manifest["schema"]=2
+        manifest["music"]={"mounts":[{"source":s,"directory":"BGM"} for s in ("a","b")],
+                           "choices":{"m2bg.mp3":"b"},"archive_overrides":[]}
+        path.write_text(json.dumps(manifest))
+        run(sys.executable,assembler,"--manifest",path,"--out",root/"unresolved-music","--packer",packer,ok=False)
+        assert not (root/"unresolved-music").exists()
+        manifest["music"]["archive_overrides"]=["m2bg.mp3"]
+        path.write_text(json.dumps(manifest))
+        music_out=root/"assembled-music"
+        run(sys.executable,assembler,"--manifest",path,"--out",music_out,"--packer",packer)
+        r=json.loads((music_out/"result.json").read_text())
+        assert r["complete"] and r["native_archive_readback"] and r["selected_files"]==5
+        assert len(r["music_files"])==3
+        assert {p.name:p.read_bytes() for p in (music_out/"client/BGM").iterdir()}=={
+            "m2bg.mp3":b"chosen-track","login_window.mp3":b"login-track","desert.mp3":b"desert-track"}
+        assert (root/"a/BGM/M2BG.mp3").read_bytes()==b"first-track"
+        assert (root/"b/BGM/m2bg.mp3").read_bytes()==b"chosen-track"
+        print("KOS_COMPLEMENTARY_BGM_ASSEMBLY_PASS tracks=3 packed_override=1")
+
 
 if __name__=="__main__":
     main(*sys.argv[1:])

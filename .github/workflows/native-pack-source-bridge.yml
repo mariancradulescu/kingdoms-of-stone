@@ -38,6 +38,7 @@ jobs:
           cargo +1.99.1 build --locked -p m2-cli --example kos_pack_selected --example kos_export_clear_pack
           python3 "$GITHUB_WORKSPACE/experiments/openm2/verify_clear_pack_source_bridge.py" "$PWD/target/debug/examples/kos_pack_selected" "$PWD/target/debug/examples/kos_export_clear_pack" "$GITHUB_WORKSPACE/tools/assemble_reference_sources.py" | tee "$RUNNER_TEMP/evidence/bridge.log"
           grep -F 'KOS_NATIVE_COMPLEMENTARY_PACK_BRIDGE_PASS sources=2 selected=4 conflicts=1' "$RUNNER_TEMP/evidence/bridge.log"
+          grep -F 'KOS_COMPLEMENTARY_BGM_ASSEMBLY_PASS tracks=3 packed_override=1' "$RUNNER_TEMP/evidence/bridge.log"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
