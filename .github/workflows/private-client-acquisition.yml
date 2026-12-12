@@ -1,0 +1,27 @@
+name: Private client acquisition inspection
+on:
+  pull_request:
+    branches: [main]
+    paths: ['tools/inspect_public_client_download.py','tests/test_public_client_inspection.py','.github/workflows/private-client-acquisition.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  parser-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests -p test_public_client_inspection.py -v
+  inspect-midnight:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Fetch ordinary public download and inspect archive directory
+        run: python3 tools/inspect_public_client_download.py
