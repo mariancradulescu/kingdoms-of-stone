@@ -43,6 +43,7 @@ patch(p,"pub look: u16,","pub look: u32,",2)
 p="crates/m2-core/src/session.rs"
 patch(p,"        race: u16,","        race: u32,")
 patch(p,"        look: u16,","        look: u32,")
+patch("crates/m2-core/src/session.rs","                race: class,","                race: u32::from(class),")
 p="crates/m2-cli/src/play.rs"
 patch(p,"    Monster(u16),","    Monster(u32),")
 # The already existing class/race branch proves the cast is exact.
