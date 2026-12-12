@@ -32,10 +32,14 @@ def stage(archive,out,expected_sha256,provenance,limit=12*1024**3):
         roots={}
         locales={}
         music={}
+        indexes_meta={}
         for m in z.infolist():
             if m.is_dir():
                 continue
             p=PurePosixPath(m.filename.replace("\\","/"))
+            if p.name.lower()=="index" and p.parent.name.lower()=="pack":
+                indexes_meta.setdefault(str(p.parent).casefold(),[]).append(m)
+                continue
             if p.parent.name.lower()=="bgm" and p.suffix.lower()==".mp3":
                 music.setdefault(str(p.parent.parent).casefold(),[]).append(m)
                 continue
@@ -58,6 +62,17 @@ def stage(archive,out,expected_sha256,provenance,limit=12*1024**3):
         if len(roots)!=1:
             raise ValueError("expected one unambiguous pack directory")
         pack_root,files=next(iter(roots.items()))
+        order_candidates=indexes_meta.get(pack_root.casefold(),[])
+        if len(order_candidates)>1:
+            raise ValueError("duplicate or case-conflicting pack Index")
+        order=order_candidates[0] if order_candidates else None
+        if order is not None:
+            p=PurePosixPath(order.filename.replace("\\","/"))
+            kind=stat.S_IFMT(order.external_attr>>16)
+            if (p.is_absolute() or ".." in p.parts or ":" in str(p) or
+                    kind not in (0,stat.S_IFREG) or order.flag_bits&1 or
+                    not 0<order.file_size<=64*1024):
+                raise ValueError("unsafe, encrypted or oversized pack Index")
         locale_candidates=locales.get(str(PurePosixPath(pack_root).parent).casefold(),[])
         if len(locale_candidates)>1:
             raise ValueError("duplicate or case-conflicting locale.cfg")
@@ -85,7 +100,7 @@ def stage(archive,out,expected_sha256,provenance,limit=12*1024**3):
         data={n[:-4] for n in files if n.endswith(".epk")}
         if not indexes or indexes!=data:
             raise ValueError("incomplete EIX/EPK pairs")
-        size=sum(m.file_size for m in files.values())+(locale.file_size if locale else 0)+sum(m.file_size for m in tracks.values())
+        size=sum(m.file_size for m in files.values())+(locale.file_size if locale else 0)+sum(m.file_size for m in tracks.values())+(order.file_size if order else 0)
         if size>limit:
             raise ValueError("uncompressed pack limit exceeded")
         with tempfile.TemporaryDirectory(prefix=".kos-pack-",dir=out.parent) as tmp:
@@ -97,6 +112,11 @@ def stage(archive,out,expected_sha256,provenance,limit=12*1024**3):
                     shutil.copyfileobj(source,target,1024*1024)
                 if (pack/name).stat().st_size!=m.file_size:
                     raise ValueError("member size mismatch")
+            if order is not None:
+                with z.open(order) as source, (pack/"Index").open("xb") as target:
+                    shutil.copyfileobj(source,target,64*1024)
+                if (pack/"Index").stat().st_size!=order.file_size:
+                    raise ValueError("pack Index size mismatch")
             if locale is not None:
                 with z.open(locale) as source, (work/"client/locale.cfg").open("xb") as target:
                     shutil.copyfileobj(source,target,4096)
@@ -115,7 +135,9 @@ def stage(archive,out,expected_sha256,provenance,limit=12*1024**3):
             manifest=inventory(work/"client")
             write_json(work/"manifest.json",{"archive_sha256":expected_sha256,
                 "declared_provenance":provenance,"pairs":len(indexes),
-                "pack_files":[r for r in manifest if r["path"].startswith("pack/")],
+                "pack_files":[r for r in manifest if r["path"].startswith("pack/") and r["path"]!="pack/Index"],
+                "pack_index":next((r for r in manifest if r["path"]=="pack/Index"),None),
+                "pack_index_original_member":order.filename if order else None,
                 "locale_cfg":next((r for r in manifest if r["path"]=="locale.cfg"),None),
                 "locale_cfg_original_member":locale.filename if locale else None,
                 "music_files":[{**r,"original_member":tracks[PurePosixPath(r["path"]).name].filename} for r in manifest if r["path"].startswith("BGM/")],
