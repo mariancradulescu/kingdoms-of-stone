@@ -196,3 +196,51 @@ patch(p,'            ids::DROP_YES | ids::DROP_NO => {','''            ids::SPLI
                 }
             }
             ids::DROP_YES | ids::DROP_NO => {''')
+
+
+p="crates/m2-cli/src/inventory.rs"
+patch(p,"    #[test]\n    fn the_windows_show_the_bag_page_the_worn_items_and_the_quickslots() {",'''    #[test]
+    fn kos_quantity_selector_emits_requested_move_and_cancels_stale() {
+        let (mut ui, mut inventory) = (ui(), inventory());
+        let mut world = world();
+        inventory.update(&mut ui, &world);
+        let choose = |inv: &mut Inventory, ui: &mut Ui, to: usize| {
+            assert!(inv.clicked(ui, ids::SPLIT_MODE));
+            assert_eq!(inv.on_event(&press(ids::INVENTORY_BAG, 7, PointerButton::Main)), None);
+            assert_eq!(inv.on_event(&release(ids::INVENTORY_BAG, to)), None);
+        };
+        choose(&mut inventory, &mut ui, 8);
+        inventory.update(&mut ui, &world);
+        assert!(ui.is_visible(ids::SPLIT));
+        assert_eq!(ui.text(ids::SPLIT_TEXT), Some("Move 1 / 5?"));
+        assert!(!inventory.clicked(&mut ui, ids::SPLIT_PLUS));
+        assert_eq!(inventory.answer_split(ids::SPLIT_MINUS), None);
+        assert_eq!(inventory.answer_split(ids::SPLIT_PLUS), None);
+        assert_eq!(inventory.answer_split(ids::SPLIT_PLUS), None);
+        inventory.update(&mut ui, &world);
+        assert_eq!(ui.text(ids::SPLIT_TEXT), Some("Move 3 / 5?"));
+        assert_eq!(inventory.answer_split(ids::SPLIT_OK), Some(Command::MoveItem {
+            from: (Window::Inventory, 7), to: (Window::Inventory, 8), count: 3,
+        }));
+        inventory.update(&mut ui, &world);
+        assert!(!ui.is_visible(ids::SPLIT));
+        choose(&mut inventory, &mut ui, 8);
+        world.items.get_mut(&(Window::Inventory, 7)).unwrap().count = 4;
+        inventory.update(&mut ui, &world);
+        assert_eq!(inventory.answer_split(ids::SPLIT_OK), None);
+        assert!(!ui.is_visible(ids::SPLIT));
+        choose(&mut inventory, &mut ui, 8);
+        for _ in 0..10 { inventory.answer_split(ids::SPLIT_PLUS); }
+        inventory.update(&mut ui, &world);
+        assert_eq!(ui.text(ids::SPLIT_TEXT), Some("Move 4 / 4?"));
+        assert_eq!(inventory.answer_split(ids::SPLIT_CANCEL), None);
+        choose(&mut inventory, &mut ui, 5); // lower cell of a tall sword
+        assert_eq!(inventory.answer_split(ids::SPLIT_OK), None);
+        choose(&mut inventory, &mut ui, 8);
+        assert!(inventory.cancel(&mut ui));
+        assert_eq!(inventory.answer_split(ids::SPLIT_OK), None);
+        println!("KOS_NATIVE_QUANTITY_UI_PASS");
+    }
+
+    #[test]
+    fn the_windows_show_the_bag_page_the_worn_items_and_the_quickslots() {''')
