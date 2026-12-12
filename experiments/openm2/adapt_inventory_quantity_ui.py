@@ -244,3 +244,68 @@ patch(p,"    #[test]\n    fn the_windows_show_the_bag_page_the_worn_items_and_th
 
     #[test]
     fn the_windows_show_the_bag_page_the_worn_items_and_the_quickslots() {''')
+
+
+# Snapshot the full observed item records, not just vnum/count: a same-count
+# replacement with different sockets or bonuses must not inherit the request.
+p="crates/m2-cli/src/inventory.rs"
+patch(p,"#[derive(Debug, Clone, Copy, PartialEq, Eq)]\nstruct Splitting {", "#[derive(Debug, Clone, PartialEq, Eq)]\nstruct Splitting {")
+patch(p,"    vnum: u32,\n    source_count: u8,\n    target_count: Option<u8>,\n    count: u8,", "    source: Item,\n    target: Option<Item>,\n    count: u8,")
+patch(p,"                let target_count = self.item_at(to).map(|other| other.count);\n                self.splitting = Some(Splitting {\n                    from, to, vnum: item.vnum, source_count: item.count,\n                    target_count, count: 1,\n                });",
+'''                let source = item.clone();
+                let target = self.item_at(to).cloned();
+                self.splitting = Some(Splitting {
+                    from, to, source, target, count: 1,
+                });''')
+patch(p,'''    fn split_valid(&self, asked: Splitting) -> bool {
+        self.item_at(asked.from).is_some_and(|i| i.vnum == asked.vnum && i.count == asked.source_count)
+            && self.covering(asked.to).is_none_or(|slot| slot == asked.to)
+            && match (self.item_at(asked.to), asked.target_count) {
+                (None, None) => true,
+                (Some(i), Some(count)) => i.vnum == asked.vnum && i.count == count,
+                _ => false,
+            }
+    }''',
+'''    fn split_valid(&self, asked: &Splitting) -> bool {
+        self.item_at(asked.from) == Some(&asked.source)
+            && self.covering(asked.to).is_none_or(|slot| slot == asked.to)
+            && self.item_at(asked.to) == asked.target.as_ref()
+    }''')
+patch(p,"        let asked = self.splitting?;\n        if !self.split_valid(asked)", "        let asked = self.splitting.as_ref()?.clone();\n        if !self.split_valid(&asked)")
+patch(p,"asked.count.saturating_add(1).min(asked.source_count)", "asked.count.saturating_add(1).min(asked.source.count)")
+patch(p,"self.splitting.is_some_and(|asked| !self.split_valid(asked))", "self.splitting.as_ref().is_some_and(|asked| !self.split_valid(asked))")
+patch(p,"        if let Some(asked) = self.splitting {", "        if let Some(asked) = &self.splitting {")
+patch(p,'format!("Move {} / {}?", asked.count, asked.source_count)', 'format!("Move {} / {}?", asked.count, asked.source.count)')
+# A split gesture is not an implicit sale or NPC refinement request.
+patch(p,"    pub fn put_back(&mut self) -> Option<u16> {\n        let held = self.held?;",
+'''    pub fn put_back(&mut self) -> Option<u16> {
+        if self.split_mode || self.splitting.is_some() {
+            self.split_mode = false;
+            self.splitting = None;
+            self.drop_held();
+            return None;
+        }
+        let held = self.held?;''')
+patch(p,'''        choose(&mut inventory, &mut ui, 8);
+        for _ in 0..10 { inventory.answer_split(ids::SPLIT_PLUS); }''',
+'''        choose(&mut inventory, &mut ui, 8);
+        world.items.get_mut(&(Window::Inventory, 7)).unwrap().sockets[0] = 123;
+        inventory.update(&mut ui, &world);
+        assert_eq!(inventory.answer_split(ids::SPLIT_OK), None);
+        assert!(!ui.is_visible(ids::SPLIT));
+        // A selected destination may also change without changing its count.
+        world.items.insert((Window::Inventory, 8), item(27001, 2));
+        inventory.update(&mut ui, &world);
+        choose(&mut inventory, &mut ui, 8);
+        world.items.get_mut(&(Window::Inventory, 8)).unwrap().sockets[0] = 321;
+        inventory.update(&mut ui, &world);
+        assert_eq!(inventory.answer_split(ids::SPLIT_OK), None);
+        assert!(!ui.is_visible(ids::SPLIT));
+        world.items.remove(&(Window::Inventory, 8));
+        inventory.update(&mut ui, &world);
+        assert!(inventory.clicked(&mut ui, ids::SPLIT_MODE));
+        assert_eq!(inventory.on_event(&press(ids::INVENTORY_BAG, 7, PointerButton::Main)), None);
+        assert_eq!(inventory.put_back(), None);
+        assert!(!inventory.holding());
+        choose(&mut inventory, &mut ui, 8);
+        for _ in 0..10 { inventory.answer_split(ids::SPLIT_PLUS); }''')
