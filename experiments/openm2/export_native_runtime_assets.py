@@ -32,8 +32,20 @@ fn kos_export_existing_runtime_assets() {
     // fixture-only classification in every report and artifact.
     let render_tool = std::env::var("KOS_REFERENCE_RENDER_TOOL").unwrap();
     let render_out = std::env::var("KOS_REFERENCE_RENDER_OUT").unwrap();
+    // Zip the existing authored archive fixture, then exercise the same
+    // safe staging route intended for an eligible locally acquired ZIP.
+    let stage_tool = std::env::var("KOS_REFERENCE_STAGE_TOOL").unwrap();
+    let staged = format!("{render_out}-staged");
+    let staged_result = std::process::Command::new("python3")
+        .arg("-c")
+        .arg("import sys, zipfile, hashlib, subprocess; from pathlib import Path; c=Path(sys.argv[1]); z=Path(sys.argv[2]+'.zip'); files=sorted(p for p in (c/'pack').iterdir() if p.is_file() and p.suffix.lower() in ('.eix','.epk')); assert files; a=zipfile.ZipFile(z,'x'); [a.write(p,'Client/pack/'+p.name) for p in files]; a.close(); h=hashlib.sha256(z.read_bytes()).hexdigest(); subprocess.run([sys.executable,sys.argv[3],'--archive',str(z),'--out',sys.argv[2],'--sha256',h,'--provenance','Pinned upstream authored fixture'],check=True)")
+        .arg(&client).arg(&staged).arg(stage_tool)
+        .output().unwrap();
+    assert!(staged_result.status.success(), "{}{}", text(&staged_result.stdout), text(&staged_result.stderr));
+    assert!(text(&staged_result.stdout).contains("KOS_LOCAL_PACK_STAGED"));
+    let staged_client = format!("{staged}/client");
     let captured = std::process::Command::new("python3")
-        .arg(render_tool).arg("--client").arg(&client)
+        .arg(render_tool).arg("--client").arg(&staged_client)
         .arg("--openm2").arg(env!("CARGO_BIN_EXE_openm2"))
         .arg("--out").arg(&render_out).arg("--map").arg("m")
         .args(["--source-kind","internal_fixture_only","--reference-version","upstream-test-only",
