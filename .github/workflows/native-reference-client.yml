@@ -46,6 +46,7 @@ jobs:
           cargo +1.99.1 test --locked -p m2-cli --test play kos_export_existing_runtime_assets -- --nocapture 2>&1 | tee "$dest/asset-export.log"
           grep -F KOS_EXISTING_NATIVE_RUNTIME_ASSET_EXPORT_PASS "$dest/asset-export.log"
           grep -F KOS_SOURCE_BOUND_NATIVE_FIXTURE_RENDER_PASS "$dest/asset-export.log"
+          grep -F KOS_ZIP_RUNTIME_BYTE_PARITY_PASS "$dest/asset-export.log"
           cargo +1.99.1 test --locked -p m2-cli --test bot_transcript 2>&1 | tee "$dest/wire-tests.log"
           cargo +1.99.1 test --locked -p m2-cli --test own_server -- --skip play_draws_an_import_of_the_players_client 2>&1 | tee -a "$dest/wire-tests.log"
           cargo +1.99.1 build --locked -p m2-server -p m2-cli --bin openm2-server --bin openm2
