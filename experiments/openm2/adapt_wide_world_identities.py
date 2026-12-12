@@ -197,7 +197,3 @@ patch(p,"assert_eq!(parse(&sources).unwrap().monsters().count(), 6);",
         '''let loaded = parse(&sources).unwrap();
     assert_eq!(loaded.monsters().count(), 7);
     assert_eq!(loaded.monster(70_000).unwrap().vnum, 70_000);''')
-patch(p,'assert_eq!(json["conversion_losses"]["skipped_vnums"],2);',
-        '''assert_eq!(json["conversion_losses"]["skipped_vnums"],1);
-    assert_eq!(content.monster(70_000).unwrap().vnum,70_000);
-    assert!(content.monster(0).is_none());''')
