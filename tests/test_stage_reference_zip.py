@@ -99,3 +99,29 @@ class LocalZipTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     stage(p,root/"out",digest(p),"test-only")
                 self.assertFalse((root/"out").exists())
+
+
+    def test_preserve_pack_index(self):
+        import json
+        with tempfile.TemporaryDirectory() as t:
+            root=Path(t)
+            raw=b"PACK\r\n*\r\na\r\n"
+            p=self.make(root,[("Client/pack/a.eix",b"a"),("Client/pack/a.epk",b"b"),
+                ("Client/PACK/INDEX",raw),("Other/pack/Index",b"unrelated")])
+            client=stage(p,root/"out",digest(p),"test-only")
+            self.assertEqual((client/"pack/Index").read_bytes(),raw)
+            m=json.loads((root/"out/manifest.json").read_text())
+            self.assertEqual(m["pack_index"]["sha256"],digest(client/"pack/Index"))
+            self.assertEqual(m["pack_index_original_member"],"Client/PACK/INDEX")
+            self.assertEqual(len(m["pack_files"]),2)
+
+    def test_reject_ambiguous_pack_index(self):
+        for entries in [[("Client/pack/Index",b"a"),("Client/PACK/INDEX",b"b")],
+                        [("Client/pack/Index",b"x"*65537)],
+                        [("Client/pack/Index",b"")]]:
+            with tempfile.TemporaryDirectory() as t:
+                root=Path(t)
+                p=self.make(root,[("Client/pack/a.eix",b"a"),("Client/pack/a.epk",b"b")]+entries)
+                with self.assertRaises(ValueError):
+                    stage(p,root/"out",digest(p),"test-only")
+                self.assertFalse((root/"out").exists())
