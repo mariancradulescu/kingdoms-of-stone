@@ -2,7 +2,7 @@ name: Metin2 same-source native client and server corpus audit
 on:
   pull_request:
     branches: [main]
-    paths: ['tools/prepare_reference_corpus.py','tools/convert_go_refinement.py','tests/test_go_refinement.py','tools/assemble_reference_sources.py','tests/test_assemble_reference_sources.py','experiments/openm2/assemble_selected_pack.rs','experiments/openm2/modern_mob.rs','experiments/openm2/modern_item.rs','experiments/openm2/export_modern_corpus.rs','experiments/openm2/read_native_server_catalog.rs','tools/reconcile_modern_server_fields.py','tools/prepare_modern_proto.py','experiments/openm2/adapt_modern_item_catalog.py','tools/convert_group_collections.py','tools/qualify_operator_content.py','tests/test_operator_content.py','tests/test_reference_corpus.py','experiments/openm2/same_source_corpus.rs','experiments/openm2/refinement_quickslot_tests.rs','.github/workflows/metin2-same-source-corpus.yml','experiments/openm2/adapt_*.py','experiments/openm2/prepare_common_source.py','experiments/textures/**']
+    paths: ['tools/prepare_reference_corpus.py','tools/convert_go_refinement.py','tests/test_go_refinement.py','tools/assemble_reference_sources.py','tools/prepare_complementary_zips.py','tools/stage_reference_zip.py','experiments/openm2/export_clear_pack_source.rs','tests/test_assemble_reference_sources.py','experiments/openm2/assemble_selected_pack.rs','experiments/openm2/modern_mob.rs','experiments/openm2/modern_item.rs','experiments/openm2/export_modern_corpus.rs','experiments/openm2/read_native_server_catalog.rs','tools/reconcile_modern_server_fields.py','tools/prepare_modern_proto.py','experiments/openm2/adapt_modern_item_catalog.py','tools/convert_group_collections.py','tools/qualify_operator_content.py','tests/test_operator_content.py','tests/test_reference_corpus.py','experiments/openm2/same_source_corpus.rs','experiments/openm2/refinement_quickslot_tests.rs','.github/workflows/metin2-same-source-corpus.yml','experiments/openm2/adapt_*.py','experiments/openm2/prepare_common_source.py','experiments/textures/**']
   workflow_dispatch:
 permissions:
   contents: read
@@ -35,6 +35,10 @@ jobs:
           cp "$GITHUB_WORKSPACE/experiments/openm2/assemble_selected_pack.rs" crates/m2-cli/examples/kos_pack_selected.rs
           cargo +1.99.1 build --locked -p m2-cli --example kos_pack_selected
           export KOS_NATIVE_PACKER="$PWD/target/debug/examples/kos_pack_selected"
+          cp "$GITHUB_WORKSPACE/experiments/openm2/export_clear_pack_source.rs" crates/m2-cli/examples/kos_export_clear_pack.rs
+          cargo +1.99.1 build --locked -p m2-cli --example kos_export_clear_pack
+          export KOS_CLEAR_PACK_EXPORTER="$PWD/target/debug/examples/kos_export_clear_pack"
+          export KOS_MULTI_ZIP_TOOL="$GITHUB_WORKSPACE/tools/prepare_complementary_zips.py"
           cp "$GITHUB_WORKSPACE/experiments/openm2/export_modern_corpus.rs" crates/m2-cli/examples/kos_export_modern_corpus.rs
           cargo +1.99.1 build --locked -p m2-cli --example kos_export_modern_corpus
           export KOS_MODERN_EXPORTER="$PWD/target/debug/examples/kos_export_modern_corpus"
@@ -63,6 +67,7 @@ jobs:
           grep -F KOS_SERVER_MAP_SPAWN_NATIVE_READBACK_PASS "$RUNNER_TEMP/evidence/corpus-tests.log"
           grep -F KOS_COMBINED_NATIVE_SERVER_INPUTS_PASS "$RUNNER_TEMP/evidence/corpus-tests.log"
           grep -F KOS_COMPLEMENTARY_SOURCES_NATIVE_PAIRED_PASS "$RUNNER_TEMP/evidence/corpus-tests.log"
+          grep -F KOS_MULTI_ZIP_PAIRED_IMPORT_PASS "$RUNNER_TEMP/evidence/corpus-tests.log"
           grep -F KOS_MODERN_MOB_CATALOG_NATIVE_ASSET_PASS "$RUNNER_TEMP/evidence/corpus-tests.log"
           grep -F KOS_MODERN_ITEM_CATALOG_NATIVE_ASSET_PASS "$RUNNER_TEMP/evidence/corpus-tests.log"
           grep -F KOS_MODERN_CORPUS_LOSSLESS_VISUAL_INTAKE_PASS "$RUNNER_TEMP/evidence/corpus-tests.log"
