@@ -31,7 +31,7 @@ jobs:
           dest="$RUNNER_TEMP/host-bundle"
           python3 "$GITHUB_WORKSPACE/experiments/openm2/prepare_common_source.py" "$PWD" "$GITHUB_WORKSPACE" "$dest/common-source.json"
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config libvulkan1 mesa-vulkan-drivers libegl1 libgl1 libgl1-mesa-dri xvfb xauth
+          sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config libvulkan1 mesa-vulkan-drivers libegl1 libgl1 libgl1-mesa-dri xvfb xauth ffmpeg
           rustup toolchain install 1.99.1 --profile minimal
           cargo +1.99.1 test --locked -p m2-render gamma_surface_respects_downlevel_capabilities -- --nocapture | tee "$dest/surface-tests.log"
           grep -F KOS_GAMMA_SURFACE_CAPABILITY_PASS "$dest/surface-tests.log"
@@ -48,6 +48,7 @@ jobs:
           grep -F KOS_SOURCE_BOUND_NATIVE_FIXTURE_RENDER_PASS "$dest/asset-export.log"
           grep -F KOS_ZIP_RUNTIME_BYTE_PARITY_PASS "$dest/asset-export.log"
           grep -F KOS_ZIP_LOCALE_NATIVE_PARITY_PASS "$dest/asset-export.log"
+          grep -F KOS_ZIP_BGM_NATIVE_DECODE_PARITY_PASS "$dest/asset-export.log"
           cargo +1.99.1 test --locked -p m2-cli --test bot_transcript 2>&1 | tee "$dest/wire-tests.log"
           cargo +1.99.1 test --locked -p m2-cli --test own_server -- --skip play_draws_an_import_of_the_players_client 2>&1 | tee -a "$dest/wire-tests.log"
           cargo +1.99.1 build --locked -p m2-server -p m2-cli --bin openm2-server --bin openm2
