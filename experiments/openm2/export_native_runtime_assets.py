@@ -27,6 +27,24 @@ fn kos_export_existing_runtime_assets() {
     let output = openm2(&["assets","check",&out]);
     assert!(output.status.success(), "{}{}", text(&output.stdout), text(&output.stderr));
     assert!(Path::new(&out).join("assets.toml").is_file());
+    // Exercise the new source-bound pipeline on the actual upstream authored
+    // archive fixture, not the preconverted asset folder. Keep its explicit
+    // fixture-only classification in every report and artifact.
+    let render_tool = std::env::var("KOS_REFERENCE_RENDER_TOOL").unwrap();
+    let render_out = std::env::var("KOS_REFERENCE_RENDER_OUT").unwrap();
+    let captured = std::process::Command::new("python3")
+        .arg(render_tool).arg("--client").arg(&client)
+        .arg("--openm2").arg(env!("CARGO_BIN_EXE_openm2"))
+        .arg("--out").arg(&render_out).arg("--map").arg("m")
+        .args(["--source-kind","internal_fixture_only","--reference-version","upstream-test-only",
+               "--provenance","Pinned OpenM2 authored archive fixture",
+               "--size","640x360","--software"])
+        .output().unwrap();
+    assert!(captured.status.success(), "{}{}", text(&captured.stdout), text(&captured.stderr));
+    assert!(text(&captured.stdout).contains("KOS_NATIVE_SOURCE_BOUND_MAP_RENDER_PASS internal_fixture_only"));
+    assert!(Path::new(&render_out).join("frame.png").is_file());
+    println!("KOS_SOURCE_BOUND_NATIVE_FIXTURE_RENDER_PASS");
+
     println!("KOS_EXISTING_NATIVE_RUNTIME_ASSET_EXPORT_PASS");
 }
 ''')
