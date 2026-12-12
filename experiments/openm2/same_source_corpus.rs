@@ -1038,3 +1038,40 @@ fn kos_multiple_zip_sources_feed_both_native_importers() {
     assert!(equality.status.success(),"{}{}",text(&equality.stdout),text(&equality.stderr));
     println!("KOS_MULTI_ZIP_PAIRED_IMPORT_PASS sources=2 files={} assets={}",vfs.files().count(),text(&equality.stdout).trim());
 }
+
+
+#[test]
+fn kos_actual_server_suite_item_index_reconciliation() {
+    // The external index is a real pinned Server Suite tooling file.
+    // The native comparison side remains the existing upstream test corpus.
+    let folder=Folder::new();
+    client(&folder);
+    let imported=import(&folder,&[]);
+    assert!(imported.status.success(),"{}",text(&imported.stderr));
+    let out=folder.0.join("suite-index");
+    let result=Command::new("python3").arg(std::env::var("KOS_SUITE_INDEX_TOOL").unwrap())
+        .arg("--index").arg(std::env::var("KOS_SUITE_INDEX").unwrap())
+        .arg("--out").arg(&out)
+        .arg("--source-revision").arg("ba8c0a99f7ad3a668c167f7c7618b5aff81f2bd7")
+        .arg("--provenance").arg("Server Suite authored tooling index; rights to underlying game data not inferred")
+        .arg("--content").arg(folder.0.join("content"))
+        .arg("--reader").arg(std::env::var("KOS_SERVER_CATALOG_READER").unwrap())
+        .output().unwrap();
+    assert!(result.status.success(),"{}{}",text(&result.stdout),text(&result.stderr));
+    let report:serde_json::Value=serde_json::from_slice(&std::fs::read(out.join("coverage.json")).unwrap()).unwrap();
+    assert_eq!(report["reference_count"],9867);
+    assert_eq!(report["categories"].as_object().unwrap().len(),16);
+    assert_eq!(report["categories"]["weapon"],1852);
+    assert_eq!(report["categories"]["armor"],3461);
+    assert_eq!(report["native_catalog_compared"],true);
+    assert_eq!(report["templates_modified"],false);
+    assert_eq!(report["semantic_equivalence_verified"],false);
+    assert_eq!(report["runtime_verified"],false);
+    let matched=report["matched_count"].as_u64().unwrap() as usize;
+    let native=report["native_count"].as_u64().unwrap() as usize;
+    assert_eq!(report["reference_only"].as_array().unwrap().len()+matched,9867);
+    assert_eq!(report["native_only"].as_array().unwrap().len()+matched,native);
+    assert_eq!(report["matched"].as_array().unwrap().len(),matched);
+    assert!(matched>0);
+    println!("KOS_ACTUAL_SUITE_INDEX_NATIVE_RECONCILIATION_PASS reference=9867 categories=16 matched={matched}");
+}
