@@ -110,4 +110,48 @@ fn kos_export_existing_runtime_assets_locale_zip() {
     println!("KOS_ZIP_LOCALE_NATIVE_PARITY_PASS files={}",text(&equality.stdout).trim());
 }
 
+
+#[test]
+fn kos_export_existing_runtime_assets_bgm_zip() {
+    // Test-only generated audio, never game soundtrack or product content.
+    let dir=Dir::new("kos-native-bgm-zip");
+    let client=kos_runtime_client(&dir);
+    let source=Path::new(&client);
+    let root=source.parent().unwrap();
+    let bgm=source.join("BGM");
+    std::fs::create_dir(&bgm).unwrap();
+    for (name,frequency) in [("login_window.mp3",440),("characterselect.mp3",550),("M2BG.MP3",660)] {
+        let signal=format!("sine=frequency={frequency}:sample_rate=44100:duration=1");
+        let run=std::process::Command::new("ffmpeg").args(["-nostdin","-v","error","-f","lavfi","-i",&signal,"-c:a","libmp3lame","-f","mp3"])
+            .arg(bgm.join(name)).output().unwrap();
+        assert!(run.status.success(),"{}",text(&run.stderr));
+    }
+    let staged=root.join("staged-bgm");
+    let result=std::process::Command::new("python3").arg("-c")
+        .arg("import sys, zipfile, hashlib, subprocess; from pathlib import Path; c=Path(sys.argv[1]); z=Path(sys.argv[2]+'.zip'); files=sorted(p for p in (c/'pack').iterdir() if p.is_file() and p.suffix.lower() in ('.eix','.epk')); assert files; a=zipfile.ZipFile(z,'x'); [a.write(p,'Client/pack/'+p.name) for p in files]; [a.write(p,'Client/BGM/'+p.name) for p in sorted((c/'BGM').iterdir())]; a.close(); h=hashlib.sha256(z.read_bytes()).hexdigest(); subprocess.run([sys.executable,sys.argv[3],'--archive',str(z),'--out',sys.argv[2],'--sha256',h,'--provenance','Test-only generated MP3 decoder fixture'],check=True)")
+        .arg(&client).arg(&staged).arg(std::env::var("KOS_REFERENCE_STAGE_TOOL").unwrap())
+        .output().unwrap();
+    assert!(result.status.success(),"{}{}",text(&result.stdout),text(&result.stderr));
+    let sc=staged.join("client");
+    let direct=root.join("direct-bgm-assets");
+    let from_zip=root.join("staged-bgm-assets");
+    for (input,output) in [(source,&direct),(sc.as_path(),&from_zip)] {
+        let run=openm2(&["assets","import","--client",input.to_str().unwrap(),"--out",output.to_str().unwrap()]);
+        assert!(run.status.success(),"{}{}",text(&run.stdout),text(&run.stderr));
+        let check=openm2(&["assets","check",output.to_str().unwrap()]);
+        assert!(check.status.success(),"{}{}",text(&check.stdout),text(&check.stderr));
+    }
+    for (name,original) in [("login_window.mp3","login_window.mp3"),("characterselect.mp3","characterselect.mp3"),("m2bg.mp3","M2BG.MP3")] {
+        let bytes=std::fs::read(bgm.join(original)).unwrap();
+        assert_eq!(std::fs::read(sc.join("BGM").join(name)).unwrap(),bytes);
+        assert_eq!(std::fs::read(direct.join("bgm").join(name)).unwrap(),bytes);
+        assert_eq!(std::fs::read(from_zip.join("bgm").join(name)).unwrap(),bytes);
+    }
+    let manifest=std::fs::read_to_string(from_zip.join("assets.toml")).unwrap();
+    for name in ["login_window.mp3","characterselect.mp3","m2bg.mp3"] {
+        assert!(manifest.contains(name));
+    }
+    println!("KOS_ZIP_BGM_NATIVE_DECODE_PARITY_PASS tracks=3");
+}
+
 ''')
