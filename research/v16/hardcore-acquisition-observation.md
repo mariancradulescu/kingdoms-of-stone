@@ -1,0 +1,7 @@
+# Hardcore acquisition observation — 12 December 2026
+
+Initial PR98 head 494b8b83bc2a4304a50e5c13a4799b3cd1ae399a: Foundation 48988340785 and Armonia syntax 48988340756 SUCCESS. Actual public transfer 48988340776 FAILURE, job 150676901913: temporary storage check passed, ordinary HTTPS GET returned HTTP 403 before archive bytes. No archive, hash or member listing obtained. Do not equate this with universal availability. No bypass or automatic repeat. Retain inspection for authorized manual observation. Shared inspector reconciled with merged PR97 (5a33baf01030854b6379ff38389a8f39b1a862b8), including explicit max_bytes keyword. Final validation pending.
+
+New OWNER section 14 explicitly allows a superior game retaining Metin2 identity, and a similar private base; prior exact-version constraints do not block candidate evaluation. No new authentic assets acquired. No spending, publication of third-party payloads, or runtime activation.
+
+Other public leads reviewed: Metin2 Singleplayer at https://metin2sp.pl/en/ advertises 2.43.0 server update on November 14, but requires full package from Discord; its GitHub updates are not first installation. OpenMT2 building documentation https://open-mt2.github.io/docs/client/building/ separates code from asset sources, including authenticated asset repository options; that is not evidence that the assets are freely reusable. Do not use forum-unpacked official client downloads without established authorization. Continue with source-specific licensing and technical evidence.
