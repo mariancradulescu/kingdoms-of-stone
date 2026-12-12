@@ -41,8 +41,8 @@ class DownloadLink(HTMLParser):
         if tag=="a" and a.get("id")=="downloadButton" and a.get("href"):
             self.links.append(a["href"])
 
-def get_link(opener):
-    with opener.open(PAGE,timeout=30) as r:
+def get_link(opener,page=PAGE,filename="Midnight.zip"):
+    with opener.open(page,timeout=30) as r:
         if not allowed(r.geturl()):
             raise ValueError("unexpected source page")
         raw=r.read(2*1024*1024+1)
@@ -54,7 +54,7 @@ def get_link(opener):
     if len(links)!=1:
         raise ValueError("no unique normal public download button")
     url=links.pop()
-    if not allowed(url) or not urllib.parse.urlsplit(url).path.lower().endswith("/midnight.zip"):
+    if not allowed(url) or not urllib.parse.urlsplit(url).path.lower().endswith("/"+filename.lower()):
         raise ValueError("unexpected download target")
     return url
 
