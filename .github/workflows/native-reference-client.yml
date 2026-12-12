@@ -2,7 +2,7 @@ name: Existing full play client NativeActivity
 on:
   pull_request:
     branches: [main]
-    paths: ['.github/workflows/native-reference-client.yml','experiments/openm2/adapt_native_play.py','experiments/openm2/adapt_gamma_surface.py','experiments/openm2/adapt_lycan_assets.py','experiments/openm2/adapt_level_growth.py','experiments/openm2/adapt_server_content.py','experiments/openm2/adapt_regen_flags.py','experiments/openm2/prepare_common_source.py','experiments/openm2/export_native_runtime_assets.py','experiments/openm2/native_graphical_session.py','experiments/openm2/android_gameplay.py','experiments/openm2/export_fixture.py','tools/install_reference_content.py','tools/render_reference_map.py','experiments/textures/**','experiments/renderer_portability/**','research/v16/native-reference-client.md']
+    paths: ['.github/workflows/native-reference-client.yml','experiments/openm2/adapt_native_play.py','experiments/openm2/adapt_gamma_surface.py','experiments/openm2/adapt_lycan_assets.py','experiments/openm2/adapt_level_growth.py','experiments/openm2/adapt_server_content.py','experiments/openm2/adapt_regen_flags.py','experiments/openm2/prepare_common_source.py','experiments/openm2/export_native_runtime_assets.py','experiments/openm2/native_graphical_session.py','experiments/openm2/android_gameplay.py','experiments/openm2/export_fixture.py','tools/install_reference_content.py','tools/render_reference_map.py','tools/stage_reference_zip.py','experiments/textures/**','experiments/renderer_portability/**','research/v16/native-reference-client.md']
   workflow_dispatch:
 permissions:
   contents: read
@@ -41,6 +41,7 @@ jobs:
           python3 "$GITHUB_WORKSPACE/experiments/openm2/export_native_runtime_assets.py" "$PWD"
           export KOS_NATIVE_ASSETS_OUT="$dest/runtime-assets"
           export KOS_REFERENCE_RENDER_TOOL="$GITHUB_WORKSPACE/tools/render_reference_map.py"
+          export KOS_REFERENCE_STAGE_TOOL="$GITHUB_WORKSPACE/tools/stage_reference_zip.py"
           export KOS_REFERENCE_RENDER_OUT="$dest/INTERNAL_FIXTURE_ONLY-map-render"
           cargo +1.99.1 test --locked -p m2-cli --test play kos_export_existing_runtime_assets -- --nocapture 2>&1 | tee "$dest/asset-export.log"
           grep -F KOS_EXISTING_NATIVE_RUNTIME_ASSET_EXPORT_PASS "$dest/asset-export.log"
