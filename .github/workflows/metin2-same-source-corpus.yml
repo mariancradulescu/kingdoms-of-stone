@@ -66,6 +66,7 @@ jobs:
           cat "$GITHUB_WORKSPACE/experiments/openm2/inventory_partial_move_tests.rs" >> crates/m2-server-core/tests/items.rs
           cargo +1.99.1 test --locked -p m2-server-core --test items -- --nocapture 2>&1 | tee "$RUNNER_TEMP/evidence/inventory-gameplay.log"
           grep -F KOS_INVENTORY_PARTIAL_MOVE_RECONNECT_PASS "$RUNNER_TEMP/evidence/inventory-gameplay.log"
+          grep -F KOS_INVENTORY_QUICKSLOT_FOLLOW_PASS "$RUNNER_TEMP/evidence/inventory-gameplay.log"
           cargo +1.99.1 test --locked -p m2-server-core --test upgrades -- --nocapture 2>&1 | tee "$RUNNER_TEMP/evidence/refinement-gameplay.log"
           grep -F KOS_REFINEMENT_QUICKSLOT_RECONNECT_PASS "$RUNNER_TEMP/evidence/refinement-gameplay.log"
           grep -F KOS_REFINEMENT_QUICKSLOT_PARTIAL_AND_REFUSAL_PASS "$RUNNER_TEMP/evidence/refinement-gameplay.log"
