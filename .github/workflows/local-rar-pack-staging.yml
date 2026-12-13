@@ -1,0 +1,24 @@
+name: Local RAR pack staging
+on:
+  pull_request:
+    branches: [main]
+    paths: ['tools/rar_pack_reader.py','tools/stage_reference_zip.py','tools/requirements-rar.txt','tests/test_stage_reference_rar.py','tests/test_stage_reference_zip.py','.github/workflows/local-rar-pack-staging.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  stage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Validate RAR and ZIP staging
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/rar-venv"
+          "$RUNNER_TEMP/rar-venv/bin/python" -m pip install --only-binary=:all: --require-hashes -r tools/requirements-rar.txt
+          "$RUNNER_TEMP/rar-venv/bin/python" -m unittest discover -s tests -p 'test_stage_reference_*.py' -v 2>&1 | tee "$RUNNER_TEMP/rar-stage.log"
+          grep -F 'KOS_RAR_LOCAL_STAGE_BYTE_PARITY_PASS files=5' "$RUNNER_TEMP/rar-stage.log"
