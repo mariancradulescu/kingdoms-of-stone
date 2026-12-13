@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from importlib.metadata import version
 from pathlib import PurePosixPath
 import re
+import shutil
+import subprocess
 import stat
 import zipfile
 import zlib
@@ -98,11 +100,34 @@ class RarPack:
             stat.S_IFMT(member.external_attr>>16)!=stat.S_IFREG or
             member.flag_bits or member.native.CRC is None):
             raise ValueError("unqualified RAR member path, type or CRC")
-        with self.archive.open(member.native) as source:
-            reader=BoundedMember(source,member.file_size,member.native.CRC)
-            yield reader
-            if reader.read(1):
-                raise ValueError("RAR member not fully consumed")
+        if member.native.compress_type == 0x30:
+            with self.archive.open(member.native) as source:
+                reader=BoundedMember(source,member.file_size,member.native.CRC)
+                yield reader
+                if reader.read(1):
+                    raise ValueError("RAR member not fully consumed")
+            return
+        # Explicit stdout-only decoder, no automatic backend selection or
+        # extracting to archive-chosen paths. The original source is hashed
+        # by the outer stager; each selected payload is CRC/size checked.
+        tool=shutil.which("unrar")
+        if tool is None:
+            raise RuntimeError("compressed RAR requires an installed unrar decoder")
+        with subprocess.Popen([tool,"p","-inul","-p-","-idq","-c-","--",
+                               str(self.archive.filename),member.filename],
+                              stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL) as process:
+            try:
+                reader=BoundedMember(process.stdout,member.file_size,member.native.CRC)
+                yield reader
+                if reader.read(1):
+                    raise ValueError("RAR member not fully consumed")
+                if process.wait(timeout=30)!=0:
+                    raise ValueError("compressed RAR decoder rejected member")
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait()
 
 def open_archive(path):
     if archive_format(path)=="rar":
