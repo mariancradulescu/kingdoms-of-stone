@@ -42,6 +42,7 @@ def prepare(root, project, dest):
         ("experiments/openm2/adapt_wide_world_identities.py", []),
         ("experiments/openm2/adapt_refinement_quickslots.py", []),
         ("experiments/openm2/adapt_inventory_partial_move.py", []),
+        ("experiments/openm2/adapt_inventory_quantity_ui.py", []),
         ("experiments/openm2/adapt_gamma_surface.py", []),
     ]
     for script, extra in adapters:
