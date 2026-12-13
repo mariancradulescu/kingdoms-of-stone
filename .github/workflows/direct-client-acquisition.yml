@@ -1,0 +1,41 @@
+name: Direct public client acquisition observation
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/direct-client-acquisition.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  acquisition:
+    strategy:
+      fail-fast: false
+      matrix:
+        source: [hyperion2, remastered]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: One ordinary operator-listed archive request; retain aggregate evidence only
+        env:
+          SOURCE: ${{ matrix.source }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(df --output=avail -B1 "$RUNNER_TEMP" | tail -1)" -ge 10737418240
+          if ! command -v 7z >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends 7zip
+          fi
+          TMPDIR="$RUNNER_TEMP" timeout 1500 python3 - <<'PY'
+          import os
+          from tools.inspect_armonia_public_archive import inspect
+          sources={
+              "hyperion2":dict(url="https://hyperion2.ro/Hyperion2_New_Official.rar",kind="rar"),
+              "remastered":dict(url="https://m2remastered.com/dl/Metin2_Remastered_v2.0.zip?v=20261202b",kind="zip",expected_md5="6e48b71cc1118cb89026acc5d4bc5aff"),
+          }
+          print("KOS_DIRECT_ACQUISITION_SOURCE",os.environ["SOURCE"],flush=True)
+          inspect(max_bytes=8*1024**3,**sources[os.environ["SOURCE"]])
+          PY
