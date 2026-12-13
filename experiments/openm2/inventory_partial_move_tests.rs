@@ -51,3 +51,62 @@ fn kos_partial_inventory_move_and_reconnect() {
                         (2, IRON_BLADE, 1), (4, PEBBLE, 12), (8, RED_DROP, 13)]);
     println!("KOS_INVENTORY_PARTIAL_MOVE_RECONNECT_PASS");
 }
+
+
+#[test]
+fn kos_inventory_quickslots_follow_complete_moves_only() {
+    use m2_protocol::profile::openm2::{ClientMessage, MoveItem};
+    let mut h = harness();
+    let game = edited(&mut h, "alice", "Alice", |c| {
+        c.items = items(&[(0, RED_DROP, 150), (1, RED_DROP, 195),
+                          (2, IRON_BLADE, 1), (4, PEBBLE, 12), (8, RED_DROP, 40),
+                          (94, WOOD_BLADE, 1)]);
+    });
+    enter(&mut h, game);
+    for (index, kind, position) in [(0,1,0),(1,1,0),(2,2,0),(3,1,4),(4,1,2)] {
+        h.set_quickslot(game,index,kind,position);
+    }
+    let send = |h: &mut Harness, game: ConnId, from: u16, to: u16, count: u8| {
+        h.send(game, ClientMessage::MoveItem(MoveItem {
+            from_window: 1, from_slot: from, to_window: 1, to_slot: to, count,
+        }));
+    };
+    let changes = |h: &Harness, before: usize, game: ConnId| {
+        h.sent[before..].iter().filter_map(|(conn,m)| {
+            if *conn != game { return None; }
+            match m {
+                ServerMessage::QuickSlotSet(q) => Some((q.index,Some((q.kind,q.position)))),
+                ServerMessage::QuickSlotCleared(q) => Some((q.index,None)),
+                _ => None,
+            }
+        }).collect::<Vec<_>>()
+    };
+    let before=h.sent.len();
+    send(&mut h,game,0,3,20);
+    send(&mut h,game,0,1,10);
+    send(&mut h,game,4,7,5); // sword footprint
+    assert!(changes(&h,before,game).is_empty());
+    h.set_quickslot(game,5,1,3);
+    let before=h.sent.len();
+    send(&mut h,game,3,0,0);
+    assert_eq!(changes(&h,before,game),vec![(5,Some((1,0)))]);
+    let before=h.sent.len();
+    send(&mut h,game,0,6,0);
+    assert_eq!(changes(&h,before,game),vec![(0,Some((1,6))),(1,Some((1,6))),(5,Some((1,6)))]);
+    let before=h.sent.len();
+    send(&mut h,game,6,8,0);
+    assert_eq!(changes(&h,before,game),vec![(0,Some((1,8))),(1,Some((1,8))),(5,Some((1,8)))]);
+    let before=h.sent.len();
+    h.use_item(game,2); // equip the blade, replacing old equipment in its bag cell
+    assert_eq!(changes(&h,before,game),vec![(4,None)]);
+    h.close(game);
+    let c=&h.store.characters.values().find(|(_,c)| c.name=="Alice").unwrap().1;
+    let mut persisted=c.quickslots.iter().map(|q|(q.index,q.kind,q.position)).collect::<Vec<_>>();
+    persisted.sort_unstable();
+    assert_eq!(persisted,vec![(0,1,8),(1,1,8),(2,2,0),(3,1,4),(5,1,8)]);
+    let game=h.join("alice");
+    let before=h.sent.len();
+    enter(&mut h,game);
+    assert_eq!(changes(&h,before,game),persisted.into_iter().map(|(i,k,p)|(i,Some((k,p)))).collect::<Vec<_>>());
+    println!("KOS_INVENTORY_QUICKSLOT_FOLLOW_PASS");
+}
