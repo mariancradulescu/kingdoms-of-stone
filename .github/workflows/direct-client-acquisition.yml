@@ -18,7 +18,10 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Verify inspection module syntax
+        run: python3 -m py_compile tools/inspect_armonia_public_archive.py
       - name: One ordinary operator-listed archive request; retain aggregate evidence only
+        if: github.event_name == 'workflow_dispatch'
         env:
           SOURCE: ${{ matrix.source }}
         shell: bash
