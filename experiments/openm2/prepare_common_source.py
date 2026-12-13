@@ -46,6 +46,7 @@ def prepare(root, project, dest):
         ("experiments/openm2/adapt_inventory_consumption_shortcuts.py", []),
         ("experiments/openm2/adapt_inventory_quantity_ui.py", []),
         ("experiments/openm2/adapt_gamma_surface.py", []),
+        ("experiments/openm2/adapt_modern_terrain_quality.py", []),
     ]
     for script, extra in adapters:
         sp.run([sys.executable, str(project/script), str(root),
