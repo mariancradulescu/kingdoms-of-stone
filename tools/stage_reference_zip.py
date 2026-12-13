@@ -1,19 +1,20 @@
 #!/usr/bin/env python3
-"""Stage unencrypted EIX/EPK pairs and original locale.cfg and BGM MP3 files from an eligible local ZIP.
-Never run a client executable or extract arbitrary ZIP paths.
+"""Stage unencrypted EIX/EPK pairs and original locale.cfg and BGM MP3 files from an eligible local ZIP or qualified RAR.
+Never run a client executable or extract arbitrary archive paths.
 """
 import argparse
 import re
 import shutil
 import stat
 import tempfile
-import zipfile
 from pathlib import Path, PurePosixPath
 
 if __package__:
     from .prepare_reference_corpus import digest, inventory, write_json
+    from .rar_pack_reader import open_archive, archive_format
 else:
     from prepare_reference_corpus import digest, inventory, write_json
+    from rar_pack_reader import open_archive, archive_format
 
 def stage(archive,out,expected_sha256,provenance,limit=12*1024**3):
     archive=Path(archive)
@@ -28,7 +29,7 @@ def stage(archive,out,expected_sha256,provenance,limit=12*1024**3):
         raise ValueError("explicit SHA-256 and provenance required")
     if digest(archive)!=expected_sha256:
         raise ValueError("source archive SHA-256 mismatch")
-    with zipfile.ZipFile(archive) as z:
+    with open_archive(archive) as z:
         roots={}
         locales={}
         music={}
@@ -133,9 +134,10 @@ def stage(archive,out,expected_sha256,provenance,limit=12*1024**3):
             if digest(archive)!=expected_sha256:
                 raise ValueError("archive changed during staging")
             manifest=inventory(work/"client")
-            write_json(work/"manifest.json",{"archive_sha256":expected_sha256,
+            write_json(work/"manifest.json",{"archive_sha256":expected_sha256,"archive_format":archive_format(archive),
                 "declared_provenance":provenance,"pairs":len(indexes),
                 "pack_files":[r for r in manifest if r["path"].startswith("pack/") and r["path"]!="pack/Index"],
+                "pack_original_members":{name:m.filename for name,m in sorted(files.items())},
                 "pack_index":next((r for r in manifest if r["path"]=="pack/Index"),None),
                 "pack_index_original_member":order.filename if order else None,
                 "locale_cfg":next((r for r in manifest if r["path"]=="locale.cfg"),None),

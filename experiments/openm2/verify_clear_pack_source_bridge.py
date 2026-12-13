@@ -214,6 +214,43 @@ def main(packer,exporter,assembler):
         run(sys.executable,prepare_tool,"--plan",cfg_path,"--out",root/"bad-source","--exporter",exporter,ok=False)
         assert not (root/"bad-source").exists()
         print("KOS_MULTI_ZIP_SOURCE_ASSEMBLY_PASS sources=2 files=4 tracks=2 conflicts=2")
+        # Repeat the same native source selection with one actual RAR3
+        # container, retaining the original ZIP as its complementary source.
+        import runpy
+        project=Path(assembler).resolve().parent.parent
+        sys.path.insert(0,str(project))
+        make_rar=runpy.run_path(str(project/"tests/test_stage_reference_rar.py"))["make"]
+        second_rar=root/"second-complement.rar"
+        make_rar(second_rar,[("pack/"+p.name,p.read_bytes())
+                              for p in sorted(second_pack.iterdir())]+[
+            ("BGM/M2BG.MP3",b"second audio fixture"),
+            ("BGM/desert.mp3",b"additional audio fixture")])
+        cfg["sources"][1].update(archive=second_rar.name,
+            sha256=hashlib.sha256(second_rar.read_bytes()).hexdigest(),
+            provenance="authored RAR fixture")
+        cfg_path.write_text(json.dumps(cfg))
+        mixed=root/"mixed-draft"
+        run(sys.executable,prepare_tool,"--plan",cfg_path,"--out",mixed,"--exporter",exporter)
+        qualification=json.loads((mixed/"qualification.json").read_text())
+        assert [x["name"] for x in qualification["packed_conflicts"]]==["shared.txt"]
+        assert [x["name"] for x in qualification["music_conflicts"]]==["m2bg.mp3"]
+        assert json.loads((mixed/"evidence/second-stage.json").read_text())["archive_format"]=="rar"
+        selection=json.loads((mixed/"assembly.json").read_text())
+        selection["choices"]={"shared.txt":"first"}
+        selection["music"]["choices"]={"m2bg.mp3":"second"}
+        chosen=mixed/"chosen.json"
+        chosen.write_text(json.dumps(selection))
+        mixed_out=root/"mixed-combined"
+        run(sys.executable,assembler,"--manifest",chosen,"--out",mixed_out,"--packer",packer)
+        mixed_export=root/"mixed-export"
+        run(exporter,"--client",mixed_out/"client",mixed_export)
+        assert {p.name:p.read_bytes() for p in (mixed_export/"relative").iterdir()}=={
+            p.name:p.read_bytes() for p in (check/"relative").iterdir()}
+        assert {p.name:p.read_bytes() for p in (mixed_out/"client/BGM").iterdir()}=={
+            p.name:p.read_bytes() for p in (combined/"client/BGM").iterdir()}
+        assert (mixed_out/"client/locale.cfg").read_bytes()==(combined/"client/locale.cfg").read_bytes()
+        print("KOS_MIXED_ZIP_RAR_NATIVE_ASSEMBLY_PASS sources=2 files=4 tracks=2")
+
 
 
 

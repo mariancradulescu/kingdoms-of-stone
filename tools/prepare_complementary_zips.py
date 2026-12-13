@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage multiple eligible local ZIPs, export effective native archive content,
+"""Stage multiple eligible local ZIPs or qualified RARs, export effective native archive content,
 and produce a source-selection draft with all byte conflicts visible.
 No download, game executable launch, rights grant, or automatic conflict choice.
 """
@@ -36,7 +36,7 @@ def prepare(plan,out,exporter):
     cfg=json.loads(plan.read_text(encoding="utf-8"),object_pairs_hook=unique_object)
     keys(cfg,["schema","sources","locale_source"])
     if cfg["schema"]!=1 or not isinstance(cfg["sources"],list) or not 1<=len(cfg["sources"])<=16:
-        raise ValueError("expected 1–16 declared local ZIP sources")
+        raise ValueError("expected 1–16 declared local archive sources")
     ids=set()
     archives=set()
     inputs=[]
@@ -50,7 +50,7 @@ def prepare(plan,out,exporter):
             raise ValueError("explicit source declarations required")
         p=plan.parent/Path(src["archive"])
         if p.is_symlink() or not p.is_file():
-            raise ValueError("expected eligible local regular ZIP")
+            raise ValueError("expected eligible local regular archive")
         p=p.resolve(strict=True)
         if p in archives or p.is_relative_to(out):
             raise ValueError("duplicate archive or overlapping output")
