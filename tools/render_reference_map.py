@@ -54,7 +54,9 @@ def check_png(path,width,height):
     raise ValueError("PNG has no complete end marker")
 
 def render(client,binary,out,map_name,source_kind,version,provenance,
-           size=(1280,720),at=None,distance=None,yaw=0,pitch=50,software=False):
+           size=(1280,720),at=None,distance=None,yaw=0,pitch=50,software=False,terrain_quality="balanced"):
+    if terrain_quality not in {"economy","balanced","high"}:
+        raise ValueError("unsupported terrain quality")
     if source_kind not in {"local_reference_declared","internal_fixture_only"}:
         raise ValueError("explicit source classification required")
     if not version.strip() or not provenance.strip():
@@ -91,7 +93,7 @@ def render(client,binary,out,map_name,source_kind,version,provenance,
             "source_manifest_sha256":digest(out/"source-manifest.json"),
             "native_executable_sha256":executable,"map":map_name,"steps":{},
             "camera":{"size":list(size),"at":at,"distance":distance,"yaw":yaw,
-                      "pitch":pitch,"software":software},
+                      "pitch":pitch,"software":software,"terrain_quality":terrain_quality},
             "source_rights_verified":False,"reference_version_verified":False,
             "official_fidelity_verified":False,"android_render_verified":False,
             "playability_verified":False,"render_completed":False}
@@ -128,7 +130,7 @@ def render(client,binary,out,map_name,source_kind,version,provenance,
             "conversion_failure_count":coverage["conversion_failure_count"]}
         command=[binary,"view","map",map_name,"--assets",assets,
                  "--screenshot",out/"frame.png","--size",f"{width}x{height}",
-                 "--yaw",str(yaw),"--pitch",str(pitch),"--fog"]
+                 "--yaw",str(yaw),"--pitch",str(pitch),"--fog","--terrain-quality",terrain_quality]
         if at is not None:
             command.extend(["--at",",".join(str(x) for x in at)])
         if distance is not None:
@@ -164,9 +166,10 @@ def main():
     p.add_argument("--yaw",type=float,default=0)
     p.add_argument("--pitch",type=float,default=50)
     p.add_argument("--software",action="store_true")
+    p.add_argument("--terrain-quality",choices=["economy","balanced","high"],default="balanced")
     a=p.parse_args()
     render(a.client,a.openm2,a.out,a.map,a.source_kind,a.reference_version,a.provenance,
-           tuple(int(v) for v in a.size.lower().split("x")),a.at,a.distance,a.yaw,a.pitch,a.software)
+           tuple(int(v) for v in a.size.lower().split("x")),a.at,a.distance,a.yaw,a.pitch,a.software,a.terrain_quality)
     print("KOS_NATIVE_SOURCE_BOUND_MAP_RENDER_PASS "+a.source_kind)
 
 if __name__=="__main__":
