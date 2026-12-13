@@ -1,0 +1,3 @@
+# Inventory consumption shortcut integrity
+
+Dependent on PR102 exact head 3addc18f5a58975460db2290e19d49f28afbff02. This increment handles accepted potion use, ground item drops, and NPC sales. Only when the affected bag cell becomes empty, clear each item quickslot pointing to it, send the existing QuickSlotCleared messages, preserve skill slots and partial stacks. Persist using the existing character storage path. No new gameplay assets or protocol changes. Test native actual server behavior with upstream authored fixture: partial and rejected requests, full depletion, reconnect and gold accounting. Not all consumption mechanisms (e.g. chest opening and bait) are covered yet. Do not merge before parent and exact checks are successful. 
