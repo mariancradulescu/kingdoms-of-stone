@@ -1,3 +1,5 @@
 # Inventory consumption shortcut integrity
 
 Dependent on PR102 exact head 3addc18f5a58975460db2290e19d49f28afbff02. This increment handles accepted potion use, ground item drops, and NPC sales. Only when the affected bag cell becomes empty, clear each item quickslot pointing to it, send the existing QuickSlotCleared messages, preserve skill slots and partial stacks. Persist using the existing character storage path. No new gameplay assets or protocol changes. Test native actual server behavior with upstream authored fixture: partial and rejected requests, full depletion, reconnect and gold accounting. Not all consumption mechanisms (e.g. chest opening and bait) are covered yet. Do not merge before parent and exact checks are successful. 
+
+Parent PR102 accepted: five workflows SUCCESS (49076025041, 49076025066, 49076025109, 49076025035, 49076025024). Native job 150960146360 recorded KOS_INVENTORY_QUICKSLOT_FOLLOW_PASS, 11 inventory, 6 refinement, 15 corpus tests. Merged main 2fde7b3376510788b3c11bbd64426ce1099d7358. PR103 retargeted to main to qualify its own exact revision. Initial retarget event returned no workflow runs; this commit triggers validation.
