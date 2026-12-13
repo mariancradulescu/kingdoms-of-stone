@@ -219,3 +219,29 @@ patch("crates/m2-render/tests/terrain.rs",
     assert_eq!(TerrainQuality::Balanced.terrain_anisotropy(true), 4);
     assert_eq!(TerrainQuality::Economy.terrain_anisotropy(true), 1);
     println!("KOS_TERRAIN_QUALITY_BUDGET_PASS");''')
+
+
+# Source-bound offscreen captures can select a profile without changing
+# the map, camera, textures, or normal interactive window defaults.
+p="crates/m2-cli/src/mapview.rs"
+patch(p,"    Sky, TerrainLayer, TextureData, World,",
+"    Sky, TerrainLayer, TerrainQuality, TextureData, World,")
+patch(p,"    /// Size of the picture, WIDTHxHEIGHT",
+'''    /// Texture quality for reproducible offscreen comparison.
+    #[arg(long, requires = "screenshot", value_parser = parse_terrain_quality)]
+    terrain_quality: Option<TerrainQuality>,
+    /// Size of the picture, WIDTHxHEIGHT''')
+patch(p,"fn parse_point(text: &str)",
+'''fn parse_terrain_quality(text: &str) -> Result<TerrainQuality, String> {
+    match text {
+        "economy" => Ok(TerrainQuality::Economy),
+        "balanced" => Ok(TerrainQuality::Balanced),
+        "high" => Ok(TerrainQuality::High),
+        _ => Err("expected economy, balanced or high".into()),
+    }
+}
+
+fn parse_point(text: &str)''')
+patch(p,"                Renderer::new(&gpu, OFFSCREEN_FORMAT, gpu.sample_count(OFFSCREEN_FORMAT))?;",
+'''                Renderer::new_with_terrain_quality(&gpu, OFFSCREEN_FORMAT,
+                    gpu.sample_count(OFFSCREEN_FORMAT), args.terrain_quality.unwrap_or_default())?;''')
