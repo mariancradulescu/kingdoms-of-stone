@@ -110,3 +110,45 @@ fn kos_inventory_quickslots_follow_complete_moves_only() {
     assert_eq!(changes(&h,before,game),persisted.into_iter().map(|(i,k,p)|(i,Some((k,p)))).collect::<Vec<_>>());
     println!("KOS_INVENTORY_QUICKSLOT_FOLLOW_PASS");
 }
+
+
+#[test]
+fn kos_depleted_inventory_shortcuts_are_cleared() {
+    let mut h = harness();
+    let game = edited(&mut h, "alice", "Alice", |c| {
+        c.hp=1; c.sp=0;
+        c.items=items(&[(0,RED_DROP,1),(1,BLUE_DROP,1),(2,PEBBLE,3)]);
+    });
+    enter(&mut h,game);
+    for (index,kind,position) in [(0,1,0),(1,1,1),(2,1,2),(3,2,2),(4,1,2)] {
+        h.set_quickslot(game,index,kind,position);
+    }
+    let cleared = |h: &Harness, before: usize| h.sent[before..].iter().filter_map(|(to,m)| match m {
+        ServerMessage::QuickSlotCleared(q) if *to==game => Some(q.index),
+        _=>None,
+    }).collect::<Vec<_>>();
+    let before=h.sent.len();
+    h.use_item(game,0);
+    h.use_item(game,1);
+    assert_eq!(cleared(&h,before),vec![0,1]);
+    let before=h.sent.len();
+    h.drop_item(game,2,4); // invalid count
+    h.drop_item(game,2,1); // partial
+    assert!(cleared(&h,before).is_empty());
+    let before=h.sent.len();
+    h.drop_item(game,2,2); // depleted
+    assert_eq!(cleared(&h,before),vec![2,4]);
+    h.close(game);
+    let c=&h.store.characters.values().find(|(_,c)| c.name=="Alice").unwrap().1;
+    assert!(c.items.is_empty());
+    assert_eq!(c.quickslots.iter().map(|q|(q.index,q.kind,q.position)).collect::<Vec<_>>(),vec![(3,2,2)]);
+    let game=h.join("alice");
+    let before=h.sent.len();
+    enter(&mut h,game);
+    let seen=h.sent[before..].iter().filter_map(|(to,m)| match m {
+        ServerMessage::QuickSlotSet(q) if *to==game=>Some((q.index,q.kind,q.position)),
+        _=>None,
+    }).collect::<Vec<_>>();
+    assert_eq!(seen,vec![(3,2,2)]);
+    println!("KOS_DEPLETED_INVENTORY_SHORTCUTS_PASS");
+}
