@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Inspect a publicly offered RAR distribution without executing or retaining it.
+"""Inspect a publicly offered client archive distribution without executing or retaining it.
 Use ordinary HTTPS GET, no account, cookies, redirect, or protection bypass.
 Report aggregate metadata only, not the archive or individual game files.
 """
@@ -18,11 +18,13 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):
         return None
 
-def inspect(url=URL,opener=None,max_bytes=MAX_BYTES):
+def inspect(url=URL,opener=None,max_bytes=MAX_BYTES,kind="rar",expected_md5=None):
+    if kind not in ("zip","rar"):
+        raise ValueError("unsupported public archive kind")
     if opener is None:
         opener=urllib.request.build_opener(NoRedirect())
     with tempfile.TemporaryDirectory(prefix="kos-public-client-") as tmp:
-        path=Path(tmp)/"client.rar"
+        path=Path(tmp)/("client."+kind)
         with opener.open(urllib.request.Request(url,headers={"Accept-Encoding":"identity"}),timeout=45) as r:
             if r.status!=200 or r.geturl()!=url:
                 raise ValueError("unexpected distribution response")
@@ -32,6 +34,7 @@ def inspect(url=URL,opener=None,max_bytes=MAX_BYTES):
             if r.headers.get("Content-Encoding","identity")!="identity":
                 raise ValueError("unexpected transfer encoding")
             h=hashlib.sha256()
+            md5=hashlib.md5(usedforsecurity=False) if expected_md5 is not None else None
             count=0
             with path.open("xb") as f:
                 while chunk:=r.read(1024*1024):
@@ -39,14 +42,21 @@ def inspect(url=URL,opener=None,max_bytes=MAX_BYTES):
                     if count>max_bytes:
                         raise ValueError("download exceeds transfer limit")
                     h.update(chunk)
+                    if md5 is not None:
+                        md5.update(chunk)
                     f.write(chunk)
             if not count or length is not None and count!=int(length):
                 raise ValueError("incomplete download")
         with path.open("rb") as f:
-            if not f.read(8).startswith((b"Rar!\x1a\x07\x00",b"Rar!\x1a\x07\x01\x00")):
-                raise ValueError("response was not a RAR archive")
+            magic=f.read(8)
+        signatures=(b"Rar!\x1a\x07\x00",b"Rar!\x1a\x07\x01\x00") if kind=="rar" else (b"PK\x03\x04",)
+        if not magic.startswith(signatures):
+            raise ValueError("response was not the declared archive type")
+        if md5 is not None and md5.hexdigest()!=expected_md5:
+            raise ValueError("publisher MD5 mismatch")
         print(json.dumps({"download_completed":True,"downloaded_bytes":count,
-                          "sha256":h.hexdigest(),"publisher_hash_verified":False}),flush=True)
+                          "sha256":h.hexdigest(),"archive_kind":kind,"publisher_hash_verified":False,
+                          "publisher_md5_matched":md5 is not None}),flush=True)
         # Listing only; no extraction, executable launch, or passwords.
         listing=Path(tmp)/"listing.txt"
         with listing.open("xb") as out:
