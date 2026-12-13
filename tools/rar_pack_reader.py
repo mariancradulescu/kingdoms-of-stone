@@ -12,6 +12,9 @@ from pathlib import PurePosixPath
 import re
 import shutil
 import subprocess
+import os
+import select
+import time
 import stat
 import zipfile
 import zlib
@@ -53,11 +56,23 @@ class BoundedMember:
             raise ValueError("RAR member size or CRC mismatch")
         return data
 
+class DecoderPipe:
+    """Bound each stdout read and the total duration of a selected decode."""
+    def __init__(self,source,seconds=300):
+        self.fd=source.fileno()
+        self.deadline=time.monotonic()+seconds
+    def read(self,n):
+        left=self.deadline-time.monotonic()
+        if left<=0 or not select.select([self.fd],[],[],left)[0]:
+            raise TimeoutError("compressed RAR member exceeded time limit")
+        return os.read(self.fd,n)
+
 class RarPack:
     def __init__(self,path):
         if version("rarfile")!="4.5":
             raise RuntimeError("RAR staging requires pinned rarfile 4.5")
         import rarfile
+        self.path=path
         self.archive=rarfile.RarFile(path,crc_check=True,errors="strict")
         try:
             if len(self.archive.volumelist())!=1 or self.archive.is_solid():
@@ -114,11 +129,11 @@ class RarPack:
         if tool is None:
             raise RuntimeError("compressed RAR requires an installed unrar decoder")
         with subprocess.Popen([tool,"p","-inul","-p-","-idq","-c-","--",
-                               str(self.archive.filename),member.filename],
+                               str(self.path),member.filename],
                               stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL) as process:
             try:
-                reader=BoundedMember(process.stdout,member.file_size,member.native.CRC)
+                reader=BoundedMember(DecoderPipe(process.stdout),member.file_size,member.native.CRC)
                 yield reader
                 if reader.read(1):
                     raise ValueError("RAR member not fully consumed")
