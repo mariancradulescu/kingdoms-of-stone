@@ -10,6 +10,11 @@ from dataclasses import dataclass
 from importlib.metadata import version
 from pathlib import PurePosixPath
 import re
+import shutil
+import subprocess
+import os
+import select
+import time
 import stat
 import zipfile
 import zlib
@@ -51,11 +56,23 @@ class BoundedMember:
             raise ValueError("RAR member size or CRC mismatch")
         return data
 
+class DecoderPipe:
+    """Bound each stdout read and the total duration of a selected decode."""
+    def __init__(self,source,seconds=300):
+        self.fd=source.fileno()
+        self.deadline=time.monotonic()+seconds
+    def read(self,n):
+        left=self.deadline-time.monotonic()
+        if left<=0 or not select.select([self.fd],[],[],left)[0]:
+            raise TimeoutError("compressed RAR member exceeded time limit")
+        return os.read(self.fd,n)
+
 class RarPack:
     def __init__(self,path):
         if version("rarfile")!="4.5":
             raise RuntimeError("RAR staging requires pinned rarfile 4.5")
         import rarfile
+        self.path=path
         self.archive=rarfile.RarFile(path,crc_check=True,errors="strict")
         try:
             if len(self.archive.volumelist())!=1 or self.archive.is_solid():
@@ -98,11 +115,34 @@ class RarPack:
             stat.S_IFMT(member.external_attr>>16)!=stat.S_IFREG or
             member.flag_bits or member.native.CRC is None):
             raise ValueError("unqualified RAR member path, type or CRC")
-        with self.archive.open(member.native) as source:
-            reader=BoundedMember(source,member.file_size,member.native.CRC)
-            yield reader
-            if reader.read(1):
-                raise ValueError("RAR member not fully consumed")
+        if member.native.compress_type == 0x30:
+            with self.archive.open(member.native) as source:
+                reader=BoundedMember(source,member.file_size,member.native.CRC)
+                yield reader
+                if reader.read(1):
+                    raise ValueError("RAR member not fully consumed")
+            return
+        # Explicit stdout-only decoder, no automatic backend selection or
+        # extracting to archive-chosen paths. The original source is hashed
+        # by the outer stager; each selected payload is CRC/size checked.
+        tool=shutil.which("unrar")
+        if tool is None:
+            raise RuntimeError("compressed RAR requires an installed unrar decoder")
+        with subprocess.Popen([tool,"p","-inul","-p-","-idq","-c-","--",
+                               str(self.path),member.filename],
+                              stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL) as process:
+            try:
+                reader=BoundedMember(DecoderPipe(process.stdout),member.file_size,member.native.CRC)
+                yield reader
+                if reader.read(1):
+                    raise ValueError("RAR member not fully consumed")
+                if process.wait(timeout=30)!=0:
+                    raise ValueError("compressed RAR decoder rejected member")
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait()
 
 def open_archive(path):
     if archive_format(path)=="rar":
