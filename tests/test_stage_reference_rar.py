@@ -1,4 +1,5 @@
 import json
+from importlib.metadata import PackageNotFoundError, version
 import struct
 import tempfile
 import unittest
@@ -23,6 +24,13 @@ def make(path,entries):
     raw+=header(struct.pack("<BHH",0x7b,0,7))
     path.write_bytes(raw)
 
+def pinned_reader_available():
+    try:
+        return version("rarfile")=="4.5"
+    except PackageNotFoundError:
+        return False
+
+@unittest.skipUnless(pinned_reader_available(),"RAR tests require pinned decoder; dedicated workflow requires proof marker")
 class RarStageTests(unittest.TestCase):
     def test_exact_selected_members(self):
         with tempfile.TemporaryDirectory() as t:
