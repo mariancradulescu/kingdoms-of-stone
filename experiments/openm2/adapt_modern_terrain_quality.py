@@ -162,3 +162,60 @@ fn kos_high_resolution_terrain_real_gpu_upload_and_draw() {
     println!("KOS_HIGH_RES_TERRAIN_GPU_PASS side=1024");
 }
 ''')
+
+
+# Keep legacy effect and shadow sampling untouched; use anisotropic
+# terrain sampling only on backends that advertise the capability.
+patch("crates/m2-render/src/terrain.rs","impl TerrainQuality {\n    pub fn limits",
+'''impl TerrainQuality {
+    pub fn terrain_anisotropy(self, supported: bool) -> u16 {
+        if !supported { return 1; }
+        match self { Self::Economy => 1, Self::Balanced => 4, Self::High => 8 }
+    }
+    pub fn limits''')
+patch("crates/m2-render/src/renderer.rs",
+"        let terrain = TerrainPipelines::new(gpu, &frame_layout, format, multisample);",
+'''        let terrain_anisotropy = terrain_quality.terrain_anisotropy(
+            gpu.adapter.get_downlevel_capabilities().flags.contains(wgpu::DownlevelFlags::ANISOTROPIC_FILTERING));
+        let terrain = TerrainPipelines::new(gpu, &frame_layout, format, multisample, terrain_anisotropy);''')
+patch("crates/m2-render/src/renderer.rs",
+'''        multisample: wgpu::MultisampleState,
+    ) -> Self {
+        let device = &gpu.device;
+        let set_layout''',
+'''        multisample: wgpu::MultisampleState,
+        terrain_anisotropy: u16,
+    ) -> Self {
+        let device = &gpu.device;
+        let set_layout''')
+patch("crates/m2-render/src/renderer.rs","        let sampler = |label, address_mode| {",
+"        let sampler = |label, address_mode, anisotropy_clamp| {")
+patch("crates/m2-render/src/renderer.rs",
+'''                mipmap_filter: wgpu::MipmapFilterMode::Linear,
+                ..Default::default()
+            })
+        };''',
+'''                mipmap_filter: wgpu::MipmapFilterMode::Linear,
+                anisotropy_clamp,
+                ..Default::default()
+            })
+        };''')
+patch("crates/m2-render/src/renderer.rs",
+'''            layer_sampler: sampler("terrain textures", wgpu::AddressMode::Repeat),
+            shadow_sampler: sampler("shadows", wgpu::AddressMode::ClampToEdge),''',
+'''            layer_sampler: sampler("terrain textures", wgpu::AddressMode::Repeat, terrain_anisotropy),
+            shadow_sampler: sampler("shadows", wgpu::AddressMode::ClampToEdge, 1),''')
+patch("crates/m2-render/src/renderer.rs",
+'''        gpu.check("uploading terrain textures")?;
+        Ok(GpuTerrainSet { group, allocation })''',
+'''        gpu.check("uploading terrain textures")?;
+        eprintln!("KOS_TERRAIN_ALLOCATION profile={:?} side={} layers={} mips={} logical_bytes={}",
+            self.terrain_quality, allocation.side, allocation.layers, allocation.mip_levels, allocation.bytes);
+        Ok(GpuTerrainSet { group, allocation })''')
+patch("crates/m2-render/tests/terrain.rs",
+'''    println!("KOS_TERRAIN_QUALITY_BUDGET_PASS");''',
+'''    assert_eq!(TerrainQuality::High.terrain_anisotropy(false), 1);
+    assert_eq!(TerrainQuality::High.terrain_anisotropy(true), 8);
+    assert_eq!(TerrainQuality::Balanced.terrain_anisotropy(true), 4);
+    assert_eq!(TerrainQuality::Economy.terrain_anisotropy(true), 1);
+    println!("KOS_TERRAIN_QUALITY_BUDGET_PASS");''')
