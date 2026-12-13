@@ -2,7 +2,7 @@ name: Local RAR pack staging
 on:
   pull_request:
     branches: [main]
-    paths: ['tools/rar_pack_reader.py','tools/stage_reference_zip.py','tools/requirements-rar.txt','tests/test_stage_reference_rar.py','tests/test_stage_reference_zip.py','.github/workflows/local-rar-pack-staging.yml']
+    paths: ['tools/rar_pack_reader.py','experiments/openm2/verify_compressed_rar.py','tools/stage_reference_zip.py','tools/requirements-rar.txt','tests/test_stage_reference_rar.py','tests/test_stage_reference_zip.py','.github/workflows/local-rar-pack-staging.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -22,3 +22,15 @@ jobs:
           "$RUNNER_TEMP/rar-venv/bin/python" -m pip install --only-binary=:all: --require-hashes -r tools/requirements-rar.txt
           "$RUNNER_TEMP/rar-venv/bin/python" -m unittest discover -s tests -p 'test_stage_reference_*.py' -v 2>&1 | tee "$RUNNER_TEMP/rar-stage.log"
           grep -F 'KOS_RAR_LOCAL_STAGE_BYTE_PARITY_PASS files=5' "$RUNNER_TEMP/rar-stage.log"
+
+      - name: Verify compressed archives against upstream fixture corpus
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends unrar
+          dpkg-query -W unrar
+          curl --fail --location --max-time 60 --output "$RUNNER_TEMP/rarfile-4.5.tar.gz" https://files.pythonhosted.org/packages/b2/eb/33ea5625de4e84144069ea021a282ea3c44ff7bd341b740bcadff028bea7/rarfile-4.5.tar.gz
+          echo "7425d0afa180f0092db903abb1526a130b36858980aad90b3694f48e41420155  $RUNNER_TEMP/rarfile-4.5.tar.gz" | sha256sum -c -
+          "$RUNNER_TEMP/rar-venv/bin/python" experiments/openm2/verify_compressed_rar.py "$RUNNER_TEMP/rarfile-4.5.tar.gz" | tee "$RUNNER_TEMP/rar-compressed.log"
+          grep -F KOS_COMPRESSED_RAR3_RAR5_DECODER_PASS "$RUNNER_TEMP/rar-compressed.log"
