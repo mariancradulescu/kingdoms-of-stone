@@ -32,6 +32,7 @@ def prepare(root, project, dest):
         ("experiments/openm2/adapt_lycan_assets.py", []),
         ("experiments/openm2/adapt_level_growth.py", []),
         ("experiments/openm2/adapt_level_conditioned_drops.py", []),
+        ("experiments/openm2/adapt_weighted_drops.py", []),
         ("experiments/openm2/adapt_server_content.py", []),
         ("experiments/openm2/adapt_regen_flags.py", []),
         ("experiments/openm2/adapt_group_collections.py", []),
