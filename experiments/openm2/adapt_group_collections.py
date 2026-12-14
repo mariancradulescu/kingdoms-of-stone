@@ -486,6 +486,9 @@ for path in ("crates/m2-formats/tests/script.rs","crates/m2-cli/tests/content.rs
     # lists have similar field names, but no struct literal opening.
     def adapt_literal(match):
         body=match.group(0)
+        # Struct-update literals inherit the new field from their base.
+        if re.search(r"\.\.[A-Za-z_]",body):
+            return body
         updated,n=re.subn(r"(?m)^([ \t]*)(respawn(?:\s*:\s*[^,\n]+)?,)\n([ \t]*)chance(?=:|,)",r"\1\2\n\1source_period_upper: None,\n\3chance",body)
         assert n==1,(path,body)
         return updated
