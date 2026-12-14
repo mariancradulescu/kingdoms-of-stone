@@ -1,0 +1,109 @@
+name: Actual clear EterPack record export
+on:
+  pull_request:
+    branches: [main]
+    paths: ['tools/export_clear_aligned_records.py','.github/workflows/clear-eterpack-record-export.yml']
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        source: [GOODTIMES, HYPERION2]
+    env:
+      SOURCE: ${{ matrix.source }}
+      GH_TOKEN: ${{ github.token }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          python3 -m pip install --user gdown==5.2.0 rarfile==4.5
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends unrar liblzo2-2
+      - name: Export actual clear records at documented allocation boundaries
+        id: consume
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          python3 -m tools.export_clear_aligned_records --source "$SOURCE" --out "$RUNNER_TEMP/kos-clear-$SOURCE"
+      - name: Record actual aggregate result
+        if: always()
+        run: |
+          receipt="$RUNNER_TEMP/kos-clear-$SOURCE/receipt.json"
+          if [[ -f "$receipt" ]]; then gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$receipt"; fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: kos-clear-${{ matrix.source }}-receipt
+          path: ${{ runner.temp }}/kos-clear-${{ matrix.source }}/receipt.json
+          retention-days: 7
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 0 }}
+        with:
+          name: kos-clear-${{ matrix.source }}-000
+          path: ${{ runner.temp }}/kos-clear-${{ matrix.source }}/part-000.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 1 }}
+        with:
+          name: kos-clear-${{ matrix.source }}-001
+          path: ${{ runner.temp }}/kos-clear-${{ matrix.source }}/part-001.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 2 }}
+        with:
+          name: kos-clear-${{ matrix.source }}-002
+          path: ${{ runner.temp }}/kos-clear-${{ matrix.source }}/part-002.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 3 }}
+        with:
+          name: kos-clear-${{ matrix.source }}-003
+          path: ${{ runner.temp }}/kos-clear-${{ matrix.source }}/part-003.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 4 }}
+        with:
+          name: kos-clear-${{ matrix.source }}-004
+          path: ${{ runner.temp }}/kos-clear-${{ matrix.source }}/part-004.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 5 }}
+        with:
+          name: kos-clear-${{ matrix.source }}-005
+          path: ${{ runner.temp }}/kos-clear-${{ matrix.source }}/part-005.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 6 }}
+        with:
+          name: kos-clear-${{ matrix.source }}-006
+          path: ${{ runner.temp }}/kos-clear-${{ matrix.source }}/part-006.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 7 }}
+        with:
+          name: kos-clear-${{ matrix.source }}-007
+          path: ${{ runner.temp }}/kos-clear-${{ matrix.source }}/part-007.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
