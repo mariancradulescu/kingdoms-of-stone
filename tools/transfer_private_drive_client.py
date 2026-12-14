@@ -117,6 +117,7 @@ def transfer(source, file_id, token, folder, opener=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", choices=sorted(SOURCES), required=True)
+    parser.add_argument("--qualify", action="store_true", help="inspect verified outer archive before cleanup")
     args = parser.parse_args()
     # Read token solely from the current step environment, never command line.
     token = os.environ.pop("KOS_DRIVE_ACCESS_TOKEN", "")
@@ -128,10 +129,18 @@ def main():
     try:
         with tempfile.TemporaryDirectory(prefix="kos-private-drive-", dir=runner) as tmp:
             path, receipt = transfer(args.source, file_id, token, Path(tmp))
-            # The next authorized local processing operation must run here
-            # while the original is present. Current qualification is transport
-            # only: no inner protected packs opened, no executable launched.
             print(json.dumps(receipt, sort_keys=True), flush=True)
+            print("KOS_PRIVATE_DRIVE_ORIGINAL_BYTES_VERIFIED", flush=True)
+            if args.qualify:
+                # The verified original stays on this runner. Read its outer
+                # index members only, not encrypted inner content.
+                if __package__:
+                    from .qualify_private_drive_archive import qualify
+                else:
+                    from tools.qualify_private_drive_archive import qualify
+                report = qualify(path)
+                print(json.dumps(report, sort_keys=True), flush=True)
+                print("KOS_PRIVATE_DRIVE_ARCHIVE_QUALIFIED", flush=True)
         print("KOS_PRIVATE_DRIVE_RUNNER_TRANSFER_PASS temporary_bytes_removed=true", flush=True)
         return 0
     except TransferError as e:
