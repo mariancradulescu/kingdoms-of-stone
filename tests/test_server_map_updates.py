@@ -132,3 +132,26 @@ class ServerMapUpdateTests(unittest.TestCase):
             self.assertEqual([bytes.fromhex(x["original_hex"]) for x in r["files"][0]["deferred_rows"]],other)
             with self.assertRaises(ValueError):
                 stage([a],root/"invalid",True,True,True)
+
+    def test_special_schedule_rows_keep_original_source_tokens(self):
+        fixed=b"m 1 2 3 4 0 0 2m 100 1 99\n"
+        world=b"g 1 2 3 4 0 0 2m-4m 100 1 7\n"
+        special=b"mh 1 2 3 4 0 0 2m-4m 100 1 99\r\ngd 1 2 3 4 0 0 55m-85mm 100 1 7\n"
+        excluded=b"md 1 2 3 4 0 0 2m-4m 100 1 99\n"
+        raw=fixed+world+special+excluded
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            a=self.make(root/"a.zip",[("map/test/regen.txt",raw)])
+            out=root/"out"
+            r=stage([a],out,True,False,True,True)
+            summary=r["source_schedule_partition"]
+            self.assertEqual(summary["ordinary_rows"],1)
+            self.assertEqual(summary["world_interval_rows"],1)
+            self.assertEqual(summary["special_schedule_rows"],2)
+            self.assertEqual(summary["deferred_count"],1)
+            self.assertTrue(summary["exact_reconstruction_verified"])
+            self.assertEqual((out/"maps/test/regen.txt").read_bytes(),raw)
+            self.assertEqual((out/"maps_special_schedule_candidate/test/regen.txt").read_bytes(),fixed+world+special)
+            self.assertEqual(bytes.fromhex(r["files"][0]["deferred_rows"][0]["original_hex"]),excluded)
+            with self.assertRaises(ValueError):
+                stage([a],root/"invalid",True,False,False,True)

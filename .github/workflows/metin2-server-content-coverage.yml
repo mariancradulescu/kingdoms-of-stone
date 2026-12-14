@@ -59,6 +59,8 @@ jobs:
           grep -F KOS_SOURCE_SINGLE_INTERVAL_IMPORT_PASS "$RUNNER_TEMP/evidence/import-tests.log"
           grep -F KOS_SOURCE_SHARED_WORLD_ROW_RUNTIME_PASS "$RUNNER_TEMP/evidence/content-tests.log"
           grep -F KOS_SOURCE_SHARED_WORLD_ROW_IMPORT_PASS "$RUNNER_TEMP/evidence/import-tests.log"
+          grep -F KOS_SOURCE_SPECIAL_SCHEDULE_RUNTIME_PASS "$RUNNER_TEMP/evidence/content-tests.log"
+          grep -F KOS_SOURCE_SPECIAL_SCHEDULE_IMPORT_PASS "$RUNNER_TEMP/evidence/import-tests.log"
           grep -F KOS_NATIVE_WIDE_MONSTER_SPAWN_PASS "$RUNNER_TEMP/evidence/content-tests.log"
           grep -F KOS_NATIVE_WIDE_CLIENT_WORLD_PASS "$RUNNER_TEMP/evidence/content-tests.log"
           grep -F KOS_NATIVE_WORLD_PROTOCOL_VERSION_GUARD_PASS "$RUNNER_TEMP/evidence/content-tests.log"

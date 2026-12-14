@@ -444,6 +444,8 @@ patch(fmt,'''    pub respawn: u32,
     /// A chance''','''    pub respawn: u32,
     /// Inclusive upper bound for a qualified periodic single spawn.
     pub source_period_upper: Option<u32>,
+    /// Qualified source flag: 1 = high traffic, 2 = delayed initial spawn.
+    pub source_schedule: Option<u8>,
     /// A chance''')
 patch(fmt,'''pub fn parse(bytes: &[u8]) -> Result<Vec<SpawnLine>, FormatError> {
     if bytes.len()''','''pub fn parse(bytes: &[u8]) -> Result<Vec<SpawnLine>, FormatError> {
@@ -464,6 +466,11 @@ fn parse_impl(bytes: &[u8], allow_intervals: bool, allow_world: bool) -> Result<
     if bytes.len()''')
 patch(fmt,"lines.push(parse_line(index + 1, text)?);","lines.push(parse_line(index + 1, text, allow_intervals, allow_world)?);")
 patch(fmt,"fn parse_line(line: usize, text: &[u8])","fn parse_line(line: usize, text: &[u8], allow_intervals: bool, allow_world: bool)")
+patch(fmt,'''    let (kind, aggressive) = match kind {''','''    let source_schedule = if allow_world {
+        match kind { b"mh" => Some(1), b"gd" => Some(2), _ => None }
+    } else { None };
+    let (kind, aggressive) = match kind {
+        [letter, b'h' | b'd'] if source_schedule.is_some() => (SpawnKind::from_letter(*letter), false),''')
 patch(fmt,'''    let respawn = parse_time(respawn).ok_or_else(|| {''','''    let (lower, source_period_upper) = if allow_intervals && respawn.contains(&b'-') {
         let parts: Vec<_> = respawn.split(|b| *b == b'-').collect();
         let supported = if allow_world {
@@ -475,20 +482,26 @@ patch(fmt,'''    let respawn = parse_time(respawn).ok_or_else(|| {''','''    let
                 _ => false,
             }
         } else { kind == SpawnKind::Monster && !aggressive && count == b"1" };
-        if parts.len() != 2 || !supported {
+        if parts.len() != 2 || !supported || (source_schedule.is_some() && count != b"1") {
             return Err(damaged("unsupported source interval spawn kind or count".into()));
         }
-        let lo = parse_time(parts[0]).ok_or_else(|| damaged("invalid source lower timer".into()))?;
-        let hi = parse_time(parts[1]).ok_or_else(|| damaged("invalid source upper timer".into()))?;
+        let timer = if source_schedule.is_some() { parse_source_schedule_time } else { parse_time };
+        let lo = timer(parts[0]).ok_or_else(|| damaged("invalid source lower timer".into()))?;
+        let hi = timer(parts[1]).ok_or_else(|| damaged("invalid source upper timer".into()))?;
         if lo == 0 || hi < lo || hi > 86_400 {
             return Err(damaged("source timer bounds outside supported range".into()));
         }
         (parts[0], Some(hi))
     } else { (respawn, None) };
-    let respawn = parse_time(lower).ok_or_else(|| {''')
+    if source_schedule.is_some() && source_period_upper.is_none() {
+        return Err(damaged("source special schedule requires an interval".into()));
+    }
+    let timer = if source_schedule.is_some() { parse_source_schedule_time } else { parse_time };
+    let respawn = timer(lower).ok_or_else(|| {''')
 patch(fmt,'''        respawn,
         chance: natural''','''        respawn,
         source_period_upper,
+        source_schedule,
         chance: natural''')
 patch(fmt,'''            format!("{}s", line.respawn),''','''            match line.source_period_upper {
                 Some(upper) => format!("{}s-{}s", line.respawn, upper),
@@ -505,7 +518,7 @@ for path in ("crates/m2-formats/tests/script.rs","crates/m2-cli/tests/content.rs
         # Struct-update literals inherit the new field from their base.
         if re.search(r"\.\.[A-Za-z_]",body):
             return body
-        updated,n=re.subn(r"(?m)^([ \t]*)(respawn(?:\s*:\s*[^,\n]+)?,)\n([ \t]*)chance(?=:|,)",r"\1\2\n\1source_period_upper: None,\n\3chance",body)
+        updated,n=re.subn(r"(?m)^([ \t]*)(respawn(?:\s*:\s*[^,\n]+)?,)\n([ \t]*)chance(?=:|,)",r"\1\2\n\1source_period_upper: None,\n\1source_schedule: None,\n\3chance",body)
         assert n==1,(path,body)
         return updated
     txt,n=re.subn(r"\bSpawnLine\s*\{[^{}]*\}",adapt_literal,txt)
@@ -517,11 +530,15 @@ patch(model,'''    pub respawn: f64,
     /// Explicit source periodic upper bound, in whole seconds.
     #[serde(default)]
     pub source_period_upper: Option<u32>,
+    /// Source-specific flag (1 high traffic, 2 delayed initial spawn).
+    #[serde(default)]
+    pub source_schedule: Option<u8>,
     /// The direction they face''')
 patch(model,'''    pub respawn_ms: u64,
     /// The direction they face''','''    pub respawn_ms: u64,
     /// Inclusive source periodic interval, in whole seconds.
     pub source_period: Option<(u32,u32)>,
+    pub source_schedule: Option<u8>,
     /// The direction they face''')
 patch(valid,'''    let (spawned, (_, area, _), centre) = (spawned?, area?, centre?);
     if !respawn''','''    let (spawned, (_, area, _), centre) = (spawned?, area?, centre?);
@@ -534,21 +551,36 @@ patch(valid,'''    let (spawned, (_, area, _), centre) = (spawned?, area?, centr
         }
         Some((g.respawn as u32,upper))
     } else { None };
+    if let Some(flag) = g.source_schedule {
+        if source_period.is_none() || g.count != 1 || g.force_aggressive
+            || !match (flag,spawned) {
+                (1,Spawned::Monster(_)) | (2,Spawned::Pack(_)) => true,
+                _ => false,
+            } {
+            ctx.error(loc, "invalid qualified source special schedule");
+            return None;
+        }
+    }
     if !respawn''')
 patch(valid,'''        respawn_ms: (g.respawn * 1_000.0).round() as u64,
         rotation,''','''        respawn_ms: (g.respawn * 1_000.0).round() as u64,
         source_period,
+        source_schedule: g.source_schedule,
         rotation,''')
 patch("crates/m2-content/src/write.rs",'''    let _ = writeln!(out, "respawn = {}", float(g.respawn));''','''    let _ = writeln!(out, "respawn = {}", float(g.respawn));
     if let Some(upper) = g.source_period_upper {
         let _ = writeln!(out, "source_period_upper = {upper}");
+    }
+    if let Some(flag) = g.source_schedule {
+        let _ = writeln!(out, "source_schedule = {flag}");
     }''')
 patch("crates/m2-content/tests/random.rs",'''                                collection: None,
                                 force_aggressive:''','''                                source_period_upper: None,
+                                source_schedule: None,
                                 collection: None,
                                 force_aggressive:''')
-patch("crates/m2-content/tests/parse.rs","            GroupSpawn {\n                collection: None,","            GroupSpawn {\n                source_period: None,\n                collection: None,",3)
-patch("crates/m2-cli/tests/content.rs","        m2_content::GroupSpawn {\n            collection: None,","        m2_content::GroupSpawn {\n            source_period: None,\n            collection: None,")
+patch("crates/m2-content/tests/parse.rs","            GroupSpawn {\n                collection: None,","            GroupSpawn {\n                source_period: None,\n                source_schedule: None,\n                collection: None,",3)
+patch("crates/m2-cli/tests/content.rs","        m2_content::GroupSpawn {\n            collection: None,","        m2_content::GroupSpawn {\n            source_period: None,\n            source_schedule: None,\n            collection: None,")
 
 patch(content,'''    server_spawn_manifest: Option<PathBuf>,''','''    server_spawn_manifest: Option<PathBuf>,
     /// Enable only the recovered source's single-monster periodic intervals.
@@ -578,11 +610,14 @@ patch(content,'''            if monster.kind == MonsterKind::Npc {
 patch(content,'''    file.groups.push(Group {
         collection,''','''    file.groups.push(Group {
         source_period_upper: line.source_period_upper,
+        source_schedule: line.source_schedule,
         collection,''')
 patch(content,'''                "converted_collection_groups": content.groups().iter()''','''                "source_periodic_single_groups": content.groups().iter()
-                    .filter(|g| g.source_period.is_some() && g.count == 1 && matches!(g.spawned, m2_content::Spawned::Monster(_))).count(),
+                    .filter(|g| g.source_period.is_some() && g.source_schedule.is_none() && g.count == 1 && matches!(g.spawned, m2_content::Spawned::Monster(_))).count(),
                 "source_periodic_shared_rows": content.groups().iter()
-                    .filter(|g| g.source_period.is_some() && (g.count != 1 || !matches!(g.spawned, m2_content::Spawned::Monster(_)))).count(),
+                    .filter(|g| g.source_period.is_some() && (g.source_schedule.is_some() || g.count != 1 || !matches!(g.spawned, m2_content::Spawned::Monster(_)))).count(),
+                "source_high_traffic_rows": content.groups().iter().filter(|g| g.source_schedule==Some(1)).count(),
+                "source_delayed_first_rows": content.groups().iter().filter(|g| g.source_schedule==Some(2)).count(),
                 "converted_collection_groups": content.groups().iter()''')
 
 # Use the actual server's clock and timer queue, not a second simulation.
@@ -703,11 +738,13 @@ server_mod="crates/m2-server-core/src/server/mod.rs"
 patch(server_mod,'''    group_timers: BTreeSet<(Millis, GroupId)>,''','''    group_timers: BTreeSet<(Millis, GroupId)>,
     source_world_rows: Vec<mobs::SourceWorldRow>,
     source_world_timers: BTreeSet<(Millis, usize)>,
-    source_world_owners: BTreeMap<GroupId, usize>,''')
+    source_world_owners: BTreeMap<GroupId, usize>,
+    source_clock_initialized: bool,''')
 patch(server_mod,'''            group_timers: BTreeSet::new(),''','''            group_timers: BTreeSet::new(),
             source_world_rows: Vec::new(),
             source_world_timers: BTreeSet::new(),
-            source_world_owners: BTreeMap::new(),''')
+            source_world_owners: BTreeMap::new(),
+            source_clock_initialized: false,''')
 patch(mobs,'''pub(super) fn below(rng: &mut ChaCha20Rng, n: u32) -> u32 {''','''pub(super) fn below(rng: &mut ChaCha20Rng, n: u32) -> u32 {''')
 # Insert before the Group declaration's derive, not between a doc and its function.
 patch(mobs,'''/// Monsters that live in one area: those of a group of one monster, or one''','''/// One original row and its occupied owner slots.
@@ -721,13 +758,22 @@ pub(super) struct SourceWorldRow {
 patch(mobs,'''        for spawn in content.groups() {
             match spawn.spawned {''','''        for spawn in content.groups() {
             if spawn.source_period.is_some() &&
-                (spawn.count != 1 || !matches!(spawn.spawned, Spawned::Monster(_))) {
+                (spawn.source_schedule.is_some() || spawn.count != 1 || !matches!(spawn.spawned, Spawned::Monster(_))) {
                 let row = self.source_world_rows.len();
                 self.source_world_rows.push(SourceWorldRow {
                     spawn: spawn.clone(), active: BTreeSet::new()
                 });
-                self.fill_source_world_row(row, Millis(0));
-                self.arm_source_world_row(row, Millis(0));
+                match spawn.source_schedule {
+                    Some(1) => {}, // The real server clock arrives via started_at.
+                    Some(2) => {
+                        let delay = 300 + below(&mut self.world_rng, 901);
+                        self.source_world_timers.insert((Millis(u64::from(delay)*1000),row));
+                    }
+                    _ => {
+                        self.fill_source_world_row(row, Millis(0));
+                        self.arm_source_world_row(row, Millis(0));
+                    }
+                }
                 continue;
             }
             match spawn.spawned {''')
@@ -742,6 +788,7 @@ patch(mobs,'''    fn arm_source_period(&mut self, id: GroupId, now: Millis, (low
     fn fill_source_world_row(&mut self, row: usize, now: Millis) {
         let Some(source) = self.source_world_rows.get(row) else { return };
         let spawn = source.spawn.clone();
+        if spawn.source_schedule==Some(1) && !self.source_high_traffic(now) { return; }
         let vacancies = usize::from(spawn.count).saturating_sub(source.active.len());
         let content = Arc::clone(&self.content);
         let mut added = Vec::new();
@@ -925,6 +972,182 @@ fn kos_source_world_intervals_native_import() {
     assert!(groups.iter().any(|g|g.spawned==Spawned::Collection(9) && g.count==3 && g.source_period==Some((180,300))));
     assert!(groups.iter().any(|g|g.spawned==Spawned::Monster(1001) && g.count==2 && g.source_period==Some((120,240))));
     println!("KOS_SOURCE_SHARED_WORLD_ROW_IMPORT_PASS");
+}
+
+#[test]
+fn warps_go_onto_the_portal_their_map_draws_beside_them()''')
+
+
+# Source-specific interval arithmetic for the two observed schedule flags.
+# The original reader consumes successive h/m/s segments. Thus 85mm is
+# 85 minutes followed by a zero-minute segment, not a different time.
+patch(fmt,'''/// A time with s''','''/// A time with s''') if False else None
+patch(fmt,'''fn parse_time(value: &[u8]) -> Option<u32> {''','''fn parse_time(value: &[u8]) -> Option<u32> {''')
+patch(fmt,'''/// Writes a spawn list with tabs''','''fn parse_source_schedule_time(value: &[u8]) -> Option<u32> {
+    let (mut sum,mut pending)=(0u32,0u32);
+    let mut digit=false;
+    for &byte in value {
+        if byte.is_ascii_digit() {
+            digit=true;
+            pending=pending.checked_mul(10)?.checked_add(u32::from(byte-b'0'))?;
+        } else {
+            let unit=match byte { b's'=>1,b'm'=>60,b'h'=>3600,_=>return None };
+            sum=sum.checked_add(pending.checked_mul(unit)?)?;
+            pending=0;
+        }
+    }
+    if digit { sum.checked_add(pending) } else { None }
+}
+
+/// Writes a spawn list with tabs''')
+patch(fmt,'''        if line.aggressive {
+            out.push(b'a');
+        }''','''        match line.source_schedule {
+            Some(1) => out.push(b'h'),
+            Some(2) => out.push(b'd'),
+            _ if line.aggressive => out.push(b'a'),
+            _ => {},
+        }''')
+
+# The source uses host localtime. Do not silently use the phone's clock
+# or UTC. Explicit fixed-offset server clock; DST is not inferred.
+cfg="crates/m2-server-core/src/config.rs"
+patch(cfg,'''pub struct Config {
+    /// Where each empire''','''pub struct Config {
+    /// Fixed offset in minutes for explicitly selected source local-clock rows.
+    /// No implicit timezone; absent offset disables these rows in the core.
+    pub source_clock_offset_minutes: Option<i16>,
+    /// Where each empire''')
+patch(cfg,'''        Self {
+            starts: [''','''        Self {
+            source_clock_offset_minutes: None,
+            starts: [''')
+patch(server_mod,'''        self.epoch = epoch;
+        self
+    }''','''        self.epoch = epoch;
+        self.initialize_source_clock();
+        self
+    }''')
+patch(mobs,'''    fn arm_source_world_row(&mut self, row: usize, now: Millis) {''','''    pub(super) fn initialize_source_clock(&mut self) {
+        if self.source_clock_initialized || !self.config.source_clock_offset_minutes
+            .is_some_and(|offset| (-840..=840).contains(&offset)) { return; }
+        self.source_clock_initialized=true;
+        for row in 0..self.source_world_rows.len() {
+            if self.source_world_rows[row].spawn.source_schedule==Some(1) {
+                self.fill_source_world_row(row,Millis(0));
+                self.arm_source_world_row(row,Millis(0));
+            }
+        }
+    }
+
+    fn source_high_traffic(&self, now: Millis) -> bool {
+        if !self.source_clock_initialized { return false; }
+        let Some(offset)=self.config.source_clock_offset_minutes else { return false };
+        let local_seconds = (i128::from(self.epoch)+i128::from(now.0/1000)
+            + i128::from(offset)*60).rem_euclid(86400);
+        (17*3600..22*3600).contains(&local_seconds)
+    }
+
+    fn arm_source_world_row(&mut self, row: usize, now: Millis) {''')
+
+# Native server edge refuses scheduled content when its clock policy is
+# missing, rather than silently losing the source's mobs.
+runner="crates/m2-server/src/runner.rs"
+patch(runner,'''pub async fn start(config: ServerConfig, store: Store) -> Result<Running, StartError> {
+    let identity''','''pub async fn start(config: ServerConfig, store: Store) -> Result<Running, StartError> {
+    if config.content.groups().iter().any(|g|g.source_schedule==Some(1))
+        && !config.core.source_clock_offset_minutes.is_some_and(|m|(-840..=840).contains(&m)) {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput,
+            "source high-traffic schedules require an explicit server clock offset").into());
+    }
+    let identity''')
+main="crates/m2-server/src/main.rs"
+patch(main,'''    content: Option<PathBuf>,
+    /// The OpenID Connect providers''','''    content: Option<PathBuf>,
+    /// Fixed local clock offset (minutes east of UTC) for qualified source schedules.
+    #[arg(long,env="OPENM2_SOURCE_CLOCK_OFFSET_MINUTES",allow_hyphen_values=true,
+          value_parser=clap::value_parser!(i16).range(-840..=840))]
+    source_clock_offset_minutes: Option<i16>,
+    /// The OpenID Connect providers''')
+patch(main,'''        core: m2_server_core::Config {
+            game_masters,''','''        core: m2_server_core::Config {
+            source_clock_offset_minutes: args.source_clock_offset_minutes,
+            game_masters,''')
+
+patch(mobs,'''    #[test]
+    fn draws_stay_below_their_bound()''','''    #[test]
+    fn kos_source_special_schedules_respect_server_clock_and_initial_delay() {
+        let mut sources=m2_content::Sources::new();
+        sources.insert("content.toml","format = 1\\nname = \\"schedule test\\"\\n").unwrap();
+        sources.insert("maps.toml","format = 1\\n[[map]]\\nname = \\"test_map\\"\\nbase = [4600,9600]\\nsize = [256,256]\\n").unwrap();
+        sources.insert("monsters.toml","format = 1\\n[[monster]]\\nvnum = 1001\\nname = \\"fixture\\"\\nkind = \\"monster\\"\\nhp = 50\\n").unwrap();
+        sources.insert("packs.toml","format = 1\\n[[pack]]\\nnumber = 7\\nleader = 1001\\n").unwrap();
+        sources.insert("spawns/field.toml","format = 1\\n[[group]]\\nmap = \\"test_map\\"\\nat = [150,100]\\nmonster = 1001\\nrespawn = 1\\nsource_period_upper = 1\\nsource_schedule = 1\\n[[group]]\\nmap = \\"test_map\\"\\nat = [100,100]\\nradius = 10\\npack = 7\\nrespawn = 2\\nsource_period_upper = 4\\nsource_schedule = 2\\n").unwrap();
+        let content=Arc::new(m2_content::parse(&sources).unwrap());
+        let config=crate::Config { source_clock_offset_minutes:Some(120), ..crate::Config::default() };
+        // At 14:59:59 UTC, the explicitly selected clock is 16:59:59.
+        let mut server=Server::with_content(config.clone(),Arc::clone(&content),[7;32])
+            .started_at(15*3600-1);
+        assert_eq!(server.entities(),0);
+        assert!(!server.source_high_traffic(Millis(0)));
+        assert!(server.source_high_traffic(Millis(1000)));
+        assert!(!server.source_high_traffic(Millis(5*3600*1000+1000)));
+        let high=server.source_world_rows.iter().position(|r|r.spawn.source_schedule==Some(1)).unwrap();
+        let delayed=server.source_world_rows.iter().position(|r|r.spawn.source_schedule==Some(2)).unwrap();
+        let first=server.source_world_timers.iter().find(|(_,r)|*r==delayed).unwrap().0;
+        assert!((300000..=1200000).contains(&first.0));
+        server.world_tick(Millis(1000));
+        assert_eq!(server.source_world_rows[high].active.len(),1);
+        assert!(server.source_world_rows[delayed].active.is_empty());
+        server.world_tick(first);
+        assert_eq!(server.source_world_rows[delayed].active.len(),1);
+        let next=server.source_world_timers.iter().find(|(_,r)|*r==delayed).unwrap().0;
+        assert!((2000..=4000).contains(&next.since(first)));
+        // A live high-traffic mob must not be deleted on leaving the window.
+        let end=Millis(5*3600*1000+1000);
+        server.world_tick(end);
+        let id=*server.source_world_rows[high].active.first().unwrap();
+        let vid=server.groups[id.0 as usize].members[0];
+        assert!(server.mobs.contains_key(&vid));
+        server.mobs.get_mut(&vid).unwrap().doing=Doing::Dead;
+        server.remove_corpse(vid,end);
+        server.world_tick(end.plus(1000));
+        assert!(server.source_world_rows[high].active.is_empty());
+        // Starting within the window immediately populates h, not d.
+        let inside=Server::with_content(config,Arc::clone(&content),[7;32]).started_at(16*3600);
+        assert_eq!(inside.entities(),1);
+        let unknown=Server::with_content(crate::Config::default(),content,[7;32]).started_at(16*3600);
+        assert_eq!(unknown.entities(),0);
+        println!("KOS_SOURCE_SPECIAL_SCHEDULE_RUNTIME_PASS");
+    }
+
+    #[test]
+    fn draws_stay_below_their_bound()''')
+patch("crates/m2-cli/tests/content.rs",'''#[test]
+fn warps_go_onto_the_portal_their_map_draws_beside_them()''','''#[test]
+fn kos_source_special_schedule_native_import() {
+    let folder=Folder::new();
+    client(&folder);
+    assert!(import(&folder,&[]).status.success());
+    std::fs::write(folder.0.join("content/packs.toml"),
+        b"format = 1\\n[[pack]]\\nnumber = 7\\nleader = 1001\\n").unwrap();
+    let path=folder.0.join("regen.txt");
+    std::fs::write(&path,b"mh 20 30 0 0 0 1 2m-4m 100 1 1001\\ngd 30 40 1 1 0 1 55m-85mm 100 1 7\\n").unwrap();
+    let manifest=folder.0.join("server-spawns.json");
+    std::fs::write(&manifest,serde_json::to_vec(&serde_json::json!([
+        {"map":"test_map","files":[path]}
+    ])).unwrap()).unwrap();
+    let args=["--force","--server-spawn-manifest",manifest.to_str().unwrap()];
+    assert!(!import(&folder,&[args[0],args[1],args[2],"--source-single-intervals"]).status.success());
+    let output=import(&folder,&[args[0],args[1],args[2],"--source-world-intervals"]);
+    assert!(output.status.success(),"{}",text(&output.stderr));
+    let content=parse(&read_content(&folder.0.join("content"))).unwrap();
+    assert!(content.groups().iter().any(|g|g.source_schedule==Some(1) && g.source_period==Some((120,240))));
+    assert!(content.groups().iter().any(|g|g.source_schedule==Some(2) && g.source_period==Some((3300,5100))));
+    let written=std::fs::read_to_string(folder.0.join("content/spawns/imported.toml")).unwrap();
+    assert!(written.contains("source_schedule = 1"));
+    assert!(written.contains("source_schedule = 2"));
+    println!("KOS_SOURCE_SPECIAL_SCHEDULE_IMPORT_PASS");
 }
 
 #[test]
