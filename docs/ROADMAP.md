@@ -9,3 +9,7 @@ Binding [OWNER mandate](OWNER_MANDATE.md), 2026-12-11: prioritize the most compl
 5. Scale, security, operational costs, localization, accessibility, device compatibility, moderation, store policies, legal clearance, closed testing and release readiness. No release without owner approval and documented acceptance.
 
 Statuses are evidence-based: proposed, implemented, automated-tested, device-tested, integration-tested, release-ready. The roadmap is not a claim of completed work.
+
+## Next-generation product direction
+
+See [Kingdoms of Stone — plan de produs next-generation](PRODUCT_DESIGN_PLAN.md) for the OWNER-agreed product direction and proposed design, commercial fairness, integration priorities and acceptance gates. Existing roadmap milestones remain active; the product plan expands them and distinguishes intended improvements from reference parity. No implementation status is inferred from this plan.
