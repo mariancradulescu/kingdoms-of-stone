@@ -114,3 +114,58 @@ patch(pg, '''        include_str!("migrations/0012_item_sockets.sql"),
 patch(tests, "[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]",
       "[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]")
 patch(tests, "[6, 7, 8, 9, 10, 11, 12]", "[6, 7, 8, 9, 10, 11, 12, 13]")
+
+
+# Actual recovered baseline has experience thresholds above signed 32-bit.
+# Accumulate in u64, consume complete level thresholds, then store the exact
+# remainder. This does not change the wire/storage u32 representation.
+points = "crates/m2-server-core/src/server/points.rs"
+patch(points, "character.exp = character.exp.saturating_add(amount);",
+      "let mut experience = u64::from(character.exp) + u64::from(amount);")
+patch(points, "if character.exp < needed || character.level == u8::MAX {",
+      "if experience < u64::from(needed) || character.level == u8::MAX {")
+patch(points, "character.exp -= needed;", "experience -= u64::from(needed);")
+patch(points, """        if self.experience_needed(character.level).is_none() {
+            character.exp = 0;
+        }""", """        character.exp = if self.experience_needed(character.level).is_none() {
+            0
+        } else {
+            // Loop exited with a remainder below the next u32 threshold.
+            u32::try_from(experience).expect("experience remainder fits u32")
+        };""")
+
+combat = root / "crates/m2-server-core/tests/combat.rs"
+with combat.open("a") as f:
+    f.write(r'''
+
+#[test]
+fn kos_experience_remainder_survives_u32_accumulator_boundary() {
+    // Authored test values exercise the arithmetic boundary, not a balance
+    // recommendation or copied source progression data.
+    let mut sources = Sources::new();
+    sources.insert("content.toml", "format = 1\nname = \"large experience fixture\"\n").unwrap();
+    sources.insert("maps.toml",
+        "format = 1\n[[map]]\nname = \"test_map\"\nbase = [4600, 9600]\nsize = [256, 256]\n").unwrap();
+    sources.insert("monsters.toml", &MONSTERS.replace("experience = 100", "experience = 2400000000")).unwrap();
+    sources.insert("spawns/field.toml", SPAWNS).unwrap();
+    sources.insert("levels.toml",
+        "format = 1\n[[level]]\nlevel = 1\nexperience = 2500000000\n[[level]]\nlevel = 2\nexperience = 2500000000\n").unwrap();
+    let mut h = Harness::with_content(Config::default(), parse(&sources).unwrap());
+    h.quiet_ticks = true;
+    let alice = enter(&mut h, "alice", "Hero");
+    h.walk(alice, 1, 475_000, 966_800);
+    h.wait(2_000);
+    assert!(hit_until_dead(&mut h, alice, HOPPER, 10));
+    assert_eq!((points(&h, alice)[1], points(&h, alice)[3]), (1, 2_400_000_000));
+    run_for(&mut h, 16_000);
+    h.wait(200);
+    assert!(hit_until_dead(&mut h, alice, HOPPER, 10));
+    assert_eq!((points(&h, alice)[1], points(&h, alice)[3]), (2, 2_300_000_000));
+    h.close(alice);
+    let game = h.join("alice");
+    h.select(game, 0);
+    h.enter(game);
+    assert_eq!((points(&h, game)[1], points(&h, game)[3]), (2, 2_300_000_000));
+    println!("KOS_EXPERIENCE_U32_BOUNDARY_RECONNECT_PASS");
+}
+''')
