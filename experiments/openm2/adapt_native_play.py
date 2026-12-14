@@ -242,12 +242,12 @@ patch("crates/m2-cli/src/window.rs",lambda s:one(s,'''        let instance =
 # Use the conservative single-sample surface path on Android only; do not
 # change shaders, textures, depth format or desktop rendering. Requalify.
 patch("crates/m2-cli/src/window.rs",lambda s:one(s,
-    "        let renderer = Renderer::new(&gpu, format, gpu.sample_count(format))?;",
+    "        let renderer = Renderer::new_with_terrain_quality(&gpu, format, gpu.sample_count(format), terrain_quality)?;",
     """        #[cfg(not(target_os = "android"))]
         let samples = gpu.sample_count(format);
         #[cfg(target_os = "android")]
         let samples = 1;
-        let renderer = Renderer::new(&gpu, format, samples)?;
+        let renderer = Renderer::new_with_terrain_quality(&gpu, format, samples, terrain_quality)?;
         #[cfg(target_os = "android")]
         eprintln!("KOS_ANDROID_SURFACE_SAMPLES={samples}");"""))
 
