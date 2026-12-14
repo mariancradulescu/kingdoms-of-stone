@@ -21,6 +21,75 @@ from .export_verified_loose_media import CERT,CERT_SHA,SLICE
 LIMIT=64*1024**2
 CHUNK=1024**2
 
+def acquire_exact_hyperion(dest):
+    """Retry the existing exact mirror, then the publisher's advertised link.
+
+    Source acquisition only. Never accept a replacement build and never
+    publish private Drive IDs or decoded files. No third-party communication.
+    """
+    import time
+    from html.parser import HTMLParser
+    from urllib.parse import urljoin,urlsplit,parse_qs
+    from urllib.request import Request,urlopen
+
+    source=SOURCES["HYPERION2"]
+    for attempt in range(2):
+        try:
+            acquire("HYPERION2",dest)
+            return "existing_verified_mirror"
+        except (ValueError,subprocess.CalledProcessError):
+            dest.unlink(missing_ok=True)
+            if attempt==0: time.sleep(8)
+    page="https://www.hyperion2.ro/download"
+    official={"hyperion2.ro","www.hyperion2.ro"}
+    class Links(HTMLParser):
+        def __init__(self):
+            super().__init__(convert_charrefs=True)
+            self.links=[]
+        def handle_starttag(self,tag,attrs):
+            if tag=="a":
+                a=dict(attrs)
+                if a.get("href"): self.links.append(a["href"])
+    with urlopen(Request(page,headers={"User-Agent":"KOS-source-verification/1.0"}),timeout=30) as response:
+        if urlsplit(response.geturl()).hostname not in official:
+            raise ValueError("publisher page redirected outside official domain")
+        html=response.read(2*1024**2+1)
+        if len(html)>2*1024**2:
+            raise ValueError("publisher page exceeds bounded read")
+    parser=Links(); parser.feed(html.decode("utf-8",errors="replace"))
+    candidates=[]
+    for href in parser.links:
+        url=urljoin(page,href)
+        p=urlsplit(url)
+        if p.scheme!="https" or p.username or p.password: continue
+        if p.hostname in official and (p.path.lower().endswith((".rar",".zip",".7z")) or
+            (p.path.rstrip("/")!="/download" and p.path.lower().startswith(("/download/","/downloads/","/client/")))):
+            candidates.append(("direct",url))
+        elif p.hostname=="drive.google.com":
+            m=__import__("re").fullmatch(r"/file/d/([A-Za-z0-9_-]+)/view/?",p.path)
+            ids=parse_qs(p.query).get("id",[])
+            ident=m.group(1) if m else ids[0] if p.path in ("/uc","/open") and len(ids)==1 else ""
+            if __import__("re").fullmatch(r"[A-Za-z0-9_-]{20,100}",ident):
+                candidates.append(("drive",ident))
+    candidates=list(dict.fromkeys(candidates))
+    if not candidates or len(candidates)>6:
+        raise ValueError("no unambiguous publisher download candidates")
+    for mode,value in candidates:
+        try:
+            if mode=="drive":
+                subprocess.run(["gdown",value,"-O",str(dest),"--quiet"],check=True,timeout=1500,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            else:
+                subprocess.run(["curl","--fail","--silent","--location","--proto","=https","--proto-redir","=https",
+                    "--max-filesize",str(source["bytes"]),"--max-time","1500","--output",str(dest),value],check=True,
+                    stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            if dest.stat().st_size==source["bytes"] and digest(dest)==source["sha256"]:
+                print("KOS_FULL_ARCHIVE_SHA256_PASS HYPERION2",source["bytes"],flush=True)
+                return "publisher_advertised_exact_copy"
+        except (OSError,subprocess.SubprocessError):
+            pass
+        dest.unlink(missing_ok=True)
+    raise ValueError("publisher downloads did not yield the exact archived snapshot")
+
 def clear_records(path,z):
     # Reconcile the one budget-deferred record, not the 424 previously exported.
     expected_sha="305eae71956891d4a3cfb43c25f883dab529aa2e94d8f0eb82f1c272ed91bcbe"
@@ -76,8 +145,10 @@ def run(out):
         with tempfile.TemporaryDirectory(prefix="hyperion-clear-",dir=out.parent) as t:
             work=Path(t)
             original=work/s["file"]
-            acquire("HYPERION2",original)
+            receipt["stage"]="acquisition"
+            receipt["acquisition_route"]=acquire_exact_hyperion(original)
             receipt["source_verified"]=True
+            receipt["stage"]="clear_record_reconciliation"
             staged=work/"environment.data"
             with open_archive(original) as a:
                 candidates=[m for m in a.infolist() if not m.is_dir() and PurePosixPath(m.filename.replace("\\","/")).name.lower()=="environment.data" and PurePosixPath(m.filename.replace("\\","/")).parent.name.lower()=="pack"]
