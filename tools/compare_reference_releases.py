@@ -109,9 +109,12 @@ def identity(row):
     rec=row["selected"]
     return rec["sha256"],rec["bytes"]
 
-def compare(old,new,old_version,new_version):
-    if revision(new_version)<=revision(old_version):
-        raise ValueError("new reference must be newer")
+def compare(old,new,old_version,new_version,refresh_same_reference=False):
+    a,b=revision(old_version),revision(new_version)
+    if b<a or (a==b and not refresh_same_reference):
+        raise ValueError("new reference must be newer or explicitly refreshed")
+    if refresh_same_reference and a!=b:
+        raise ValueError("same-reference refresh requires equal version labels")
     before,old_locale=select(old)
     after,new_locale=select(new)
     changes=[]
@@ -137,7 +140,8 @@ def compare(old,new,old_version,new_version):
     locale_state=("bytes_changed" if (old_locale["sha256"],old_locale["bytes"])!=(new_locale["sha256"],new_locale["bytes"])
                   else "provenance_changed" if old_locale!=new_locale else "unchanged")
     return {"schema":1,"old_reference_label":old_version,"new_reference_label":new_version,
-            "labels_operator_declared":True,"official_version_verified":False,
+            "labels_operator_declared":True,"same_reference_refresh":refresh_same_reference,
+            "official_version_verified":False,
             "reference_fidelity_verified":False,"runtime_verified":False,
             "absence_is_not_confirmed_official_removal":True,
             "old_count":len(before),"new_count":len(after),
@@ -153,9 +157,11 @@ def main():
     p.add_argument("--old-version",required=True)
     p.add_argument("--new-version",required=True)
     p.add_argument("--out",type=Path,required=True)
+    p.add_argument("--refresh-same-reference",action="store_true",
+                   help="incorporate newly available source data for the current official target")
     args=p.parse_args()
     old,a=load(args.old);new,b=load(args.new)
-    report=compare(old,new,args.old_version,args.new_version)
+    report=compare(old,new,args.old_version,args.new_version,args.refresh_same_reference)
     report["old_manifest_sha256"]=a;report["new_manifest_sha256"]=b
     with args.out.open("x",encoding="utf-8") as f:
         json.dump(report,f,ensure_ascii=False,indent=2,sort_keys=True,allow_nan=False)

@@ -158,7 +158,9 @@ def reconcile(assets,graphic,server):
             "operator_only_tables_not_imported":server["operator_only_tables_not_imported"]}
 
 
-def group_packs(raw, encoding="utf-8-sig"):
+MT2009_GROUP_PROFILE = "mt2009_2_12_loader_v1"
+
+def group_packs(raw, encoding="utf-8-sig", source_profile=None, audit=None):
     """Read the classic server group.txt grammar; reject unsupported variants.
 
     Names are metadata only; group and mob IDs and member order are retained.
@@ -166,6 +168,8 @@ def group_packs(raw, encoding="utf-8-sig"):
     """
     if len(raw) > 32 * 1024 * 1024:
         raise ValueError("group table exceeds input size limit")
+    if source_profile not in (None, MT2009_GROUP_PROFILE) or (source_profile and audit is None):
+        raise ValueError("unsupported source profile or missing audit")
     groups, seen, current, state = [], set(), None, "group"
 
     def number(token, maximum=4294967295):
@@ -199,9 +203,12 @@ def group_packs(raw, encoding="utf-8-sig"):
                 if current["number"] is None or current["leader"] is None:
                     raise ValueError("group requires Vnum and Leader")
                 if current["number"] in seen:
-                    raise ValueError("duplicate group number")
-                seen.add(current["number"])
-                groups.append(current)
+                    if source_profile is None:
+                        raise ValueError("duplicate group number")
+                    audit.setdefault("shadowed_groups", []).append(current)
+                else:
+                    seen.add(current["number"])
+                    groups.append(current)
                 state = "group"
             elif key == "vnum" and len(words) == 2 and current["number"] is None:
                 current["number"] = number(words[1])
@@ -278,7 +285,7 @@ def server_spawn_inputs(root):
     return manifest, rows, missing
 
 def prepare(client,out,openm2,server,group_txt=None,group_encoding="utf-8-sig",server_map_root=None,
-            group_group_txt=None,collection_policy=None):
+            group_group_txt=None,collection_policy=None,group_source_profile=None):
     client=client.resolve(strict=True)
     openm2=openm2.resolve(strict=True)
     server=server.resolve(strict=True)
@@ -294,6 +301,8 @@ def prepare(client,out,openm2,server,group_txt=None,group_encoding="utf-8-sig",s
         raise ValueError("empty source")
     binaries={"openm2":digest(openm2),"openm2_server":digest(server)}
     group_data = None
+    if group_source_profile and group_txt is None:
+        raise ValueError("group source profile requires group.txt")
     if group_txt is not None:
         if group_txt.is_symlink():
             raise ValueError("group table must not be a symlink")
@@ -303,12 +312,14 @@ def prepare(client,out,openm2,server,group_txt=None,group_encoding="utf-8-sig",s
         if group_txt.stat().st_size > 32 * 1024 * 1024:
             raise ValueError("group table exceeds input size limit")
         raw = group_txt.read_bytes()
-        packs, groups = group_packs(raw, group_encoding)
+        group_audit = {}
+        packs, groups = group_packs(raw, group_encoding, group_source_profile, group_audit)
         group_data = {"source_sha256": hashlib.sha256(raw).hexdigest(),
                       "source_bytes": len(raw), "encoding": group_encoding,
                       "packs": len(groups), "members": sum(len(g["members"]) for g in groups),
                       "source_labels_not_used_by_target": True,
-                      "group_group_supported": False}
+                      "group_group_supported": False,
+                      "source_profile":group_source_profile,"source_audit":group_audit}
     collection_data = None
     if (group_group_txt is None) != (collection_policy is None):
         raise ValueError("group_group.txt requires an explicit collection policy")
@@ -325,13 +336,15 @@ def prepare(client,out,openm2,server,group_txt=None,group_encoding="utf-8-sig",s
         if group_group_txt.is_relative_to(out) or group_group_txt == group_txt:
             raise ValueError("collection source must be distinct and outside output")
         collection_raw = source(group_group_txt)
+        collection_audit = {}
         collections = parse_collections(collection_raw,{g["number"] for g in groups},
-                                        collection_policy,group_encoding)
+                                        collection_policy,group_encoding,group_source_profile,collection_audit)
         collection_data = {"source_sha256":hashlib.sha256(collection_raw).hexdigest(),
             "source_bytes":len(collection_raw),"policy":collection_policy,
             "encoding":group_encoding,"definitions":len(collections),
             "choices":sum(len(c["choices"]) for c in collections),
-            "source_labels_not_used_by_target":True,"official_fidelity_verified":False}
+            "source_labels_not_used_by_target":True,"official_fidelity_verified":False,
+            "source_profile":group_source_profile,"source_audit":collection_audit}
         group_data["group_group_supported"] = True
     spawn_inputs = None
     if server_map_root is not None:
@@ -553,9 +566,11 @@ def main():
     parser.add_argument("--group-group-txt",type=Path,help="local server group_group.txt")
     parser.add_argument("--collection-policy",choices=["relative_weight_v1"],
                         help="must be positively established for the source server")
+    parser.add_argument("--group-source-profile",choices=[MT2009_GROUP_PROFILE],
+                        help="explicit source-specific loader semantics; never inferred")
     args=parser.parse_args()
     if args.modern_visual_layout:
-        if not args.modern_exporter or any((args.server,args.group_txt,args.server_map_root,args.group_group_txt,args.collection_policy)):
+        if not args.modern_exporter or any((args.server,args.group_txt,args.server_map_root,args.group_group_txt,args.collection_policy,args.group_source_profile)):
             parser.error("modern visual mode requires exporter and no server mapping inputs")
         prepare_modern_visual(args.client,args.out,args.openm2,args.modern_exporter,args.modern_visual_layout)
         print("Modern visual/record reports only; server gameplay mapping remains blocked.")
@@ -563,7 +578,7 @@ def main():
     if not args.server or args.modern_exporter:
         parser.error("classic paired import requires server and no modern exporter")
     passed=prepare(args.client,args.out,args.openm2,args.server,args.group_txt,args.group_encoding,args.server_map_root,
-                   args.group_group_txt,args.collection_policy)
+                   args.group_group_txt,args.collection_policy,args.group_source_profile)
     print("Local conversion reports written. Review reconciliation and losses; no playability certification.")
     return 0 if passed else 2
 

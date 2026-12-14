@@ -62,3 +62,15 @@ class ReferenceReleaseDeltaTests(unittest.TestCase):
             for version in ("latest","26.2","26.02.9","26.2.9.1",""):
                 with self.assertRaises(ValueError): revision(version)
             self.assertGreater(revision("26.2.10"),revision("26.2.9"))
+
+    def test_same_reference_can_refresh_when_new_sources_arrive(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            old=self.manifest(root/"old","26.2.10",{"a.dds":b"x"})
+            new=self.manifest(root/"new","26.2.10",{"a.dds":b"y","map/regen.txt":b"z"})
+            with self.assertRaises(ValueError): compare(old,new,"26.2.10","26.2.10")
+            result=compare(old,new,"26.2.10","26.2.10",True)
+            self.assertTrue(result["same_reference_refresh"])
+            self.assertEqual(result["counts"],{"added":1,"bytes_changed":1})
+            self.assertFalse(result["runtime_verified"])
+            with self.assertRaises(ValueError): compare(old,new,"26.2.10","26.2.9",True)
