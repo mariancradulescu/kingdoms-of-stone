@@ -58,7 +58,9 @@ def inventory(root):
         raise ValueError("empty asset folder")
     return files
 
-def launch_args(root, host, auth_port, game_port, pin, slot=None, mute=False):
+def launch_args(root, host, auth_port, game_port, pin, slot=None, mute=False, terrain_quality="balanced"):
+    if terrain_quality not in {"economy","balanced","high"}:
+        raise ValueError("unsupported terrain quality")
     try:
         ipaddress.ip_address(host)
     except ValueError:
@@ -77,6 +79,7 @@ def launch_args(root, host, auth_port, game_port, pin, slot=None, mute=False):
             "--device-key",root+"/device.pem","--settings",root+"/settings.toml"]
     if slot is not None: args.extend(["--slot",str(slot)])
     if mute: args.append("--mute")
+    if terrain_quality != "balanced": args.extend(["--terrain-quality",terrain_quality])
     return args
 
 def add_bytes(tar, name, data):
@@ -168,12 +171,12 @@ class Device:
             print(f"KOS_REFERENCE_ARCHIVE_VERIFIED bytes={size} sha256={expected}",flush=True)
             return checksum
 
-def install(device, assets, host, auth_port, game_port, pin, slot=None, mute=False):
+def install(device, assets, host, auth_port, game_port, pin, slot=None, mute=False, terrain_quality="balanced"):
     files=inventory(assets)
     # Verify app identity/debug access and refuse any existing content before
     # transfer. Only an explicitly provided endpoint can be configured.
     private=device.app("pwd")+"/files"
-    args=launch_args(private,host,auth_port,game_port,pin,slot,mute)
+    args=launch_args(private,host,auth_port,game_port,pin,slot,mute,terrain_quality)
     device.run("shell","am","force-stop",PACKAGE)
     device.app("mkdir","-p","files")
     device.app("sh","-c","test ! -e files/assets && test ! -e files/launch.json")
@@ -227,10 +230,11 @@ def main():
     parser.add_argument("--server-key",required=True)
     parser.add_argument("--slot",type=int)
     parser.add_argument("--mute",action="store_true")
+    parser.add_argument("--terrain-quality",choices=["economy","balanced","high"],default="balanced")
     args=parser.parse_args()
     binary=args.openm2.resolve(strict=True)
     # Validate launch options before expensive import or device mutations.
-    launch_args("/private/files",args.host,args.auth_port,args.game_port,args.server_key,args.slot,args.mute)
+    launch_args("/private/files",args.host,args.auth_port,args.game_port,args.server_key,args.slot,args.mute,args.terrain_quality)
     if args.client:
         if args.out is None or args.out.exists():
             parser.error("--client requires a new --out directory")
@@ -246,7 +250,7 @@ def main():
         assets=args.assets.resolve(strict=True)
     sp.run([str(binary),"assets","check",str(assets)],check=True)
     install(Device(args.adb,args.serial),assets,args.host,args.auth_port,args.game_port,
-            args.server_key,args.slot,args.mute)
+            args.server_key,args.slot,args.mute,args.terrain_quality)
     print("Start the installed native app. The device key is generated locally when needed.")
 
 if __name__=="__main__":
