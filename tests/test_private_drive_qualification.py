@@ -69,5 +69,26 @@ class QualificationTests(unittest.TestCase):
                 self.assertEqual(r["index_header_classes"],{"unqualified_size":1})
                 self.assertEqual(r["outer_index_members_verified"],0)
 
+    def test_alternate_pack_layout_and_no_cross_family_pairing(self):
+        clear=b"EPKD"+struct.pack("<II",2,0)
+        protected=b"MCOZ"+struct.pack("<III",8,8,12)+bytes(8)
+        with tempfile.TemporaryDirectory() as d:
+            p=self.archive(d,[("pack/root.index",protected),("pack/root.data",b"fixture"),
+                              ("pack/base.eix",clear),("pack/base.epk",b""),
+                              ("pack/mixed.index",clear),("pack/mixed.epk",b"")])
+            r=qualify(p)
+            self.assertEqual(r["complete_pack_pairs"],2)
+            self.assertEqual(r["unpaired_pack_stems"],2)
+            self.assertEqual(r["outer_index_members_verified"],2)
+            self.assertEqual(r["pack_layouts"]["index_data"],
+                             {"complete":1,"unpaired":1,"index_header_classes":{"protected":1}})
+            self.assertFalse(r["candidate_for_existing_clear_pack_stager"])
+            self.assertFalse(r["inner_content_decoded"])
+            p.unlink()
+            p=self.archive(d,[("pack/root.index",clear),("pack/root.data",b"")])
+            r=qualify(p)
+            self.assertEqual(r["index_header_classes"],{"plain_candidate":1})
+            self.assertFalse(r["candidate_for_existing_clear_pack_stager"])
+
 if __name__=="__main__":
     unittest.main()
