@@ -1,5 +1,7 @@
 # OWNER: Metin2 1:1 — mandatory acceptance, 2026-12-10
 
+**Current OWNER direction (2026-12-14):** [OWNER mandate §17](OWNER_MANDATE.md) and [next-generation product plan](PRODUCT_DESIGN_PLAN.md) supersede earlier strict reproduction-only wording. Metin2 is the reference baseline, not a quality ceiling. All compatible technical, content, native Android, rights and evidence constraints remain binding; distinguish deliberately approved enhancements from reference fidelity.
+
 This clarification supersedes all earlier generic MMORPG, "inspired by", substitute-art and original-vertical-slice wording. No restart, no new repository, no discarded verified technical evidence.
 
 ## Binding update — 2026-12-11
