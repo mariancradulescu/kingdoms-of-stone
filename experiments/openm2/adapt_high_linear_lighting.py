@@ -42,7 +42,7 @@ fn diffuse_lighting(albedo: vec3<f32>, irradiance: vec3<f32>) -> vec3<f32> {
     if frame.fog.w >= 1.5 {
         return srgb_encode(srgb_decode(albedo) * light);
     }
-    return albedo * light;
+    return albedo * min(irradiance, vec3<f32>(1.0));
 }
 '''
 terrain="crates/m2-render/src/shaders/terrain.wgsl"
