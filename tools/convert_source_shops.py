@@ -134,7 +134,8 @@ def run(archive,out):
     for shop in result:
         for good in shop['goods']:
             text+='\n[[good]]\n'+''.join(f'{k} = {v}\n' for k,v in good.items())
-    (out/'shops.toml').write_text(text,encoding='utf-8')
+    (out/'operator').mkdir()
+    (out/'operator'/'shops.toml').write_text(text,encoding='utf-8')
     (out/'receipt.json').write_text(json.dumps(report,indent=2,sort_keys=True)+'\n',encoding='utf-8')
     return report
 

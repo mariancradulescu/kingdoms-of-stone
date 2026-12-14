@@ -9,7 +9,7 @@ Local actual snapshot result: 12 standard direct-NPC shop candidates, 129 goods,
 Local use:
 ```sh
 python3 -m tools.convert_source_shops --archive /local/MT2009-PLUS-Serwer-2.12.0.zip --out /local/shop-candidate
-python3 -m tools.qualify_operator_content --content /local/paired/content --operator /local/shop-candidate --out /local/qualified-shops --server /local/openm2-server
+python3 -m tools.qualify_operator_content --content /local/paired/content --operator /local/shop-candidate/operator --out /local/qualified-shops --server /local/openm2-server
 ```
 
 The existing native operator validator must check the actual imported item/NPC identities, stack limits, geometry and sell-back price constraints. The conversion alone is not qualified gameplay, and price behavior is baseline-only even if native validation succeeds. No automatic activation, no modern official parity claim, no change to rendering or storage architecture. Actual matching client content not yet available.
