@@ -40,6 +40,7 @@ jobs:
           grep -F 'KOS_HIGH_RES_TERRAIN_GPU_PASS side=1024' "$dest/terrain-quality-tests.log"
           grep -F KOS_MODERN_WATER_GPU_ANIMATION_PASS "$dest/terrain-quality-tests.log"
           grep -F KOS_HIGH_LINEAR_LIGHT_GPU_PASS "$dest/terrain-quality-tests.log"
+          grep -F KOS_HIGH_TERRAIN_LINEAR_MIPS_PASS "$dest/terrain-quality-tests.log"
           grep -F KOS_DYNAMIC_MODEL_SHADOW_GPU_PASS "$dest/terrain-quality-tests.log"
           grep -F KOS_DYNAMIC_MODEL_RECEIVER_GPU_PASS "$dest/terrain-quality-tests.log"
           cargo +1.99.1 test --locked -p m2-render --test gpu -- --nocapture 2>&1 | tee "$dest/model-gpu-regression.log"

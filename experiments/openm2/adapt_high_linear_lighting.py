@@ -127,3 +127,86 @@ fn kos_high_linear_light_matches_reference_pixels() {
     println!("KOS_HIGH_LINEAR_LIGHT_GPU_PASS reference={expected}");
 }
 ''')
+
+
+# High-profile terrain colour mips: filter encoded diffuse colours in
+# linear light, then encode for the existing UNORM + shader decode path.
+# Keep the original largest level, alpha averaging, and all legacy profiles.
+# Do not apply to gloss, normal maps, shadow masks, UI or effects.
+terrain_rs=root/"crates/m2-render/src/terrain.rs"
+with terrain_rs.open("a") as f:
+    f.write('''
+
+/// Build the mip chain for square power-of-two terrain diffuse textures.
+/// RGB is sRGB encoded; alpha remains a linear scalar. The original top
+/// level is retained byte-for-byte, and no new source detail is invented.
+pub fn diffuse_mip_chain(image: RgbaImage) -> Result<Vec<RgbaImage>, RenderError> {
+    let side = image.width();
+    if side != image.height() || !side.is_power_of_two() {
+        return Err(RenderError::Texture("expected square power-of-two terrain layer".into()));
+    }
+    let decode: [f64;256] = std::array::from_fn(|i| {
+        let c = i as f64 / 255.0;
+        if c <= 0.04045 { c / 12.92 } else { ((c + 0.055)/1.055).powf(2.4) }
+    });
+    let encode = |v: f64| {
+        let c = if v <= 0.0031308 { v * 12.92 } else { 1.055 * v.powf(1.0/2.4) - 0.055 };
+        (c * 255.0).round().clamp(0.0,255.0) as u8
+    };
+    let mut levels = vec![image];
+    while let Some(last) = levels.last() {
+        let w = last.width();
+        if w == 1 { break; }
+        let n = w/2;
+        let mut next = RgbaImage::new(n,n)?;
+        for y in 0..n {
+            for x in 0..n {
+                let mut rgb = [0.0;3];
+                let mut alpha = 0u32;
+                for (dx,dy) in [(0,0),(1,0),(0,1),(1,1)] {
+                    let p = last.pixel(2*x+dx,2*y+dy).unwrap_or_default();
+                    for c in 0..3 { rgb[c] += decode[usize::from(p[c])]; }
+                    alpha += u32::from(p[3]);
+                }
+                next.set_pixel(x,y,[encode(rgb[0]*0.25),encode(rgb[1]*0.25),
+                    encode(rgb[2]*0.25),((alpha+2)/4) as u8]);
+            }
+        }
+        levels.push(next);
+    }
+    Ok(levels)
+}
+''')
+patch("crates/m2-render/src/renderer.rs",
+'''            for (level, image) in (0..).zip(mip_chain(image)?) {''',
+'''            let levels = if self.terrain_quality == TerrainQuality::High {
+                crate::terrain::diffuse_mip_chain(image)?
+            } else {
+                mip_chain(image)?
+            };
+            for (level, image) in (0..).zip(levels) {''')
+p=root/"crates/m2-render/tests/terrain.rs"
+with p.open("a") as f:
+    f.write('''
+
+#[test]
+fn kos_high_terrain_diffuse_mips_preserve_linear_light() {
+    use m2_render::terrain::diffuse_mip_chain;
+    let mut source=RgbaImage::filled(2,2,[0,0,0,0]).unwrap();
+    source.set_pixel(0,0,[255,255,255,255]);
+    source.set_pixel(1,1,[255,255,255,255]);
+    let high=diffuse_mip_chain(source.clone()).unwrap();
+    let legacy=mip_chain(source.clone()).unwrap();
+    assert_eq!(high.len(),2);
+    assert_eq!(high[0].pixels(),source.pixels());
+    assert_eq!(high[1].pixel(0,0).unwrap(),[188,188,188,128]);
+    assert_eq!(legacy[1].pixel(0,0).unwrap(),[128,128,128,128]);
+    let constant=RgbaImage::filled(16,16,[42,75,96,123]).unwrap();
+    for level in diffuse_mip_chain(constant).unwrap() {
+        assert_eq!(level.pixel(0,0).unwrap(),[42,75,96,123]);
+    }
+    assert!(diffuse_mip_chain(RgbaImage::filled(3,3,[0;4]).unwrap()).is_err());
+    assert!(diffuse_mip_chain(RgbaImage::filled(2,4,[0;4]).unwrap()).is_err());
+    println!("KOS_HIGH_TERRAIN_LINEAR_MIPS_PASS");
+}
+''')
