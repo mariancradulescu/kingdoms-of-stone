@@ -43,3 +43,39 @@ class GroupCollectionTests(unittest.TestCase):
             self.assertFalse(report["official_fidelity_verified"])
             self.assertFalse(report["runtime_verified"])
             with self.assertRaises(FileExistsError): convert(groups,raw,out,POLICY,"utf-8-sig")
+
+
+    def test_mt2009_loader_profile_keeps_first_and_uses_effective_uniform_weights(self):
+        from tools.prepare_reference_corpus import group_packs, MT2009_GROUP_PROFILE
+        profile = MT2009_GROUP_PROFILE
+        raw = (b"Group a\n{\nVnum 7\nLeader a 1001\n}\n"
+               b"Group b\n{\nVnum 7\nLeader b 1002\n}\n"
+               b"Group c\n{\nVnum 8\nLeader c 1003\n}\n")
+        with self.assertRaises(ValueError):
+            group_packs(raw)
+        audit = {}
+        _, packs = group_packs(raw, source_profile=profile, audit=audit)
+        self.assertEqual([x["leader"] for x in packs], [1001,1003])
+        self.assertEqual(audit["shadowed_groups"][0]["leader"],1002)
+        collections = (b"Group a\n{\nVnum 7\n1 7 6\n2 8 4\n}\n"
+                       b"Group b\n{\nVnum 7\n1 8 2\n}\n")
+        with self.assertRaises(ValueError):
+            parse_collections(collections,{7,8},POLICY)
+        audit = {}
+        groups = parse_collections(collections,{7,8},POLICY,source_profile=profile,audit=audit)
+        self.assertEqual(groups,[{"number":7,"policy":POLICY,
+                                  "choices":[{"pack":7,"weight":1},{"pack":8,"weight":1}]}])
+        self.assertEqual(audit["shadowed_collection_ids"],[7])
+        self.assertEqual(audit["raw_collections"][0]["choices"][0]["weight"],6)
+        self.assertEqual(audit["raw_collections"][1]["choices"][0]["weight"],2)
+        with tempfile.TemporaryDirectory() as tmp:
+            import json,tomllib
+            root=Path(tmp)
+            (root/"group.txt").write_bytes(raw)
+            (root/"group_group.txt").write_bytes(collections)
+            convert(root/"group.txt",root/"group_group.txt",root/"out",POLICY,"latin1",profile)
+            self.assertEqual(len(tomllib.loads((root/"out/packs.toml").read_text())["pack"]),2)
+            result=json.loads((root/"out/result.json").read_text())
+            self.assertEqual(result["source_profile"],profile)
+            self.assertFalse(result["effective_weights_equal_raw"])
+            self.assertTrue(result["raw_weights_preserved"])

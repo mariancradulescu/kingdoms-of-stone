@@ -11,9 +11,9 @@ import re
 import shlex
 
 if __package__:
-    from .prepare_reference_corpus import group_packs, write_json
+    from .prepare_reference_corpus import group_packs, write_json, MT2009_GROUP_PROFILE
 else:
-    from prepare_reference_corpus import group_packs, write_json
+    from prepare_reference_corpus import group_packs, write_json, MT2009_GROUP_PROFILE
 
 POLICY = "relative_weight_v1"
 MAX_FILE = 32 * 1024 * 1024
@@ -26,7 +26,9 @@ def positive(token):
         raise ValueError("integer outside u32 range")
     return value
 
-def parse_collections(raw, packs, policy, encoding="utf-8-sig"):
+def parse_collections(raw, packs, policy, encoding="utf-8-sig", source_profile=None, audit=None):
+    if source_profile not in (None, MT2009_GROUP_PROFILE) or (source_profile and audit is None):
+        raise ValueError("unsupported source profile or missing audit")
     if policy != POLICY:
         raise ValueError("unsupported or unqualified collection policy")
     if len(raw) > MAX_FILE:
@@ -54,14 +56,24 @@ def parse_collections(raw, packs, policy, encoding="utf-8-sig"):
             elif words == ["}"]:
                 if current["number"] is None or not current["choices"]:
                     raise ValueError("missing collection identity or choices")
+                if source_profile:
+                    audit.setdefault("raw_collections", []).append({"number":current["number"],
+                        "choices":[dict(choice) for choice in current["choices"]]})
+                    # The qualified source loader reads the third column but
+                    # calls AddMember without it; the default is one.
+                    for choice in current["choices"]:
+                        choice["weight"] = 1
                 if current["number"] in seen:
-                    raise ValueError("duplicate collection identity")
-                if sum(c["weight"] for c in current["choices"]) > 0xffffffff:
-                    raise ValueError("collection total weight exceeds u32")
-                if len(groups) >= 65536:
-                    raise ValueError("too many collections")
-                groups.append(current)
-                seen.add(current["number"])
+                    if source_profile is None:
+                        raise ValueError("duplicate collection identity")
+                    audit.setdefault("shadowed_collection_ids", []).append(current["number"])
+                else:
+                    if sum(c["weight"] for c in current["choices"]) > 0xffffffff:
+                        raise ValueError("collection total weight exceeds u32")
+                    if len(groups) >= 65536:
+                        raise ValueError("too many collections")
+                    groups.append(current)
+                    seen.add(current["number"])
                 state = "group"
             elif key == "vnum" and len(words) == 2 and current["number"] is None:
                 current["number"] = positive(words[1])
@@ -91,14 +103,17 @@ def source(path):
 def sha(raw):
     return hashlib.sha256(raw).hexdigest()
 
-def convert(group_txt, group_group_txt, out, policy, encoding):
+def convert(group_txt, group_group_txt, out, policy, encoding, source_profile=None):
     out = out.resolve()
     if out.exists():
         raise FileExistsError("output must be new")
     raw_packs, raw_collections = source(group_txt), source(group_group_txt)
-    _, packs = group_packs(raw_packs,encoding)
-    groups = parse_collections(raw_collections,{p["number"] for p in packs},policy,encoding)
+    pack_audit, collection_audit = {}, {}
+    pack_toml, packs = group_packs(raw_packs,encoding,source_profile,pack_audit)
+    groups = parse_collections(raw_collections,{p["number"] for p in packs},policy,encoding,source_profile,collection_audit)
     out.mkdir()
+    if source_profile:
+        (out/"packs.toml").write_text(pack_toml,encoding="utf-8")
     target = out/"collections.json"
     write_json(target,groups)
     import json
@@ -112,6 +127,11 @@ def convert(group_txt, group_group_txt, out, policy, encoding):
         "collections_sha256":sha(target.read_bytes()),"collections":len(groups),
         "choices":sum(len(g["choices"]) for g in groups),
         "raw_weights_preserved":True,"source_labels_not_used_by_target":True,
+        "source_profile":source_profile,"pack_source_audit":pack_audit,
+        "collection_source_audit":collection_audit,
+        "effective_weights_equal_raw":source_profile is None,
+        "packs":len(packs),
+        "packs_sha256":sha((out/"packs.toml").read_bytes()) if source_profile else None,
         "official_fidelity_verified":False,"reference_version_verified":False,
         "runtime_verified":False
     })
@@ -124,8 +144,9 @@ def main():
     parser.add_argument("--out",type=Path,required=True)
     parser.add_argument("--policy",choices=[POLICY],required=True)
     parser.add_argument("--encoding",default="utf-8-sig")
+    parser.add_argument("--source-profile",choices=[MT2009_GROUP_PROFILE])
     args=parser.parse_args()
-    convert(args.group_txt,args.group_group_txt,args.out,args.policy,args.encoding)
+    convert(args.group_txt,args.group_group_txt,args.out,args.policy,args.encoding,args.source_profile)
     return 0
 
 if __name__ == "__main__":
