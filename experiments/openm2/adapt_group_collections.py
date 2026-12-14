@@ -482,17 +482,8 @@ for path in ("crates/m2-formats/tests/script.rs","crates/m2-cli/tests/content.rs
     f=root/path
     import re
     txt=f.read_text()
-    txt,n=re.subn(r"(?m)^(\s*)respawn(?:: 60)?,\n(\s*)chance(?=:|,)",r"\1respawn_PLACEHOLDER,\n\1source_period_upper: None,\n\2chance",txt)
-    # Distinguish the existing shorthand and the explicit literal constructors.
-    if path.endswith("script.rs"):
-        assert n==1,n
-        txt=txt.replace("respawn_PLACEHOLDER,","respawn,")
-    elif path.endswith("content.rs"):
-        assert n==2,n
-        txt=txt.replace("respawn_PLACEHOLDER,","respawn,",1).replace("respawn_PLACEHOLDER,","respawn: 60,",1)
-    else:
-        assert n==1,n
-        txt=txt.replace("respawn_PLACEHOLDER,","respawn: 60,")
+    txt,n=re.subn(r"(?m)^([ \t]*)(respawn(?:: 60)?,)\n([ \t]*)chance(?=:|,)",r"\1\2\n\1source_period_upper: None,\n\3chance",txt)
+    assert n>=1,(path,n)
     f.write_text(txt)
 
 patch(model,'''    pub respawn: f64,
