@@ -6,6 +6,8 @@ be expressed in its supported schema. No downloads, upload, deployment, or
 assertion of reference fidelity.
 """
 import argparse
+import json
+import tomllib
 from pathlib import Path
 import re
 import subprocess as sp
@@ -60,18 +62,80 @@ def copy_verified(src, dest, rows):
         if p.stat().st_size != row["bytes"] or digest(p) != row["sha256"]:
             raise ValueError("source changed while copying: " + rel)
 
-def qualify(content, operator, out, server):
-    content, operator, server = (p.resolve(strict=True) for p in (content, operator, server))
+def reconcile_transitions(target, transitions):
+    """Check all declared transitions and prevent unintended shared-set activation.
+
+    Read only the already staged native tables; do not guess target/set mappings.
+    Native content check still runs, independently, for the complete staged world.
+    """
+    raw = json.loads(transitions.read_text(encoding="utf-8"))
+    if not isinstance(raw, list) or not raw or len(raw) > 200000:
+        raise ValueError("invalid refinement transition list")
+    items = tomllib.loads((target / "items.toml").read_text(encoding="utf-8"))["item"]
+    recipes = tomllib.loads((target / "upgrades.toml").read_text(encoding="utf-8")).get("set", [])
+    index = {r["vnum"]: r for r in items}
+    sets = {r["set"] for r in recipes}
+    if len(index) != len(items) or len(sets) != len(recipes):
+        raise ValueError("duplicate native item or recipe identity")
+    selected = {}
+    mismatches = []
+    for row in raw:
+        if not isinstance(row, dict) or set(row) != {"item", "target", "set"}:
+            raise ValueError("invalid transition fields")
+        v, dst, sid = (row[k] for k in ("item", "target", "set"))
+        if any(type(x) is not int for x in (v, dst, sid)) or not (
+            0 < v <= 0xffffffff and 0 < dst <= 0xffffffff and 0 < sid <= 65535
+        ) or v == dst or v in selected:
+            raise ValueError("invalid or duplicate transition identity")
+        selected[v] = (dst, sid)
+        native = index.get(v, {})
+        reasons = []
+        if v not in index or dst not in index:
+            reasons.append("missing_native_identity")
+        if native.get("upgrade", 0) != dst or native.get("upgrade_set", 0) != sid:
+            reasons.append("native_transition_differs")
+        if sid not in sets:
+            reasons.append("missing_recipe")
+        if reasons:
+            mismatches.append({"item": v, "reasons": reasons})
+    unexpected = sorted(v for v, row in index.items()
+                        if row.get("upgrade_set") in sets
+                        and row.get("upgrade", 0) not in (0, v)
+                        and v not in selected)
+    return {"candidate_count": len(selected), "mismatches": mismatches,
+            "unexpected_shared_set_items": unexpected,
+            "matched": not mismatches and not unexpected,
+            "items_modified": False, "gameplay_verified": False}
+
+
+def qualify(content, operator, out, server, transitions=None):
+    # Keep the existing single-directory Python API; the CLI may supply several.
+    operators = [operator] if isinstance(operator, Path) else list(operator)
+    if not operators:
+        raise ValueError("no supplemental content supplied")
+    content, server = (p.resolve(strict=True) for p in (content, server))
+    operators = [p.resolve(strict=True) for p in operators]
     out = out.resolve()
-    separate(content, operator, out)
+    separate(content, *operators, out)
+    if transitions is not None:
+        transitions = transitions.resolve(strict=True)
+        if not transitions.is_file() or transitions.stat().st_size > MAX_FILE:
+            raise ValueError("invalid transition candidate")
+        if transitions.is_relative_to(out):
+            raise ValueError("transition candidate must be outside output")
     if out.exists():
         raise FileExistsError("output must be new")
     if not server.is_file() or server.is_relative_to(out):
         raise ValueError("expected existing server executable outside output")
     base = checked_inventory(content)
-    extra = checked_inventory(operator)
+    inventories = [checked_inventory(p) for p in operators]
+    if any(not rows for rows in inventories):
+        raise ValueError("empty supplemental directory")
+    extra = [row for rows in inventories for row in rows]
     names = {row["path"] for row in base}
     supplied = {row["path"] for row in extra}
+    if len({r["path"].casefold() for r in extra}) != len(extra):
+        raise ValueError("conflicting supplemental tables; select one source explicitly")
     if not {"content.toml", "maps.toml", "monsters.toml", "items.toml"}.issubset(names):
         raise ValueError("incomplete imported server content")
     if not supplied:
@@ -91,6 +155,7 @@ def qualify(content, operator, out, server):
     report = {
         "schema": 1, "imported_files": base, "supplemental_files": extra,
         "server_sha256": binary_hash, "official_fidelity_verified": False,
+        "supplement_count": len(operators), "transition_candidate_checked": transitions is not None,
         "reference_version_verified": False, "playability_verified": False,
         "rights_verified": False, "accepted": False,
         "missing_operator_tables": sorted(TABLES - (names | supplied)),
@@ -99,17 +164,25 @@ def qualify(content, operator, out, server):
     }
     try:
         copy_verified(content, target, base)
-        copy_verified(operator, target, extra)
+        for operator_root, rows in zip(operators, inventories):
+            copy_verified(operator_root, target, rows)
         expected = sorted(base + extra, key=lambda row: row["path"])
+        transition_hash = digest(transitions) if transitions is not None else None
+        if transitions is not None:
+            report["transition_sha256"] = transition_hash
+            report["transition_reconciliation"] = reconcile_transitions(target, transitions)
         with (out / "content-check.log").open("xb") as log:
             result = sp.run([str(server), "content", "check", str(target)],
                             stdout=log, stderr=sp.STDOUT, check=False)
         report["content_check_exit"] = result.returncode
-        report["inputs_unchanged"] = (inventory(content) == base and inventory(operator) == extra
-                                      and digest(server) == binary_hash)
+        report["inputs_unchanged"] = (inventory(content) == base
+                                      and all(inventory(p) == rows for p, rows in zip(operators, inventories))
+                                      and digest(server) == binary_hash
+                                      and (transitions is None or digest(transitions) == transition_hash))
         report["output_conserved"] = inventory(target) == expected
         report["accepted"] = (result.returncode == 0 and report["inputs_unchanged"]
-                              and report["output_conserved"])
+                              and report["output_conserved"]
+                              and (transitions is None or report["transition_reconciliation"]["matched"]))
         return report["accepted"]
     except Exception as e:
         report["error"] = str(e)
@@ -119,10 +192,12 @@ def qualify(content, operator, out, server):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("content", "operator", "out", "server"):
+    for name in ("content", "out", "server"):
         parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--operator", type=Path, action="append", required=True)
+    parser.add_argument("--transitions", type=Path, help="optional exact local refinement transition candidate; no automatic item changes")
     args = parser.parse_args()
-    return 0 if qualify(args.content, args.operator, args.out, args.server) else 2
+    return 0 if qualify(args.content, args.operator, args.out, args.server, args.transitions) else 2
 
 if __name__ == "__main__":
     raise SystemExit(main())

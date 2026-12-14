@@ -1,7 +1,8 @@
 import tempfile
+import json
 import unittest
 from pathlib import Path
-from tools.qualify_operator_content import operator_file, checked_inventory, separate, copy_verified
+from tools.qualify_operator_content import operator_file, checked_inventory, separate, copy_verified, reconcile_transitions
 
 class OperatorContentTests(unittest.TestCase):
     def test_operator_namespace(self):
@@ -32,3 +33,23 @@ class OperatorContentTests(unittest.TestCase):
             with self.assertRaises(FileExistsError): copy_verified(src,dest,rows)
             (dest/p.name).unlink();p.write_text("format = 2\n")
             with self.assertRaises(ValueError): copy_verified(src,dest,rows)
+
+    def test_refinement_reconciliation_exact_and_shared_set(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root/"items.toml").write_text("format = 1\n[[item]]\nvnum = 10\nupgrade = 11\nupgrade_set = 2\n[[item]]\nvnum = 11\n")
+            (root/"upgrades.toml").write_text("format = 1\n[[set]]\nset = 2\n")
+            source = root/"transitions.json"
+            source.write_text(json.dumps([{"item":10,"target":11,"set":2}]))
+            self.assertTrue(reconcile_transitions(root, source)["matched"])
+            source.write_text(json.dumps([{"item":10,"target":11,"set":3}]))
+            self.assertFalse(reconcile_transitions(root, source)["matched"])
+            source.write_text(json.dumps([{"item":10,"target":11,"set":2}]))
+            with (root/"items.toml").open("a") as f:
+                f.write("[[item]]\nvnum = 12\nupgrade = 11\nupgrade_set = 2\n")
+            report = reconcile_transitions(root, source)
+            self.assertFalse(report["matched"])
+            self.assertEqual(report["unexpected_shared_set_items"], [12])
+            source.write_text(json.dumps([{"item":10,"target":11,"set":2}]*2))
+            with self.assertRaises(ValueError):
+                reconcile_transitions(root, source)
