@@ -1,0 +1,9 @@
+# Recovered experience progression — local direct Drive continuation
+
+Two existing private MT2009 ZIPs (2.12.0 server, 2.44.0 update) were reassembled from their original Drive parts, each part SHA-256, offset, total size, original SHA-256 and full ZIP CRC verified. No Google Cloud IAM, public sharing, SQL execution or new downloads from third-party websites.
+
+The 2.12.0 common SQL snapshot contains 120 experience rows. All 15 recovered channel CONFIG files agree on a cap of 120. Source GetNextExp reads the level-indexed experience table; the source configuration loads exp_table from the database, so panel exp_levels.json is not authoritative. 47/120 comparable panel values differ. Candidate native levels.toml contains exactly 119 transitions to level 120, preserves the terminal row as deferred and has 20 thresholds above signed 32-bit. This is snapshot-specific, not current live or final balance data. Actual local conversion and TOML readback performed. Source SQL SHA256 ada4462f51f564634d24a157b32c6dc21be99474819f7669bac53a212bcbdb35. Original archive SHA256 0acd4048d078111dd3b0fcb7cc96aa1cecc0d739bc7b580152c58e8dc1dcf431.
+
+The later update explicitly addresses signed SQL experience storage at high levels. Inspection of pinned OpenM2 uncovered a separate accumulator loss: saturating u32 addition discarded experience before subtracting level thresholds. Adapt existing server code to use a wider intermediate and keep the exact u32 remainder, with native combat/reconnect regression. No new data or authored art in public Git. Native CI and actual matching paired content still required, final balance and modern official parity unverified.
+
+Local command: python3 -m tools.convert_source_levels --archive /private/server.zip --out /private/levels-candidate. Use existing qualify_operator_content with the separate candidate operator directory; do not activate without validating full content.
