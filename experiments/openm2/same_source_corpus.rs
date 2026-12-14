@@ -936,6 +936,45 @@ flags = 4
     assert!(content.upgrades().smith(1002).is_some());
     assert_eq!(content.upgrades().sets().count(),1);
     assert_eq!(std::fs::read_to_string(&items).unwrap(),existing);
+    // Qualify independently produced tables together with the original import.
+    let first=folder.0.join("refine-operator");
+    let second=folder.0.join("level-operator");
+    std::fs::create_dir(&first).unwrap();
+    std::fs::create_dir(&second).unwrap();
+    std::fs::copy(out.join("content/upgrades.toml"),first.join("upgrades.toml")).unwrap();
+    std::fs::write(second.join("levels.toml"),b"format = 1\n[[level]]\nlevel = 1\nexperience = 250\n[[level]]\nlevel = 2\nexperience = 900\n").unwrap();
+    let transitions=folder.0.join("transitions.json");
+    std::fs::write(&transitions,b"[{\"item\":2301,\"target\":2302,\"set\":1}]").unwrap();
+    let combined=folder.0.join("combined-operator");
+    let execute=|destination:&std::path::Path| Command::new("python3")
+        .arg(std::env::var("KOS_OPERATOR_TOOL").unwrap())
+        .arg("--content").arg(folder.0.join("content"))
+        .arg("--operator").arg(&first).arg("--operator").arg(&second)
+        .arg("--transitions").arg(&transitions)
+        .arg("--out").arg(destination)
+        .arg("--server").arg(std::env::var("KOS_CORPUS_SERVER").unwrap())
+        .output().unwrap();
+    let result=execute(&combined);
+    assert!(result.status.success(),"{}{}",text(&result.stdout),text(&result.stderr));
+    let report:serde_json::Value=serde_json::from_slice(
+        &std::fs::read(combined.join("result.json")).unwrap()).unwrap();
+    assert_eq!(report["accepted"],true);
+    assert_eq!(report["supplement_count"],2);
+    assert_eq!(report["transition_reconciliation"]["matched"],true);
+    assert_eq!(report["inputs_unchanged"],true);
+    assert_eq!(report["output_conserved"],true);
+    std::fs::write(&transitions,b"[{\"item\":2301,\"target\":2302,\"set\":2}]").unwrap();
+    let mismatch=folder.0.join("mismatch-operator");
+    assert!(!execute(&mismatch).status.success());
+    let report:serde_json::Value=serde_json::from_slice(
+        &std::fs::read(mismatch.join("result.json")).unwrap()).unwrap();
+    assert_eq!(report["accepted"],false);
+    assert_eq!(report["transition_reconciliation"]["matched"],false);
+    std::fs::copy(first.join("upgrades.toml"),second.join("upgrades.toml")).unwrap();
+    let conflict=folder.0.join("conflict-operator");
+    assert!(!execute(&conflict).status.success());
+    assert!(!conflict.exists());
+    assert_eq!(std::fs::read_to_string(&items).unwrap(),existing);
     println!("KOS_GO_REFINEMENT_NATIVE_CONTENT_PASS");
 }
 
