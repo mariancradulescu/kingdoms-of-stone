@@ -19,7 +19,56 @@ MAP_FILE = re.compile(r"(?:^|/)map/([A-Za-z0-9_-]{1,128})/(regen|npc|boss|stone)
 MAX_FILE = 32 * 1024**2
 MAX_TOTAL = 256 * 1024**2
 
-def stage(archives, out):
+# Source-specific flags and intervals are not equivalent to the native
+# runtime's death-relative fixed timer. Preserve them without approximation.
+def source_seconds(token):
+    if not re.fullmatch(rb"[0-9smh]+",token) or not any(48 <= c <= 57 for c in token):
+        raise ValueError("unsupported source timer token")
+    value = pending = 0
+    for c in token:
+        if 48 <= c <= 57:
+            pending = pending*10+c-48
+        else:
+            value += pending*{115:1,109:60,104:3600}[c]
+            pending = 0
+        if value+pending > 0xffffffff:
+            raise ValueError("source timer overflow")
+    return value+pending
+
+def partition_spawn_rows(data):
+    ordinary, deferred, count = [], [], 0
+    for number,line in enumerate(data.splitlines(keepends=True),1):
+        words = line.split()
+        if not words or words[0].startswith(b"//"):
+            ordinary.append(line)
+            continue
+        if len(words) != 11:
+            raise ValueError(f"unsupported source row {number}")
+        kind = words[0].lower()
+        if kind[:1] not in (b"m",b"g",b"r",b"e",b"s") or kind[1:] not in (b"",b"a",b"h",b"d"):
+            raise ValueError(f"unsupported source kind at row {number}")
+        for token in words[1:6]:
+            if not re.fullmatch(rb"[+-]?[0-9]+",token) or not -2**31 <= int(token) < 2**31:
+                raise ValueError(f"invalid source coordinate at row {number}")
+        for token,maximum in zip((words[6],*words[8:]),(255,0xffffffff,0xffffffff,0xffffffff)):
+            if not re.fullmatch(rb"[0-9]+",token) or int(token)>maximum:
+                raise ValueError(f"invalid source number at row {number}")
+        parts = words[7].lower().split(b"-")
+        if len(parts) not in (1,2):
+            raise ValueError(f"unsupported source interval at row {number}")
+        lower = source_seconds(parts[0])
+        upper = source_seconds(parts[1]) if len(parts)==2 else None
+        flag = {b"h":"high_traffic_hours",b"d":"delayed_first_spawn"}.get(kind[1:])
+        if flag or upper is not None or not re.fullmatch(rb"[0-9]+[smh]?",parts[0]):
+            deferred.append({"line":number,"original_hex":line.hex(),
+                             "lower_seconds":lower,"upper_seconds":upper,
+                             "schedule_flag":flag})
+        else:
+            ordinary.append(line)
+            count += 1
+    return b"".join(ordinary),count,deferred
+
+def stage(archives, out, partition_source_schedules=False):
     if not archives:
         raise ValueError("supply at least one source archive")
     out = Path(out)
@@ -73,14 +122,40 @@ def stage(archives, out):
             dest.parent.mkdir(exist_ok=True)
             dest.write_bytes(data)
         _, rows, missing = server_spawn_inputs(root)
+        ordinary_root = result/"maps_ordinary_candidate"
+        if partition_source_schedules:
+            ordinary_root.mkdir()
         for row in rows:
             name, data, index = selected[(row["map"].casefold(),row["file"])]
             if row["sha256"] != hashlib.sha256(data).hexdigest():
                 raise RuntimeError("staged source changed")
             row["source_index"] = index
+            if partition_source_schedules:
+                ordinary,count,deferred=partition_spawn_rows(data)
+                candidate=ordinary_root/name/row["file"]
+                candidate.parent.mkdir(exist_ok=True)
+                candidate.write_bytes(ordinary)
+                # Independently reinsert the deferred lines at original positions.
+                pending={r["line"]:bytes.fromhex(r["original_hex"]) for r in deferred}
+                it=iter(candidate.read_bytes().splitlines(keepends=True))
+                restored=b"".join(pending[n] if n in pending else next(it)
+                    for n in range(1,len(data.splitlines(keepends=True))+1))
+                if restored != data or next(it,None) is not None:
+                    raise RuntimeError("source schedule partition lost original bytes")
+                row["ordinary_candidate_sha256"]=hashlib.sha256(ordinary).hexdigest()
+                row["ordinary_rows"]=count
+                row["deferred_rows"]=deferred
         receipt = {"schema":1,"sources":sources,"maps":len(spelling),
                    "files":rows,"missing_by_map":missing,
                    "absence_is_not_deletion":True,"runtime_verified":False}
+        if partition_source_schedules:
+            receipt["source_schedule_partition"]={
+                "original_root":"maps","ordinary_candidate_root":"maps_ordinary_candidate",
+                "ordinary_rows":sum(r["ordinary_rows"] for r in rows),
+                "deferred_count":sum(len(r["deferred_rows"]) for r in rows),
+                "affected_files":sum(bool(r["deferred_rows"]) for r in rows),
+                "exact_reconstruction_verified":True,
+                "candidate_is_not_complete_runtime_content":True}
         (result/"receipt.json").write_text(json.dumps(receipt,indent=2,sort_keys=True)+"\n",encoding="utf-8")
         if out.exists():
             raise FileExistsError("output must be new")
@@ -92,10 +167,13 @@ def main():
     parser.add_argument("--archive",type=Path,action="append",required=True,
                         help="compatible local server ZIP, oldest first")
     parser.add_argument("--out",type=Path,required=True)
+    parser.add_argument("--partition-source-schedules",action="store_true",
+                        help="separate ordinary syntax candidates; keep all originals and defer unsupported schedules")
     args = parser.parse_args()
-    receipt=stage(args.archive,args.out)
+    receipt=stage(args.archive,args.out,args.partition_source_schedules)
     print(json.dumps({"maps":receipt["maps"],"files":len(receipt["files"]),
-                      "sources":receipt["sources"]},sort_keys=True))
+                      "sources":receipt["sources"],
+                      "source_schedule_partition":receipt.get("source_schedule_partition")},sort_keys=True))
 
 if __name__ == "__main__":
     main()
