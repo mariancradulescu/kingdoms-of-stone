@@ -285,7 +285,7 @@ def server_spawn_inputs(root):
     return manifest, rows, missing
 
 def prepare(client,out,openm2,server,group_txt=None,group_encoding="utf-8-sig",server_map_root=None,
-            group_group_txt=None,collection_policy=None,group_source_profile=None,source_single_intervals=False):
+            group_group_txt=None,collection_policy=None,group_source_profile=None,source_single_intervals=False,source_world_intervals=False):
     client=client.resolve(strict=True)
     openm2=openm2.resolve(strict=True)
     server=server.resolve(strict=True)
@@ -346,7 +346,9 @@ def prepare(client,out,openm2,server,group_txt=None,group_encoding="utf-8-sig",s
             "source_labels_not_used_by_target":True,"official_fidelity_verified":False,
             "source_profile":group_source_profile,"source_audit":collection_audit}
         group_data["group_group_supported"] = True
-    if source_single_intervals and server_map_root is None:
+    if source_single_intervals and source_world_intervals:
+        raise ValueError("choose one source interval mode")
+    if (source_single_intervals or source_world_intervals) and server_map_root is None:
         raise ValueError("source intervals require explicit server map root")
     spawn_inputs = None
     if server_map_root is not None:
@@ -391,7 +393,10 @@ def prepare(client,out,openm2,server,group_txt=None,group_encoding="utf-8-sig",s
             extra.extend(["--server-spawn-manifest",spawn_manifest])
             if source_single_intervals:
                 extra.append("--source-single-intervals")
+            if source_world_intervals:
+                extra.append("--source-world-intervals")
             manifest["server_map_sources"]["source_single_intervals"]=source_single_intervals
+            manifest["server_map_sources"]["source_world_intervals"]=source_world_intervals
         # Both independent imports execute even if one fails. Do not start
         # any server or install anything onto a device automatically.
         g=run("assets-import",[openm2,"assets","import","--client",client,"--out",out/"assets",
@@ -574,9 +579,10 @@ def main():
     parser.add_argument("--group-source-profile",choices=[MT2009_GROUP_PROFILE],
                         help="explicit source-specific loader semantics; never inferred")
     parser.add_argument("--source-single-intervals",action="store_true")
+    parser.add_argument("--source-world-intervals",action="store_true")
     args=parser.parse_args()
     if args.modern_visual_layout:
-        if not args.modern_exporter or any((args.server,args.group_txt,args.server_map_root,args.group_group_txt,args.collection_policy,args.group_source_profile,args.source_single_intervals)):
+        if not args.modern_exporter or any((args.server,args.group_txt,args.server_map_root,args.group_group_txt,args.collection_policy,args.group_source_profile,args.source_single_intervals,args.source_world_intervals)):
             parser.error("modern visual mode requires exporter and no server mapping inputs")
         prepare_modern_visual(args.client,args.out,args.openm2,args.modern_exporter,args.modern_visual_layout)
         print("Modern visual/record reports only; server gameplay mapping remains blocked.")
@@ -584,7 +590,7 @@ def main():
     if not args.server or args.modern_exporter:
         parser.error("classic paired import requires server and no modern exporter")
     passed=prepare(args.client,args.out,args.openm2,args.server,args.group_txt,args.group_encoding,args.server_map_root,
-                   args.group_group_txt,args.collection_policy,args.group_source_profile,args.source_single_intervals)
+                   args.group_group_txt,args.collection_policy,args.group_source_profile,args.source_single_intervals,args.source_world_intervals)
     print("Local conversion reports written. Review reconciliation and losses; no playability certification.")
     return 0 if passed else 2
 
