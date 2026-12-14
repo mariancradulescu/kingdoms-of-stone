@@ -711,6 +711,7 @@ patch(server_mod,'''            group_timers: BTreeSet::new(),''','''           
 patch(mobs,'''pub(super) fn below(rng: &mut ChaCha20Rng, n: u32) -> u32 {''','''pub(super) fn below(rng: &mut ChaCha20Rng, n: u32) -> u32 {''')
 # Insert before the Group declaration's derive, not between a doc and its function.
 patch(mobs,'''/// Monsters that live in one area: those of a group of one monster, or one''','''/// One original row and its occupied owner slots.
+#[derive(Debug)]
 pub(super) struct SourceWorldRow {
     spawn: m2_content::GroupSpawn,
     active: BTreeSet<GroupId>,
