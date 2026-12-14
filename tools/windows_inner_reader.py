@@ -24,6 +24,20 @@ MAX_TOTAL=SLICE*(MAX_PARTS-2)
 MAX_ENTRIES=300000
 CHUNK=1024**2
 FORMATS={"7z","rar","rar5","zip","tar","gzip","bzip2","xz","cab","arj","lzh","lzma","zstd"}
+# Original verified whole-pack digests, independently reconciled against
+# the published outer archive's DEVILAY_INDEX_V1 declaration.
+HARDCORE_DIGESTS={
+ "etc.devilay":"4052a0997ac0c9aeedc302a7d2dcb01190ad5d6799c42932ae8f316bfc9693b6",
+ "hardcore.devilay":"c5e1656e7481e6aec1db4ac9790edbd90471da7c48836df6b564c9215700bc07",
+ "icon.devilay":"d41136f9e21d79c8dad2448118d3b6cd4313e488e1c9506edaf1f94d489dc0cd",
+ "locale.devilay":"78ba029ed3e777cc185648715e8a635dcc409826d0c3fea869f5f73b313812ab",
+ "maps.devilay":"ab9615268ea1f45684aac940acbd6b01671994f6171586faed4bba0ae4f27049",
+ "monster.devilay":"89720b906f8fcaa801127dd4d0c363c5f4f3146b8100438f07d3df2a16ebb867",
+ "npc.devilay":"f8cdf236397076bc9fa8c17c9cffa96a156a8820b9832be2705d11fd1cb024b1",
+ "oldschool.devilay":"c4b56fdc9efcdeab2987e093c70564c41fcd00876af2a524a9144284060012a3",
+ "pc.devilay":"a3cb81c4fc1234f57c6585149cc404d272115457bebf21133a631d4b10fcda4c",
+ "sound.devilay":"c73931bdbf35542ba45d3c6ca0d43ae6424cedde23db6136708564a685df9aa0"
+}
 
 def find_tool(name, fallback):
     p=shutil.which(name)
@@ -64,7 +78,31 @@ def listing(tool,path):
     return types[-1].lower(),rows
 
 def regular(row):
-    return row.get("Folder")!="+" and not row.get("Attributes","").startswith("D") and row.get("Encrypted","-")=="-" and not any(row.get(x) for x in ("Symbolic Link","Hard Link","Alternate Stream"))
+    # A negative SLT flag is a literal "-", not a positive link/stream.
+    return row.get("Folder","-")=="-" and not row.get("Attributes","").startswith("D") and row.get("Encrypted","-")=="-" and all(row.get(x,"") in ("","-") for x in ("Symbolic Link","Hard Link","Alternate Stream"))
+
+def hardcore_outer(path):
+    # Independently validate the original archive's regular unencrypted
+    # member types instead of interpreting optional SLT display flags.
+    import stat
+    import rarfile
+    if zipfile.is_zipfile(path):
+        with zipfile.ZipFile(path) as a:
+            rows=[{"Path":m.filename,"Size":str(m.file_size)} for m in a.infolist()
+                  if not m.is_dir() and not m.flag_bits&1 and
+                  stat.S_IFMT(m.external_attr>>16) in (0,stat.S_IFREG)
+                  and selected(m.filename,"HARDCORE")]
+    else:
+        with rarfile.RarFile(path,crc_check=True,errors="strict") as a:
+            if a.needs_password() or len(a.volumelist())!=1:
+                raise ValueError("unqualified outer archive")
+            rows=[{"Path":m.filename,"Size":str(m.file_size)} for m in a.infolist()
+                  if m.is_file() and not m.is_symlink() and m.file_redir is None
+                  and not m.needs_password() and selected(m.filename,"HARDCORE")]
+    paths=[r["Path"].replace("\\","/") for r in rows]
+    if len(paths)!=10 or set(paths)!={"HARDCORE/app/pack/"+n for n in HARDCORE_DIGESTS}:
+        raise ValueError("actual exact pack names or population differ")
+    return rows
 
 def safe(name):
     name=name.replace("\\","/")
@@ -119,8 +157,11 @@ def run(source,out):
             acquire(source,original)
             receipt["source_verified"]=True
             receipt["stage"]="outer_listing"
-            _,outer=listing(seven,original)
-            candidates=[r for r in outer if selected(r["Path"],source)]
+            if source=="HARDCORE":
+                candidates=hardcore_outer(original)
+            else:
+                _,outer=listing(seven,original)
+                candidates=[r for r in outer if selected(r["Path"],source)]
             expected=128 if source=="REMASTERED" else 10
             if len(candidates)!=expected:
                 raise ValueError("exact expected pack population not found")
@@ -132,11 +173,17 @@ def run(source,out):
                 for i,row in enumerate(candidates):
                     r={"ordinal":i,"path":row["Path"],"bytes":int(row["Size"]),"status":"unqualified","entries":[]}
                     rows.append(r)
-                    if not regular(row) or not safe(row["Path"]) or r["bytes"]+MAX_TOTAL+CHUNK>shutil.disk_usage(work).free:
+                    if not regular(row) or not safe(row["Path"]):
+                        r["status"]="unqualified_outer_member"
+                        continue
+                    if r["bytes"]+64*CHUNK>shutil.disk_usage(work).free:
+                        r["status"]="insufficient_staging_space"
                         continue
                     inner=work/"inner.bin"
                     try:
                         r["sha256"]=extract_to(seven,original,row,inner)
+                        if source=="HARDCORE" and r["sha256"]!=HARDCORE_DIGESTS[PurePosixPath(row["Path"].replace("\\","/")).name]:
+                            raise ValueError("declared inner pack digest mismatch")
                         kind,entries=listing(seven,inner)
                         r["format"]=kind
                         if kind not in FORMATS:
@@ -148,6 +195,9 @@ def run(source,out):
                             continue
                         if len({e["Path"].casefold() for e in files})!=len(files) or total+sum(int(e["Size"]) for e in files)>MAX_TOTAL:
                             r["status"]="ambiguous_or_bounded_export"
+                            continue
+                        if sum(int(e["Size"]) for e in files)*2+64*CHUNK>shutil.disk_usage(work).free:
+                            r["status"]="insufficient_export_space"
                             continue
                         # Require successful archive integrity test before exporting.
                         result=subprocess.run([seven,"t","-bb0","-bd","--",str(inner)],stdin=subprocess.DEVNULL,
@@ -172,6 +222,8 @@ def run(source,out):
                         inner.unlink(missing_ok=True)
                 manifest=json.dumps({"schema":1,"source":source,"packs":rows},sort_keys=True,indent=2).encode()+b"\n"
                 z.writestr("manifest.json",manifest)
+            if source=="HARDCORE" and sum("sha256" in r for r in rows)!=10:
+                raise ValueError("not all ten exact packs were read; no successful coverage claim")
             receipt["stage"]="result_readback"
             with zipfile.ZipFile(bundle) as z:
                 expected_members={"manifest.json"}
