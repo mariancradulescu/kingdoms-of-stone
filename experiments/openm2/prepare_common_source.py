@@ -50,6 +50,7 @@ def prepare(root, project, dest):
         ("experiments/openm2/adapt_modern_water.py", []),
         ("experiments/openm2/adapt_high_linear_lighting.py", []),
         ("experiments/openm2/adapt_dynamic_model_shadows.py", []),
+        ("experiments/openm2/adapt_dynamic_model_receivers.py", []),
     ]
     for script, extra in adapters:
         sp.run([sys.executable, str(project/script), str(root),
