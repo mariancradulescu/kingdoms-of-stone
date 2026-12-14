@@ -91,7 +91,7 @@ try:
     desktop=private/"desktop.png"
     out=sp.check_output(["xvfb-run","-a",str(host/"openm2"),"play",*common,
         "--device-key",str(key),"--slot","0","--no-browser","--mute",
-        "--assets",str(host/"runtime-assets"),"--size","1280x720",
+        "--assets",str(host/"runtime-assets"),"--size","1280x720","--terrain-quality","high",
         "--screen","game","--stay","2","--screenshot",str(desktop)],
         stderr=sp.STDOUT,timeout=150,text=True)
     (evidence/"desktop-reference.log").write_text(out)
@@ -132,7 +132,7 @@ try:
     sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
     from tools.install_reference_content import Device, install
     manifest=install(Device(timeout=120),host/"runtime-assets","127.0.0.1",
-                     11002,13001,pin,slot=0,mute=True)
+                     11002,13001,pin,slot=0,mute=True,terrain_quality="high")
     (evidence/"provisioning-result.json").write_text(json.dumps({
         "manifest_sha256":manifest,"device_sha256_verified":True,
         "test_fixture_only":True},indent=2))
@@ -156,6 +156,7 @@ try:
     log=wait_log("KOS_REFERENCE_SCREEN: KOSNative on m", "graphical-device.log")
     assert "KOS_REFERENCE_NATIVE_ENTRY" in log
     assert "KOS_ANDROID_SURFACE_SAMPLES=1" in log
+    assert "KOS_GAME_GRAPHICS_PROFILE=High" in log
     # Keep graphics errors visible; a world title is not successful drawing.
     def require_clean_gl(log):
         errors=[x for x in log.splitlines() if
@@ -218,6 +219,7 @@ try:
         assert hashlib.sha256(saved.read_bytes()).hexdigest()==metadata["sha256"]
         assert metadata["internal_fixture_only"] is True
     print("KOS_INTERNAL_FIXTURE_FRAME_BYTES_RETAINED_PASS",flush=True)
+    print("KOS_ANDROID_HIGH_PROFILE_SESSION_PASS",flush=True)
     print("KOS_NATIVE_GRAPHICAL_REAL_SERVER_TOUCH_RESUME_PASS",flush=True)
     (evidence/"graphical-result.json").write_text(json.dumps({
         "native_activity":True,"same_patched_server":True,
