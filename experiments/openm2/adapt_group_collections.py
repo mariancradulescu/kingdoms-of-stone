@@ -432,3 +432,241 @@ patch(content,'''                "spawned_monsters": content.spawned()''','''   
 
 # Preserve the original test assertions; borrow now that GroupSpawn owns a vector.
 patch("crates/m2-cli/tests/content.rs","    let whole = groups[0];","    let whole = &groups[0];")
+
+
+# Opt-in source-specific periodic single-monster interval, based on the
+# recovered MT2009 regen_event/GetSpawnDelay. Keep legacy behavior for
+# all existing fixed timers. Other schedules are not silently normalized.
+fmt="crates/m2-formats/src/script/spawn_list.rs"
+patch(fmt,'''    pub respawn: u32,
+    /// A chance''','''    pub respawn: u32,
+    /// Inclusive upper bound for a qualified periodic single spawn.
+    pub source_period_upper: Option<u32>,
+    /// A chance''')
+patch(fmt,'''pub fn parse(bytes: &[u8]) -> Result<Vec<SpawnLine>, FormatError> {
+    if bytes.len()''','''pub fn parse(bytes: &[u8]) -> Result<Vec<SpawnLine>, FormatError> {
+    parse_impl(bytes, false)
+}
+
+/// Explicit opt-in for the recovered source's ordinary single-monster intervals.
+pub fn parse_source_single_intervals(bytes: &[u8]) -> Result<Vec<SpawnLine>, FormatError> {
+    parse_impl(bytes, true)
+}
+
+fn parse_impl(bytes: &[u8], allow_intervals: bool) -> Result<Vec<SpawnLine>, FormatError> {
+    if bytes.len()''')
+patch(fmt,"lines.push(parse_line(index + 1, text)?);","lines.push(parse_line(index + 1, text, allow_intervals)?);")
+patch(fmt,"fn parse_line(line: usize, text: &[u8])","fn parse_line(line: usize, text: &[u8], allow_intervals: bool)")
+patch(fmt,'''    let respawn = parse_time(respawn).ok_or_else(|| {''','''    let (lower, source_period_upper) = if allow_intervals && respawn.contains(&b'-') {
+        let parts: Vec<_> = respawn.split(|b| *b == b'-').collect();
+        if parts.len() != 2 || kind != SpawnKind::Monster || aggressive || count != b"1" {
+            return Err(damaged("unsupported source interval spawn kind or count".into()));
+        }
+        let lo = parse_time(parts[0]).ok_or_else(|| damaged("invalid source lower timer".into()))?;
+        let hi = parse_time(parts[1]).ok_or_else(|| damaged("invalid source upper timer".into()))?;
+        if lo == 0 || hi < lo || hi > 86_400 {
+            return Err(damaged("source timer bounds outside supported range".into()));
+        }
+        (parts[0], Some(hi))
+    } else { (respawn, None) };
+    let respawn = parse_time(lower).ok_or_else(|| {''')
+patch(fmt,'''        respawn,
+        chance: natural''','''        respawn,
+        source_period_upper,
+        chance: natural''')
+patch(fmt,'''            format!("{}s", line.respawn),''','''            match line.source_period_upper {
+                Some(upper) => format!("{}s-{}s", line.respawn, upper),
+                None => format!("{}s", line.respawn),
+            },''')
+for path in ("crates/m2-formats/tests/script.rs","crates/m2-cli/tests/content.rs","crates/m2-assets/tests/map.rs"):
+    f=root/path
+    import re
+    txt=f.read_text()
+    # Restrict the insertion to SpawnLine struct literals. Closure parameter
+    # lists have similar field names, but no struct literal opening.
+    def adapt_literal(match):
+        body=match.group(0)
+        # Struct-update literals inherit the new field from their base.
+        if re.search(r"\.\.[A-Za-z_]",body):
+            return body
+        updated,n=re.subn(r"(?m)^([ \t]*)(respawn(?:\s*:\s*[^,\n]+)?,)\n([ \t]*)chance(?=:|,)",r"\1\2\n\1source_period_upper: None,\n\3chance",body)
+        assert n==1,(path,body)
+        return updated
+    txt,n=re.subn(r"\bSpawnLine\s*\{[^{}]*\}",adapt_literal,txt)
+    assert n>=1,(path,n)
+    f.write_text(txt)
+
+patch(model,'''    pub respawn: f64,
+    /// The direction they face''','''    pub respawn: f64,
+    /// Explicit source periodic upper bound, in whole seconds.
+    #[serde(default)]
+    pub source_period_upper: Option<u32>,
+    /// The direction they face''')
+patch(model,'''    pub respawn_ms: u64,
+    /// The direction they face''','''    pub respawn_ms: u64,
+    /// Inclusive source periodic interval, in whole seconds.
+    pub source_period: Option<(u32,u32)>,
+    /// The direction they face''')
+patch(valid,'''    let (spawned, (_, area, _), centre) = (spawned?, area?, centre?);
+    if !respawn''','''    let (spawned, (_, area, _), centre) = (spawned?, area?, centre?);
+    let source_period = if let Some(upper) = g.source_period_upper {
+        if !matches!(spawned, Spawned::Monster(_)) || g.count != 1
+            || g.force_aggressive || g.respawn < 1.0 || g.respawn.fract() != 0.0
+            || f64::from(upper) < g.respawn || f64::from(upper) > MAX_RESPAWN {
+            ctx.error(loc, "invalid source periodic single-monster interval");
+            return None;
+        }
+        Some((g.respawn as u32,upper))
+    } else { None };
+    if !respawn''')
+patch(valid,'''        respawn_ms: (g.respawn * 1_000.0).round() as u64,
+        rotation,''','''        respawn_ms: (g.respawn * 1_000.0).round() as u64,
+        source_period,
+        rotation,''')
+patch("crates/m2-content/src/write.rs",'''    let _ = writeln!(out, "respawn = {}", float(g.respawn));''','''    let _ = writeln!(out, "respawn = {}", float(g.respawn));
+    if let Some(upper) = g.source_period_upper {
+        let _ = writeln!(out, "source_period_upper = {upper}");
+    }''')
+patch("crates/m2-content/tests/random.rs",'''                                collection: None,
+                                force_aggressive:''','''                                source_period_upper: None,
+                                collection: None,
+                                force_aggressive:''')
+patch("crates/m2-content/tests/parse.rs","            GroupSpawn {\n                collection: None,","            GroupSpawn {\n                source_period: None,\n                collection: None,",3)
+patch("crates/m2-cli/tests/content.rs","        m2_content::GroupSpawn {\n            collection: None,","        m2_content::GroupSpawn {\n            source_period: None,\n            collection: None,")
+
+patch(content,'''    server_spawn_manifest: Option<PathBuf>,''','''    server_spawn_manifest: Option<PathBuf>,
+    /// Enable only the recovered source's single-monster periodic intervals.
+    #[arg(long, requires = "server_spawn_manifest")]
+    source_single_intervals: bool,''')
+patch(content,'''read_server_spawns(args.server_spawn_manifest.as_deref(), &maps)?''','''read_server_spawns(args.server_spawn_manifest.as_deref(), &maps, args.source_single_intervals)?''')
+patch(content,'''fn read_server_spawns(path: Option<&Path>, maps: &[Map])''','''fn read_server_spawns(path: Option<&Path>, maps: &[Map], source_single_intervals: bool)''')
+patch(content,'''            let lines = m2_formats::script::spawn_list::parse(&bytes)
+                .with_context''','''            let lines = if source_single_intervals {
+                m2_formats::script::spawn_list::parse_source_single_intervals(&bytes)
+            } else {
+                m2_formats::script::spawn_list::parse(&bytes)
+            }
+                .with_context''')
+patch(content,'''            if monster.kind == MonsterKind::Npc {
+                file.npcs.push(Npc {''','''            if monster.kind == MonsterKind::Npc {
+                if line.source_period_upper.is_some() {
+                    tally.unread.push("source interval on NPC not supported".into());
+                    return;
+                }
+                file.npcs.push(Npc {''')
+patch(content,'''    file.groups.push(Group {
+        collection,''','''    file.groups.push(Group {
+        source_period_upper: line.source_period_upper,
+        collection,''')
+patch(content,'''                "converted_collection_groups": content.groups().iter()''','''                "source_periodic_single_groups": content.groups().iter()
+                    .filter(|g| g.source_period.is_some()).count(),
+                "converted_collection_groups": content.groups().iter()''')
+
+# Use the actual server's clock and timer queue, not a second simulation.
+# Periodic events remain armed when the monster is alive; a removal
+# never starts a fresh death-relative timer for this explicit profile.
+patch(mobs,'''    collection: Option<m2_content::PackCollection>,
+    /// Source ma/ga''','''    collection: Option<m2_content::PackCollection>,
+    source_period: Option<(u32,u32)>,
+    /// Source ma/ga''')
+patch(mobs,'''                        collection: None,
+                        force_aggressive: spawn.force_aggressive,''','''                        collection: None,
+                        source_period: spawn.source_period,
+                        force_aggressive: spawn.force_aggressive,''',2)
+patch(mobs,'''                            collection: Some(collection.clone()),
+                            force_aggressive:''','''                            collection: Some(collection.clone()),
+                            source_period: None,
+                            force_aggressive:''')
+patch(mobs,'''            force_aggressive: false,
+            collection: None,''','''            force_aggressive: false,
+            collection: None,
+            source_period: None,''')
+patch(mobs,'''                        force_aggressive: spawn.force_aggressive,
+                    });
+                }
+                Spawned::Pack''','''                        force_aggressive: spawn.force_aggressive,
+                    });
+                    if let Some(bounds) = spawn.source_period {
+                        self.arm_source_period(id, Millis(0), bounds);
+                    }
+                }
+                Spawned::Pack''')
+patch(mobs,'''    /// The world's part of a tick: groups wake, sleep and come back,''','''    fn arm_source_period(&mut self, id: GroupId, now: Millis, (lower,upper): (u32,u32)) {
+        let seconds = lower + below(&mut self.world_rng, upper-lower+1);
+        let at = now.plus(u64::from(seconds)*1000);
+        // No timer can advance beyond u64::MAX.
+        if at > now { self.group_timers.insert((at,id)); }
+    }
+
+    /// The world's part of a tick: groups wake, sleep and come back,''')
+patch(mobs,'''            self.group_timers.pop_first();
+            self.respawn(id, now);''','''            self.group_timers.pop_first();
+            if let Some(bounds) = self.groups.get(id.0 as usize).and_then(|g| g.source_period) {
+                let vacant = self.groups[id.0 as usize].members.iter()
+                    .all(|v| self.mobs.get(v).is_some_and(|m| m.doing == Doing::Gone));
+                if vacant { self.respawn(id, now); }
+                self.arm_source_period(id, now, bounds);
+            } else {
+                self.respawn(id, now);
+            }''')
+patch(mobs,'''            None => {
+                let at = now.plus(group.respawn.max(1));''','''            None => {
+                if group.source_period.is_some() { return; }
+                let at = now.plus(group.respawn.max(1));''')
+patch(mobs,'''    #[test]
+    fn draws_stay_below_their_bound()''','''    #[test]
+    fn kos_source_interval_uses_world_timer_not_death_relative_delay() {
+        let mut sources=m2_content::Sources::new();
+        sources.insert("content.toml","format = 1\\nname = \\"periodic test\\"\\n").unwrap();
+        sources.insert("maps.toml","format = 1\\n[[map]]\\nname = \\"test_map\\"\\nbase = [4600,9600]\\nsize = [256,256]\\n").unwrap();
+        sources.insert("monsters.toml","format = 1\\n[[monster]]\\nvnum = 1001\\nname = \\"fixture\\"\\nkind = \\"monster\\"\\nhp = 50\\n").unwrap();
+        sources.insert("spawns/field.toml","format = 1\\n[[group]]\\nmap = \\"test_map\\"\\nat = [150,100]\\nmonster = 1001\\nrespawn = 2\\nsource_period_upper = 4\\n").unwrap();
+        let content=m2_content::parse(&sources).unwrap();
+        assert_eq!(content.groups()[0].source_period,Some((2,4)));
+        let mut server=Server::with_content(crate::Config::default(),Arc::new(content),[7;32]);
+        let vid=server.groups[0].members[0];
+        let first=server.group_timers.first().unwrap().0;
+        assert!((2000..=4000).contains(&first.0));
+        server.world_tick(first);
+        assert!(server.mobs[&vid].doing != Doing::Gone);
+        let second=server.group_timers.first().unwrap().0;
+        assert!((2000..=4000).contains(&second.since(first)));
+        let death=second.0-1;
+        server.mobs.get_mut(&vid).unwrap().doing=Doing::Dead;
+        server.remove_corpse(vid,Millis(death));
+        assert_eq!(server.group_timers.len(),1);
+        assert_eq!(server.group_timers.first().unwrap().0,second);
+        server.world_tick(second);
+        assert!(server.mobs[&vid].doing != Doing::Gone);
+        assert!((2000..=4000).contains(&server.group_timers.first().unwrap().0.since(second)));
+        println!("KOS_SOURCE_SINGLE_INTERVAL_RUNTIME_PASS");
+    }
+
+    #[test]
+    fn draws_stay_below_their_bound()''')
+patch("crates/m2-cli/tests/content.rs",'''#[test]
+fn warps_go_onto_the_portal_their_map_draws_beside_them()''','''#[test]
+fn kos_source_single_interval_native_import() {
+    let folder=Folder::new();
+    client(&folder);
+    let path=folder.0.join("regen.txt");
+    std::fs::write(&path,b"m 20 30 0 0 0 1 2m-4m 100 1 1001\\n").unwrap();
+    let manifest=folder.0.join("server-spawns.json");
+    std::fs::write(&manifest,serde_json::to_vec(&serde_json::json!([
+        {"map":"test_map","files":[path]}
+    ])).unwrap()).unwrap();
+    let args=["--server-spawn-manifest",manifest.to_str().unwrap()];
+    assert!(!import(&folder,&args).status.success());
+    let output=import(&folder,&[args[0],args[1],"--source-single-intervals"]);
+    assert!(output.status.success(),"{}",text(&output.stderr));
+    let content=parse(&read_content(&folder.0.join("content"))).unwrap();
+    let source=content.groups().iter().find(|g|g.source_period.is_some()).unwrap();
+    assert_eq!(source.source_period,Some((120,240)));
+    assert_eq!(source.count,1);
+    let written=std::fs::read_to_string(folder.0.join("content/spawns/imported.toml")).unwrap();
+    assert!(written.contains("source_period_upper = 240"));
+    println!("KOS_SOURCE_SINGLE_INTERVAL_IMPORT_PASS");
+}
+
+#[test]
+fn warps_go_onto_the_portal_their_map_draws_beside_them()''')
