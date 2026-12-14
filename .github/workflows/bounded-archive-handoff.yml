@@ -1,0 +1,153 @@
+name: Bounded full archive handoff
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/bounded-archive-handoff.yml','tools/large_mirror_handoff.py','tools/handoff-sources.json','tools/handoff-certificate.pem']
+permissions:
+  contents: read
+  actions: write
+  pull-requests: read
+jobs:
+  transfer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    env:
+      SOURCE: ARMONIA2
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Acquire and verify full source
+        run: |
+          set -euo pipefail
+          python3 -m pip install --user gdown==5.2.0
+          export PATH="$HOME/.local/bin:$PATH"
+          python3 tools/large_mirror_handoff.py acquire --source "$SOURCE" --original "$RUNNER_TEMP/large-original"
+      - name: Seal part 0
+        run: python3 tools/large_mirror_handoff.py seal --source "$SOURCE" --index 0 --original "$RUNNER_TEMP/large-original" --out "$RUNNER_TEMP/handoff"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        id: part0
+        with:
+          name: handoff-ARMONIA2-0000
+          path: ${{ runner.temp }}/handoff/
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - name: Confirm receipt and remove temporary part 0
+        env:
+          ARTIFACT_ID: ${{ steps.part0.outputs.artifact-id }}
+        run: python3 tools/large_mirror_handoff.py ack --source "$SOURCE" --index 0 --artifact "$ARTIFACT_ID" --out "$RUNNER_TEMP/handoff"
+      - name: Seal part 1
+        run: python3 tools/large_mirror_handoff.py seal --source "$SOURCE" --index 1 --original "$RUNNER_TEMP/large-original" --out "$RUNNER_TEMP/handoff"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        id: part1
+        with:
+          name: handoff-ARMONIA2-0001
+          path: ${{ runner.temp }}/handoff/
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - name: Confirm receipt and remove temporary part 1
+        env:
+          ARTIFACT_ID: ${{ steps.part1.outputs.artifact-id }}
+        run: python3 tools/large_mirror_handoff.py ack --source "$SOURCE" --index 1 --artifact "$ARTIFACT_ID" --out "$RUNNER_TEMP/handoff"
+      - name: Seal part 2
+        run: python3 tools/large_mirror_handoff.py seal --source "$SOURCE" --index 2 --original "$RUNNER_TEMP/large-original" --out "$RUNNER_TEMP/handoff"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        id: part2
+        with:
+          name: handoff-ARMONIA2-0002
+          path: ${{ runner.temp }}/handoff/
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - name: Confirm receipt and remove temporary part 2
+        env:
+          ARTIFACT_ID: ${{ steps.part2.outputs.artifact-id }}
+        run: python3 tools/large_mirror_handoff.py ack --source "$SOURCE" --index 2 --artifact "$ARTIFACT_ID" --out "$RUNNER_TEMP/handoff"
+      - name: Seal part 3
+        run: python3 tools/large_mirror_handoff.py seal --source "$SOURCE" --index 3 --original "$RUNNER_TEMP/large-original" --out "$RUNNER_TEMP/handoff"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        id: part3
+        with:
+          name: handoff-ARMONIA2-0003
+          path: ${{ runner.temp }}/handoff/
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - name: Confirm receipt and remove temporary part 3
+        env:
+          ARTIFACT_ID: ${{ steps.part3.outputs.artifact-id }}
+        run: python3 tools/large_mirror_handoff.py ack --source "$SOURCE" --index 3 --artifact "$ARTIFACT_ID" --out "$RUNNER_TEMP/handoff"
+      - name: Seal part 4
+        run: python3 tools/large_mirror_handoff.py seal --source "$SOURCE" --index 4 --original "$RUNNER_TEMP/large-original" --out "$RUNNER_TEMP/handoff"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        id: part4
+        with:
+          name: handoff-ARMONIA2-0004
+          path: ${{ runner.temp }}/handoff/
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - name: Confirm receipt and remove temporary part 4
+        env:
+          ARTIFACT_ID: ${{ steps.part4.outputs.artifact-id }}
+        run: python3 tools/large_mirror_handoff.py ack --source "$SOURCE" --index 4 --artifact "$ARTIFACT_ID" --out "$RUNNER_TEMP/handoff"
+      - name: Seal part 5
+        run: python3 tools/large_mirror_handoff.py seal --source "$SOURCE" --index 5 --original "$RUNNER_TEMP/large-original" --out "$RUNNER_TEMP/handoff"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        id: part5
+        with:
+          name: handoff-ARMONIA2-0005
+          path: ${{ runner.temp }}/handoff/
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - name: Confirm receipt and remove temporary part 5
+        env:
+          ARTIFACT_ID: ${{ steps.part5.outputs.artifact-id }}
+        run: python3 tools/large_mirror_handoff.py ack --source "$SOURCE" --index 5 --artifact "$ARTIFACT_ID" --out "$RUNNER_TEMP/handoff"
+      - name: Seal part 6
+        run: python3 tools/large_mirror_handoff.py seal --source "$SOURCE" --index 6 --original "$RUNNER_TEMP/large-original" --out "$RUNNER_TEMP/handoff"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        id: part6
+        with:
+          name: handoff-ARMONIA2-0006
+          path: ${{ runner.temp }}/handoff/
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - name: Confirm receipt and remove temporary part 6
+        env:
+          ARTIFACT_ID: ${{ steps.part6.outputs.artifact-id }}
+        run: python3 tools/large_mirror_handoff.py ack --source "$SOURCE" --index 6 --artifact "$ARTIFACT_ID" --out "$RUNNER_TEMP/handoff"
+      - name: Seal part 7
+        run: python3 tools/large_mirror_handoff.py seal --source "$SOURCE" --index 7 --original "$RUNNER_TEMP/large-original" --out "$RUNNER_TEMP/handoff"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        id: part7
+        with:
+          name: handoff-ARMONIA2-0007
+          path: ${{ runner.temp }}/handoff/
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - name: Confirm receipt and remove temporary part 7
+        env:
+          ARTIFACT_ID: ${{ steps.part7.outputs.artifact-id }}
+        run: python3 tools/large_mirror_handoff.py ack --source "$SOURCE" --index 7 --artifact "$ARTIFACT_ID" --out "$RUNNER_TEMP/handoff"
+      - name: Seal part 8
+        run: python3 tools/large_mirror_handoff.py seal --source "$SOURCE" --index 8 --original "$RUNNER_TEMP/large-original" --out "$RUNNER_TEMP/handoff"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        id: part8
+        with:
+          name: handoff-ARMONIA2-0008
+          path: ${{ runner.temp }}/handoff/
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - name: Confirm receipt and remove temporary part 8
+        env:
+          ARTIFACT_ID: ${{ steps.part8.outputs.artifact-id }}
+        run: python3 tools/large_mirror_handoff.py ack --source "$SOURCE" --index 8 --artifact "$ARTIFACT_ID" --out "$RUNNER_TEMP/handoff"

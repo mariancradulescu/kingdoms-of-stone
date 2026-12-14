@@ -1,0 +1,33 @@
+{
+  "ARMONIA2": {
+    "file": "Armonia2.rar",
+    "mirror": "18kez_Rh-vI1EWuCztWd0A6-CMyl2yQHl",
+    "bytes": 2044740087,
+    "sha256": "38b4bae6c23d2756e86ea6bbf5e85a8abfe71e24ee19b6fc59a40766ca2979e8"
+  },
+  "GOODTIMES": {
+    "file": "GoodTimes-Evolution.rar",
+    "mirror": "1B6Nipo0bBEpxggg_XyIsf99rdGAspBjA",
+    "bytes": 4082932083,
+    "sha256": "011b848d640b873c87404c6b8168e28238b7627312076f02a5d0f6e4a23709f3"
+  },
+  "HYPERION2": {
+    "file": "Hyperion2_New_Official.rar",
+    "mirror": "1Q073i16lxhzMO9dm9OnbLQHEC52To4cy",
+    "bytes": 5410518224,
+    "sha256": "24a8b7748256e98af94e828e66052165800dac8961d0c93169a71b1c09dbf26c"
+  },
+  "REMASTERED": {
+    "file": "Metin2_Remastered_v2.0.zip",
+    "mirror": "1KVvDPq3IEmQRaqAhdXKkbjGSI5dBVvmr",
+    "bytes": 7002177376,
+    "sha256": "fdcb62642fd079a70e5ad9f1f4e1d52e976d87df79ab053066f6207144bdc15f"
+  },
+  "HARDCORE": {
+    "file": "HARDCORE.rar",
+    "mirror": "1QBaZsF6adeBit9qAXV361u2XD8Gvmv-s",
+    "bytes": 8272995505,
+    "sha256": "f3d0928d11f0e35d9dfb2dffecd320807763e104979c5f355302df2683f04520",
+    "direct": "https://download.hardcore.cx/HARDCORE.rar"
+  }
+}
