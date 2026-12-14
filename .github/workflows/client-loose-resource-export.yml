@@ -1,0 +1,147 @@
+name: Actual private client loose-resource export
+on:
+  pull_request:
+    branches: [main]
+    paths: ['tools/export_verified_loose_media.py','.github/workflows/client-loose-resource-export.yml','tools/corpus-result-certificate.pem']
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        source: [ARMONIA2, GOODTIMES, HYPERION2, REMASTERED, HARDCORE]
+    env:
+      SOURCE: ${{ matrix.source }}
+      GH_TOKEN: ${{ github.token }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Existing verified archive reader
+        run: |
+          python3 -m pip install --user gdown==5.2.0 rarfile==4.5
+          sudo apt-get update -qq
+          sudo apt-get install -y unrar
+      - name: Export actual loose media and encrypt private result
+        id: consume
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.local/bin:$PATH"
+          python3 -m tools.export_verified_loose_media --source "$SOURCE" --out "$RUNNER_TEMP/kos-loose-$SOURCE"
+      - name: Preserve public aggregate receipt, never plaintext media
+        if: always()
+        run: |
+          receipt="$RUNNER_TEMP/kos-loose-$SOURCE/receipt.json"
+          if [[ -f "$receipt" ]]; then
+            { echo "### $SOURCE private loose resource export"; echo '```json'; cat "$receipt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: kos-loose-${{ matrix.source }}-receipt
+          path: ${{ runner.temp }}/kos-loose-${{ matrix.source }}/receipt.json
+          retention-days: 7
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 0 }}
+        with:
+          name: kos-loose-${{ matrix.source }}-000
+          path: ${{ runner.temp }}/kos-loose-${{ matrix.source }}/part-000.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 1 }}
+        with:
+          name: kos-loose-${{ matrix.source }}-001
+          path: ${{ runner.temp }}/kos-loose-${{ matrix.source }}/part-001.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 2 }}
+        with:
+          name: kos-loose-${{ matrix.source }}-002
+          path: ${{ runner.temp }}/kos-loose-${{ matrix.source }}/part-002.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 3 }}
+        with:
+          name: kos-loose-${{ matrix.source }}-003
+          path: ${{ runner.temp }}/kos-loose-${{ matrix.source }}/part-003.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 4 }}
+        with:
+          name: kos-loose-${{ matrix.source }}-004
+          path: ${{ runner.temp }}/kos-loose-${{ matrix.source }}/part-004.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 5 }}
+        with:
+          name: kos-loose-${{ matrix.source }}-005
+          path: ${{ runner.temp }}/kos-loose-${{ matrix.source }}/part-005.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 6 }}
+        with:
+          name: kos-loose-${{ matrix.source }}-006
+          path: ${{ runner.temp }}/kos-loose-${{ matrix.source }}/part-006.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 7 }}
+        with:
+          name: kos-loose-${{ matrix.source }}-007
+          path: ${{ runner.temp }}/kos-loose-${{ matrix.source }}/part-007.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 8 }}
+        with:
+          name: kos-loose-${{ matrix.source }}-008
+          path: ${{ runner.temp }}/kos-loose-${{ matrix.source }}/part-008.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 9 }}
+        with:
+          name: kos-loose-${{ matrix.source }}-009
+          path: ${{ runner.temp }}/kos-loose-${{ matrix.source }}/part-009.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 10 }}
+        with:
+          name: kos-loose-${{ matrix.source }}-010
+          path: ${{ runner.temp }}/kos-loose-${{ matrix.source }}/part-010.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 11 }}
+        with:
+          name: kos-loose-${{ matrix.source }}-011
+          path: ${{ runner.temp }}/kos-loose-${{ matrix.source }}/part-011.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
