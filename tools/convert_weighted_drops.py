@@ -1,4 +1,4 @@
-"""Conserve source kill pools; emit only complete neutral, zero-rarity candidates.
+"""Conserve source kill pools; emit complete neutral candidates with zero effective rarity.
 No protected client access, execution of source programs or automatic activation.
 """
 import argparse
@@ -14,6 +14,23 @@ from .convert_source_shops import rows, integer, indexed
 
 ROLL_RANGE = 4_000_000
 MAX_WEIGHT = 2**31 - 1
+
+
+def effective_rarity(mob, monster, item, raw):
+    """Recovered SetDropRarePct semantics for the 2.12 snapshot.
+
+    This is not a general Metin2 version claim or an attribute generator.
+    """
+    raw = min(100, max(0, raw))
+    kind, rank = integer(monster, 'type'), integer(monster, 'rank')
+    value = max(raw, 30) if kind == 2 else max(raw, 100) if rank >= 4 else 0
+    if 191 <= mob <= 194:
+        value = max(raw, 25)
+    elif 491 <= mob <= 494 or mob in (681, 781, 782, 1181, 1182, 2181, 2182, 2281, 2282, 2381, 2382):
+        value = max(raw, 100)
+    if integer(item, 'type') == 2:
+        value = max(raw, value * (80 if integer(item, 'subtype') in (0, 1, 2) else 50) // 100)
+    return value
 
 
 def convert(data, world):
@@ -59,10 +76,10 @@ def convert(data, world):
                 if not 1 <= weight <= MAX_WEIGHT:
                     reason = 'invalid_weight'
                     break
-                if rare != 0:
-                    reason = 'nonzero_rarity_requires_native_support'
+                if effective_rarity(mob, mobs[mob], proto, rare) != 0:
+                    reason = 'effective_rarity_requires_native_support'
                     break
-                entries.append({'item': item, 'count': amount, 'weight': weight})
+                entries.append({'item': item, 'count': amount, 'weight': weight, 'source_raw_rarity': rare})
             if reason is None and sum(x['weight'] for x in entries) > MAX_WEIGHT:
                 reason = 'weight_sum_overflow'
         if reason:
@@ -84,14 +101,16 @@ def convert(data, world):
     if tomllib.loads(text).get('drop', []) != expected:
         raise RuntimeError('weighted candidate readback mismatch')
     return text, {'source_groups': len(pools), 'source_rows': n, 'candidate_groups': len(accepted),
-                  'candidate_rows': candidate_rows, 'disabled_groups': len(disabled),
+                  'candidate_rows': candidate_rows,
+                  'candidate_raw_nonzero_rarity_reset_rows': sum(e['source_raw_rarity']>0 for g in accepted for e in g['entries']),
+                  'disabled_groups': len(disabled),
                   'disabled_rows': sum(g['rows'] for g in disabled), 'deferred_groups': len(deferred),
                   'deferred_rows': sum(g['rows'] for g in deferred),
                   'deferred_reasons': dict(Counter(g['reason'] for g in deferred)),
                   'deferred': deferred, 'disabled': disabled,
                   'neutral_delta_percent': 100, 'source_roll_range': ROLL_RANGE,
                   'one_weighted_selection_per_successful_pool': True,
-                  'dynamic_rates_conserved': False, 'rarity_effects_conserved': False,
+                  'dynamic_rates_conserved': False, 'rarity_effects_conserved': False, 'item_instance_generation_verified': False,
                   'native_validated': False, 'runtime_verified': False, 'product_balance_verified': False}
 
 
