@@ -482,7 +482,14 @@ for path in ("crates/m2-formats/tests/script.rs","crates/m2-cli/tests/content.rs
     f=root/path
     import re
     txt=f.read_text()
-    txt,n=re.subn(r"(?m)^([ \t]*)(respawn(?:: 60)?,)\n([ \t]*)chance(?=:|,)",r"\1\2\n\1source_period_upper: None,\n\3chance",txt)
+    # Restrict the insertion to SpawnLine struct literals. Closure parameter
+    # lists have similar field names, but no struct literal opening.
+    def adapt_literal(match):
+        body=match.group(0)
+        updated,n=re.subn(r"(?m)^([ \t]*)(respawn(?:\s*:\s*[^,\n]+)?,)\n([ \t]*)chance(?=:|,)",r"\1\2\n\1source_period_upper: None,\n\3chance",body)
+        assert n==1,(path,body)
+        return updated
+    txt,n=re.subn(r"\bSpawnLine\s*\{[^{}]*\}",adapt_literal,txt)
     assert n>=1,(path,n)
     f.write_text(txt)
 
