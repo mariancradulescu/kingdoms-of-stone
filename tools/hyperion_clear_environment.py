@@ -22,41 +22,50 @@ LIMIT=64*1024**2
 CHUNK=1024**2
 
 def clear_records(path,z):
-    lib=ctypes.CDLL(ctypes.util.find_library("lzo2") or "liblzo2.so.2")
-    fn=lib.lzo1x_decompress_safe
-    fn.argtypes=[ctypes.c_void_p,ctypes.c_size_t,ctypes.c_void_p,ctypes.POINTER(ctypes.c_size_t),ctypes.c_void_p]
-    fn.restype=ctypes.c_int
-    size=path.stat().st_size
-    rows=[]
-    total=0
-    reason="end"
-    with path.open("rb") as f:
-        while f.tell()<size:
-            offset=f.tell()
-            header=f.read(20)
-            if len(header)!=20:
-                reason="short_header";break
-            magic,encrypted,compressed,real=struct.unpack_from("<4sIII",header)
-            if magic!=b"MCOZ":
-                reason="non_standard_record";break
-            if encrypted:
-                reason="protected_record";break
-            if header[16:20]!=b"MCOZ" or not 0<compressed<=LIMIT or not 0<real<=LIMIT or offset+20+compressed>size:
-                reason="invalid_clear_record_bounds";break
-            if total+real>LIMIT:
-                reason="bounded_export_limit";break
-            data=f.read(compressed)
-            out=ctypes.create_string_buffer(real)
-            n=ctypes.c_size_t(real)
-            if fn(data,compressed,out,ctypes.byref(n),None)!=0 or n.value!=real:
-                reason="lzo_length_or_integrity_failure";break
-            raw=out.raw
-            sha=hashlib.sha256(raw).hexdigest()
-            target=f"records/{len(rows):06}.bin"
-            z.writestr(target,raw)
-            rows.append({"offset":offset,"stored_bytes":20+compressed,"decoded_bytes":real,"sha256":sha,"payload":target})
-            total+=real
-    return rows,reason
+    # Reconcile the one budget-deferred record, not the 424 previously exported.
+    expected_sha="305eae71956891d4a3cfb43c25f883dab529aa2e94d8f0eb82f1c272ed91bcbe"
+    previous_offsets_sha="9c597736e4ff44b0da4f05d63536b303de477c1850512b4a3090b94b7e1f7ee1"
+    if digest(path)!=expected_sha:
+        raise ValueError("environment.data identity changed")
+    import mmap
+    with path.open("rb") as f,mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ) as data:
+        candidates=[]
+        pos=0
+        while True:
+            pos=data.find(b"MCOZ",pos)
+            if pos<0:
+                break
+            offset=pos
+            pos+=4
+            if offset%256 or offset+20>len(data):
+                continue
+            _,enc,comp,real=struct.unpack_from("<4sIII",data,offset)
+            if enc or data[offset+16:offset+20]!=b"MCOZ" or not 0<comp<=LIMIT or not 0<real<=LIMIT or offset+20+comp>len(data):
+                continue
+            candidates.append((offset,comp,real))
+        if len(candidates)!=425:
+            raise ValueError("clear candidate population differs from verified prior export")
+        matches=[]
+        for i,row in enumerate(candidates):
+            others=b"".join(struct.pack("<Q",x[0]) for j,x in enumerate(candidates) if i!=j)
+            if hashlib.sha256(others).hexdigest()==previous_offsets_sha:
+                matches.append(row)
+        if len(matches)!=1:
+            raise ValueError("cannot uniquely reconcile previously exported offsets")
+        offset,comp,real=matches[0]
+        lib=ctypes.CDLL(ctypes.util.find_library("lzo2") or "liblzo2.so.2")
+        fn=lib.lzo1x_decompress_safe
+        fn.argtypes=[ctypes.c_void_p,ctypes.c_size_t,ctypes.c_void_p,ctypes.POINTER(ctypes.c_size_t),ctypes.c_void_p]
+        fn.restype=ctypes.c_int
+        out=ctypes.create_string_buffer(real)
+        n=ctypes.c_size_t(real)
+        if fn(data[offset+20:offset+20+comp],comp,out,ctypes.byref(n),None)!=0 or n.value!=real:
+            raise ValueError("deferred clear record decode rejected")
+        raw=out.raw
+        sha=hashlib.sha256(raw).hexdigest()
+        target="records/000000.bin"
+        z.writestr(target,raw)
+        return [{"offset":offset,"stored_bytes":20+comp,"decoded_bytes":real,"sha256":sha,"payload":target}],"all_425_clear_candidates_accounted_for"
 
 def run(out):
     out.mkdir(parents=True,exist_ok=False)
