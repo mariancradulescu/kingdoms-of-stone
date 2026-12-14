@@ -1,0 +1,87 @@
+name: Bounded full archive handoff
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/bounded-archive-handoff.yml','tools/large_mirror_handoff.py','tools/handoff-sources.json']
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  consume:
+    name: Verify and qualify ${{ matrix.source }} in place
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        source: [REMASTERED, HARDCORE]
+    env:
+      SOURCE: ${{ matrix.source }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install existing archive qualification dependencies
+        run: |
+          python3 -m pip install --user gdown==5.2.0 rarfile==4.5
+          sudo apt-get update -qq
+          sudo apt-get install -y unrar
+      - name: Acquire, verify and consume one original with bounded custody
+        id: consume
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.local/bin:$PATH"
+          python3 - <<'PY'
+          import json, os, shutil, tempfile
+          from pathlib import Path
+          from tools.large_mirror_handoff import SOURCES, acquire
+          from tools.qualify_private_drive_archive import qualify
+          source = os.environ['SOURCE']
+          src = SOURCES[source]
+          temp = Path(os.environ['RUNNER_TEMP'])
+          result = temp / ('kos-receipt-' + source + '.json')
+          record = {'schema': 1, 'source': source, 'archive_bytes': src['bytes'],
+                    'archive_sha256': src['sha256'], 'run_id': os.environ['GITHUB_RUN_ID'],
+                    'head_sha': os.environ['GITHUB_SHA'], 'original_verified': False,
+                    'qualification_completed': False, 'native_import_completed': False,
+                    'original_uploaded': False, 'temporary_bytes_removed': False}
+          try:
+              # Reserve space for the one original and the existing index decoder.
+              if shutil.disk_usage(temp).free < src['bytes'] + 2 * 1024**3:
+                  raise RuntimeError('insufficient bounded runner disk')
+              with tempfile.TemporaryDirectory(prefix='kos-original-', dir=temp) as work:
+                  path = Path(work) / 'original'
+                  acquire(source, path)
+                  record['original_verified'] = True
+                  record['qualification'] = qualify(path)
+                  record['qualification_completed'] = True
+          except Exception as exc:
+              record['failure_type'] = type(exc).__name__
+              raise RuntimeError('bounded archive stage failed; see aggregate receipt') from None
+          finally:
+              record['temporary_bytes_removed'] = not any(temp.glob('kos-original-*'))
+              result.write_text(json.dumps(record, sort_keys=True, indent=2) + '\n')
+              print('KOS_ARCHIVE_CONSUMPTION_RECEIPT', json.dumps(record, sort_keys=True), flush=True)
+          PY
+      - name: Preserve aggregate receipt in run summary and PR conversation
+        if: always()
+        run: |
+          set -euo pipefail
+          receipt="$RUNNER_TEMP/kos-receipt-$SOURCE.json"
+          if [[ -f "$receipt" ]]; then
+            { echo "### Archive qualification: $SOURCE"; echo '```json'; cat "$receipt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            { echo "KOS durable archive qualification receipt: $SOURCE"; echo '```json'; cat "$receipt"; echo '```'; } > "$RUNNER_TEMP/kos-comment-$SOURCE.md"
+            gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/kos-comment-$SOURCE.md"
+          else
+            echo "No receipt produced; see dependency/setup failure." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: kos-qualification-${{ matrix.source }}
+          path: ${{ runner.temp }}/kos-receipt-${{ matrix.source }}.json
+          retention-days: 30
+          if-no-files-found: warn
