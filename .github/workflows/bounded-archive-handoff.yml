@@ -35,66 +35,16 @@ jobs:
           compression-level: 0
           retention-days: 1
           if-no-files-found: error
-      - name: Seal part 1
-        run: python3 tools/large_mirror_handoff.py seal --source "$SOURCE" --index 1 --original "$RUNNER_TEMP/large-original" --out "$RUNNER_TEMP/handoff-1"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        id: part1
-        with:
-          name: handoff-REMASTERED-0001
-          path: ${{ runner.temp }}/handoff-1/
-          compression-level: 0
-          retention-days: 1
-          if-no-files-found: error
-      - name: Seal part 2
-        run: python3 tools/large_mirror_handoff.py seal --source "$SOURCE" --index 2 --original "$RUNNER_TEMP/large-original" --out "$RUNNER_TEMP/handoff-2"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        id: part2
-        with:
-          name: handoff-REMASTERED-0002
-          path: ${{ runner.temp }}/handoff-2/
-          compression-level: 0
-          retention-days: 1
-          if-no-files-found: error
-      - name: Seal part 3
-        run: python3 tools/large_mirror_handoff.py seal --source "$SOURCE" --index 3 --original "$RUNNER_TEMP/large-original" --out "$RUNNER_TEMP/handoff-3"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        id: part3
-        with:
-          name: handoff-REMASTERED-0003
-          path: ${{ runner.temp }}/handoff-3/
-          compression-level: 0
-          retention-days: 1
-          if-no-files-found: error
-      - name: Seal part 4
-        run: python3 tools/large_mirror_handoff.py seal --source "$SOURCE" --index 4 --original "$RUNNER_TEMP/large-original" --out "$RUNNER_TEMP/handoff-4"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        id: part4
-        with:
-          name: handoff-REMASTERED-0004
-          path: ${{ runner.temp }}/handoff-4/
-          compression-level: 0
-          retention-days: 1
-          if-no-files-found: error
       - name: Confirm receipt and remove temporary part 0
         env:
           ARTIFACT_ID: ${{ steps.part0.outputs.artifact-id }}
         run: python3 tools/large_mirror_handoff.py ack --source "$SOURCE" --index 0 --artifact "$ARTIFACT_ID" --out "$RUNNER_TEMP/handoff-0"
-      - name: Confirm receipt and remove temporary part 1
-        env:
-          ARTIFACT_ID: ${{ steps.part1.outputs.artifact-id }}
-        run: python3 tools/large_mirror_handoff.py ack --source "$SOURCE" --index 1 --artifact "$ARTIFACT_ID" --out "$RUNNER_TEMP/handoff-1"
-      - name: Confirm receipt and remove temporary part 2
-        env:
-          ARTIFACT_ID: ${{ steps.part2.outputs.artifact-id }}
-        run: python3 tools/large_mirror_handoff.py ack --source "$SOURCE" --index 2 --artifact "$ARTIFACT_ID" --out "$RUNNER_TEMP/handoff-2"
-      - name: Confirm receipt and remove temporary part 3
-        env:
-          ARTIFACT_ID: ${{ steps.part3.outputs.artifact-id }}
-        run: python3 tools/large_mirror_handoff.py ack --source "$SOURCE" --index 3 --artifact "$ARTIFACT_ID" --out "$RUNNER_TEMP/handoff-3"
-      - name: Confirm receipt and remove temporary part 4
-        env:
-          ARTIFACT_ID: ${{ steps.part4.outputs.artifact-id }}
-        run: python3 tools/large_mirror_handoff.py ack --source "$SOURCE" --index 4 --artifact "$ARTIFACT_ID" --out "$RUNNER_TEMP/handoff-4"
+      - name: Remove four earlier artifacts after receipt confirmation
+        run: |
+          set -euo pipefail
+          for id in 16759229299 16760253992 16761030452 16761705128; do
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
+          done
       - name: Seal part 5
         run: python3 tools/large_mirror_handoff.py seal --source "$SOURCE" --index 5 --original "$RUNNER_TEMP/large-original" --out "$RUNNER_TEMP/handoff-5"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
