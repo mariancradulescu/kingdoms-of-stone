@@ -10,11 +10,16 @@ from pathlib import Path
 import zipfile
 
 from .convert_source_shops import rows, integer, indexed
+from .refine_overlay import apply_overlay
 
 
 def convert(data):
     recipes=indexed(rows(data,'refine_proto'),'id')
     items=indexed(rows(data,'item_proto'),'vnum')
+    return convert_tables(recipes,items)
+
+
+def convert_tables(recipes,items):
     accepted=[]; rejected=[]
     for number,r in sorted(recipes.items()):
         reasons=set()
@@ -74,14 +79,33 @@ def convert(data):
     return accepted,transitions,report
 
 
-def run(archive,out):
+def run(archive,out,global_update=None):
     with zipfile.ZipFile(archive) as z:
         names=[n for n in z.namelist() if n.endswith('/dumps/world.sql')]
         if len(names)!=1: raise ValueError('expected exactly one world snapshot')
         info=z.getinfo(names[0])
         if info.file_size>64*1024**2: raise ValueError('world snapshot too large')
         data=z.read(info)
-    recipes,transitions,report=convert(data)
+    if global_update is None:
+        recipes,transitions,report=convert(data)
+    else:
+        with zipfile.ZipFile(global_update) as z:
+            names=[n for n in z.namelist() if n.endswith('/refine_global_2x.sql')]
+            if len(names)!=1: raise ValueError('expected exactly one global refinement overlay')
+            if z.getinfo(names[0]).file_size>8*1024**2: raise ValueError('overlay too large')
+            overlay=z.read(names[0])
+        base_recipes=indexed(rows(data,'refine_proto'),'id')
+        base_items=indexed(rows(data,'item_proto'),'vnum')
+        combined,updated,delta=apply_overlay(overlay,base_recipes,base_items)
+        recipes,transitions,report=convert_tables(combined,updated)
+        valid={(r['item'],r['target'],r['set']) for r in transitions}
+        delta['native_candidate_steps']=sum((r['item'],r['target'],r['set']) in valid
+                                            for r in delta['selected_step_rows'])
+        delta['overlay_sha256']=hashlib.sha256(overlay).hexdigest()
+        with Path(global_update).open('rb') as f:
+            delta['update_archive_sha256']=hashlib.file_digest(f,'sha256').hexdigest()
+        report['base_recipes_only']=False
+        report['global_overlay']=delta
     report['world_sha256']=hashlib.sha256(data).hexdigest()
     with Path(archive).open('rb') as f:
         report['archive_sha256']=hashlib.file_digest(f,'sha256').hexdigest()
@@ -101,6 +125,10 @@ if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--archive',type=Path,required=True)
     p.add_argument('--out',type=Path,required=True)
+    p.add_argument('--global-update',type=Path,help='explicit separate global-mode update ZIP; never inferred')
     a=p.parse_args()
-    report=run(a.archive,a.out)
-    print(json.dumps({k:v for k,v in report.items() if k not in ('deferred_recipes','transition_exceptions')}))
+    report=run(a.archive,a.out,a.global_update)
+    summary={k:v for k,v in report.items() if k not in ('deferred_recipes','transition_exceptions','global_overlay')}
+    if 'global_overlay' in report:
+        summary['global_overlay']={k:v for k,v in report['global_overlay'].items() if not isinstance(v,list)}
+    print(json.dumps(summary))
