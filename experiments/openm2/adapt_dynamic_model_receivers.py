@@ -57,8 +57,10 @@ old="    var visibility = 0.0;"
 assert receiver.count(old)==1
 receiver=receiver.replace(old,'''    // Scale receiver bias with map resolution and incidence. Mitigates
     // self-shadow acne without reusing the larger terrain-only bias.
+    let cosine = clamp(n_dot_l, 0.0, 1.0);
+    let tangent = sqrt(max(1.0 - cosine * cosine, 0.0)) / max(cosine, 0.1);
     let bias = max(0.00006, dynamic_shadow.params.z *
-        (0.25 + 0.8 * (1.0 - clamp(n_dot_l, 0.0, 1.0))));
+        (0.25 + 0.85 * min(tangent, 3.0)));
     var visibility = 0.0;''')
 assert receiver.count("projected.z - dynamic_shadow.params.w")==1
 receiver=receiver.replace("projected.z - dynamic_shadow.params.w","projected.z - bias")
