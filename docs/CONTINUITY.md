@@ -1,5 +1,7 @@
 # Kingdoms of Stone — development continuity
 
+**Current OWNER direction (2026-12-14):** [OWNER mandate §17](OWNER_MANDATE.md) and [next-generation product plan](PRODUCT_DESIGN_PLAN.md) supersede earlier strict reproduction-only wording. Metin2 is the reference baseline, not a quality ceiling. All compatible technical, content, native Android, rights and evidence constraints remain binding; distinguish deliberately approved enhancements from reference fidelity.
+
 Verified 2026-12-11, code checkpoint after PR36: `8df6b8d14478f12a82f9898e5968b069a165f486`. Repository: [mariancradulescu/kingdoms-of-stone](https://github.com/mariancradulescu/kingdoms-of-stone), primary branch `main`. This is the continuation of the earlier MMORPG Android conversations. The saved source, relevant prior decisions and actual GitHub results were recovered; do not restart development or create another repository.
 
 ## Latest binding OWNER decisions — 2026-12-11
