@@ -1,4 +1,4 @@
-"""Convert exact independent drop rolls in a neutral recovered baseline.
+"""Convert independent and level-conditioned drop rolls from recovered source.
 No protected client access, SQL execution, or activation of candidate tables.
 """
 import argparse
@@ -52,6 +52,7 @@ def convert(data, world):
     accepted, deferred = [], []
     population = groups(data)
     kinds = Counter()
+    seen_limit = set()
     for g in population:
         fields = g['fields']
         if not {b'mob', b'type'} <= fields.keys():
@@ -59,14 +60,23 @@ def convert(data, world):
         mob, kind = int(fields[b'mob']), fields[b'type'].decode('ascii')
         numbers = [int(r[0]) for _, r in g['rows']]
         ambiguous = sorted(numbers) != list(range(1, len(numbers)+1)) or len(numbers) > 255
+        limit = kind == 'limit'
+        duplicate_limit = limit and mob in seen_limit
+        if limit:
+            seen_limit.add(mob)
+        minimum = int(fields.get(b'level_limit', b'0')) if limit else 0
         for line, r in g['rows']:
             kinds[kind] += 1
             reason = None
             if ambiguous:
                 reason = 'ambiguous_source_numbering'
-            elif kind != 'drop':
+            elif duplicate_limit:
+                reason = 'duplicate_limit_group'
+            elif kind not in ('drop', 'limit'):
                 reason = 'non_independent_' + kind
-            elif set(fields) != {b'mob', b'type'} or len(r) not in (4, 5):
+            elif limit and (set(fields) != {b'mob', b'type', b'level_limit'} or len(r) != 4 or not 1 <= minimum <= 255):
+                reason = 'unsupported_limit_fields'
+            elif not limit and (set(fields) != {b'mob', b'type'} or len(r) not in (4, 5)):
                 reason = 'unsupported_fields'
             elif not r[1].isdigit():
                 reason = 'special_group_or_non_numeric_item'
@@ -84,10 +94,12 @@ def convert(data, world):
                     # Neutral delta=100 and rand_range=4,000,000; native rolls
                     # in ppm. Only exactly representable probabilities qualify.
                     threshold = int(f32(f32(float(r[3])) * 10000.0))
-                    if not 0 < threshold <= 4000000 or threshold % 4:
+                    denominator = 1000000 if limit else 4000000
+                    divisor = denominator // 1000000
+                    if not 0 < threshold <= denominator or threshold % divisor:
                         reason = 'probability_not_exact_native_ppm'
                     else:
-                        accepted.append({'monster': mob, 'item': item, 'count': count, 'ppm': threshold//4})
+                        accepted.append({'monster': mob, 'item': item, 'count': count, 'ppm': threshold//divisor, 'minimum': minimum})
             if reason:
                 deferred.append({'line': line, 'mob': mob, 'reason': reason})
     if len(accepted)+len(deferred) != sum(kinds.values()):
@@ -96,13 +108,16 @@ def convert(data, world):
     for r in accepted:
         text += '\n[[drop]]\nmonster = {monster}\nitem = {item}\ncount = {count}\n'.format(**r)
         text += 'chance = ' + format(Decimal(r['ppm'])/10000, 'f') + '\n'
+        if r['minimum']:
+            text += f"min_killer_level = {r['minimum']}\n"
     parsed = tomllib.loads(text).get('drop', [])
-    if len(parsed) != len(accepted) or any(round(r['chance']*10000) != a['ppm'] for r,a in zip(parsed,accepted)):
+    if len(parsed) != len(accepted) or any((round(r['chance']*10000), r.get('min_killer_level', 0)) != (a['ppm'], a['minimum']) for r,a in zip(parsed,accepted)):
         raise RuntimeError('native candidate roundtrip mismatch')
     return text, {'source_groups':len(population), 'source_rows':sum(kinds.values()),
                   'source_kinds':dict(kinds), 'candidate_rows':len(accepted),
+                  'level_limited_candidate_rows':sum(bool(r['minimum']) for r in accepted),
                   'deferred_counts':dict(Counter(r['reason'] for r in deferred)),
-                  'deferred':deferred, 'neutral_delta_percent':100, 'source_roll_range':4000000,
+                  'deferred':deferred, 'neutral_delta_percent':100, 'source_roll_range':4000000, 'level_roll_range':1000000,
                   'native_validated':False,'runtime_verified':False,
                   'dynamic_rates_conserved':False,'product_balance_verified':False}
 

@@ -55,3 +55,27 @@ Type drop
         for data in (b'Group x\n{\n',b'Group x\n{\nBogus 1\n}\n'):
             with self.assertRaises(ValueError):
                 groups(data)
+
+    def test_limit_has_distinct_denominator_and_threshold(self):
+        data = b"""Group limit
+{
+Mob 300
+Type limit
+Level_limit 75
+1 200 1 4
+2 200 2 100
+}
+Group duplicate
+{
+Mob 300
+Type limit
+Level_limit 85
+1 200 1 4
+}
+"""
+        text, report = convert(data, WORLD)
+        self.assertEqual(tomllib.loads(text)['drop'], [
+            {'monster':300,'item':200,'count':1,'chance':4,'min_killer_level':75},
+            {'monster':300,'item':200,'count':2,'chance':100,'min_killer_level':75}])
+        self.assertEqual(report['level_limited_candidate_rows'],2)
+        self.assertEqual(report['deferred_counts'], {'duplicate_limit_group':1})
