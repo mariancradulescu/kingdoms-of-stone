@@ -1,0 +1,50 @@
+name: Actual remaining client declarations
+on:
+  pull_request:
+    branches: [main]
+    paths: ['tools/export_remaining_client_data.py','.github/workflows/remaining-client-data.yml']
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        source: [ARMONIA2, GOODTIMES, HYPERION2, REMASTERED, HARDCORE]
+    env:
+      SOURCE: ${{ matrix.source }}
+      GH_TOKEN: ${{ github.token }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Reuse existing verified archive reader
+        run: |
+          python3 -m pip install --user gdown==5.2.0 rarfile==4.5
+          sudo apt-get update -qq
+          sudo apt-get install -y unrar
+      - name: Recover actual client declarations and reconcile remaining outer inventory
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.local/bin:$PATH"
+          python3 -m tools.export_remaining_client_data --source "$SOURCE" --out "$RUNNER_TEMP/kos-decl-$SOURCE"
+      - name: Preserve aggregate receipt
+        if: always()
+        run: |
+          receipt="$RUNNER_TEMP/kos-decl-$SOURCE/receipt.json"
+          if [[ -f "$receipt" ]]; then
+            { echo "### $SOURCE actual client declarations"; echo ' ```json'; cat "$receipt"; echo ' ```'; } >> "$GITHUB_STEP_SUMMARY"
+            gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: kos-decl-${{ matrix.source }}
+          path: ${{ runner.temp }}/kos-decl-${{ matrix.source }}/
+          retention-days: 7
+          if-no-files-found: warn
