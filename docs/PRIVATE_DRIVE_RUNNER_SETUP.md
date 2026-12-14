@@ -49,3 +49,13 @@ PR tests have no identity token permission or secrets; stream 257 MiB generated 
 ## Same-job archive qualification
 
 The manual intake now runs the established bounded RAR reader or ZIP reader before the verified temporary original is removed. No protected inner pack contents are decoded. The runner consumes each eligible outer EIX member to its CRC boundary, classifies header format and protection, and counts loose media/model and Lycan-named candidates. This is classification, not asset rights proof or visual import. Non-EIX private formats are not automatically treated as EterPack. No archive member name or original bytes leave the job. Aggregate markers: KOS_PRIVATE_DRIVE_ORIGINAL_BYTES_VERIFIED, KOS_PRIVATE_DRIVE_ARCHIVE_QUALIFIED, KOS_PRIVATE_DRIVE_RUNNER_TRANSFER_PASS. A verified transfer can succeed even if content qualification fails; distinguish the markers. Clear index candidates are not proof that the corresponding data files are unprotected. Native import remains a separate authorization and compatibility gate. The fixture workflow exercises real ZIP reads without accessing user data. Live credentials and an owner-approved manual run remain necessary; do not claim them configured.
+
+## Local corpus access and alternate pack names (2026-12-14)
+
+When an archive has already been retrieved through the existing Drive connection, run the same inspection directly, with no Cloud project or GitHub authentication setup:
+
+```sh
+python3 -m tools.qualify_private_drive_archive /local/client.zip
+```
+
+The report distinguishes EIX/EPK and INDEX/DATA pairs, reads complete outer index members to their CRC boundary, and does not infer that differently named packs can be decoded. In a locally reassembled Tieru client update 2.0.169 (555,665,861 bytes, SHA-256 8525f0d69e53dfb8f877242ab0467eaeae3c55fad268f220e30ac14f8761fe49 matching the original receipt), the ZIP directory contains 26 INDEX/DATA pairs; all 26 index headers are MCOZ with a nonzero protected length. No inner payload decoded. The companion Tieru server update 2.2.168 (178,797,723 bytes, SHA-256 9844dde0b3cb54060526a707eed07fca11e587d43ebcbf9f41fcfaf1751a5bba, receipt match) contains 10,077 outer entries. Its separate cape-stage-one group and collection tables contain 120 and 31 distinct definitions respectively; they are source-specific and not a proof of official modern behavior. The accompanying NOTICE limits redistribution of modified modern packages; do not copy them into the public repo. Existing local inspection proves access to those archive bytes, not a transfer to GitHub Actions, a complete modern client, or native visual import. Continue with complementary eligible sources, preserve original files in Drive. No new IAM infrastructure.

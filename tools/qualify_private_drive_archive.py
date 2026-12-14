@@ -4,8 +4,10 @@
 Aggregate evidence only. No protected payload decoding, no game executable,
 no archive-member paths in logs, no writes into an original archive.
 """
+import argparse
+import json
 from collections import Counter
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 import re
 import stat
 import struct
@@ -46,6 +48,8 @@ def qualify(path):
     counts = Counter()
     headers = Counter()
     pairs = {}
+    layouts = Counter()
+    layout_headers = {"eix_epk": Counter(), "index_data": Counter()}
     seen = set()
     budget = 0
     with open_archive(path) as archive:
@@ -71,23 +75,28 @@ def qualify(path):
                 counts["loose_gr2_candidates"] += 1
             if any(k in key for k in ("lycan","lykan","wolfman")):
                 counts["loose_lycan_named_candidates"] += 1
-            # Only established EIX/EPK layout is a candidate for our
-            # existing native bridge. Count other members, never guess.
-            if p.parent.name.lower() != "pack" or ext not in (".eix",".epk"):
+            # Pair within the same naming family, never across families.
+            # Alternate suffixes do not establish native decoding support.
+            if p.parent.name.lower() != "pack" or ext not in (".eix",".epk",".index",".data"):
                 continue
+            layout = "eix_epk" if ext in (".eix",".epk") else "index_data"
             stem = str(p.parent/p.stem).casefold()
-            row = pairs.setdefault(stem, {})
+            row = pairs.setdefault((layout,stem), {})
             if ext in row:
                 raise ValueError("ambiguous pack member")
             row[ext] = member
-        for row in pairs.values():
-            if set(row) != {".eix",".epk"}:
+        for (layout,_stem), row in sorted(pairs.items()):
+            index_ext,data_ext = (".eix",".epk") if layout == "eix_epk" else (".index",".data")
+            if set(row) != {index_ext,data_ext}:
                 counts["unpaired_pack_stems"] += 1
+                layouts[layout+"_unpaired"] += 1
                 continue
             counts["complete_pack_pairs"] += 1
-            m = row[".eix"]
+            layouts[layout+"_complete"] += 1
+            m = row[index_ext]
             if not 0 < m.file_size <= MAX_INDEX or budget + m.file_size > MAX_INDEX_TOTAL:
                 headers["unqualified_size"] += 1
+                layout_headers[layout]["unqualified_size"] += 1
                 continue
             budget += m.file_size
             header = bytearray()
@@ -103,10 +112,13 @@ def qualify(path):
                         header.extend(data[:16-len(header)])
             if length != m.file_size:
                 raise ValueError("index size mismatch")
-            headers[index_header(header, length)] += 1
+            kind = index_header(header, length)
+            headers[kind] += 1
+            layout_headers[layout][kind] += 1
     complete = counts["complete_pack_pairs"]
     candidates = headers["plain_candidate"] + headers["clear_container_candidate"]
     ready = bool(complete and complete == candidates
+                 and layouts["index_data_complete"] == 0
                  and not counts["unpaired_pack_stems"]
                  and not counts["unqualified_members"])
     return {
@@ -118,6 +130,10 @@ def qualify(path):
         "complete_pack_pairs": complete,
         "unpaired_pack_stems": counts["unpaired_pack_stems"],
         "index_header_classes": dict(sorted(headers.items())),
+        "pack_layouts": {name:{"complete":layouts[name+"_complete"],
+                               "unpaired":layouts[name+"_unpaired"],
+                               "index_header_classes":dict(sorted(layout_headers[name].items()))}
+                         for name in sorted(layout_headers)},
         "loose_media_candidates": counts["loose_media_candidates"],
         "loose_gr2_candidates": counts["loose_gr2_candidates"],
         "loose_lycan_named_candidates": counts["loose_lycan_named_candidates"],
@@ -126,3 +142,14 @@ def qualify(path):
         "rights_verified": False,
         "scene_imported": False,
     }
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Inspect an existing local client archive without downloading or extracting assets.")
+    parser.add_argument("archive", type=Path)
+    args = parser.parse_args()
+    print(json.dumps(qualify(args.archive),sort_keys=True))
+    return 0
+
+if __name__ == "__main__":
+    raise SystemExit(main())
