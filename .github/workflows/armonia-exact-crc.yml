@@ -1,0 +1,36 @@
+name: Actual Armonia2 exact CRC scope reconciliation
+on:
+  pull_request:
+    branches: [main]
+    paths: ['tools/reconcile_armonia_exact_crc.py','.github/workflows/armonia-exact-crc.yml']
+permissions:
+  contents: read
+jobs:
+  reconcile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 3c407cfa2c05861e6bd78717cd7c4109e0ec4496
+          path: armonia-reader
+          persist-credentials: false
+      - name: Install existing verified acquisition dependencies
+        run: |
+          python3 -m pip install --user gdown==5.2.0 rarfile==4.5
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends unrar liblzo2-2 gcc
+      - name: Reconcile actual one original pack with reference writer extent
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          python3 tools/reconcile_armonia_exact_crc.py --reader-root armonia-reader --receipt "$RUNNER_TEMP/kos-crc/receipt.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: kos-armonia-exact-crc-receipt
+          path: ${{ runner.temp }}/kos-crc/receipt.json
+          retention-days: 7
+          if-no-files-found: warn
