@@ -1,0 +1,39 @@
+name: Actual Hyperion2 clear environment records
+on:
+  pull_request:
+    branches: [main]
+    paths: ['tools/hyperion_clear_environment.py','.github/workflows/hyperion-clear-environment.yml']
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  clear-environment:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          python3 -m pip install --user gdown==5.2.0 rarfile==4.5
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends unrar liblzo2-2
+      - name: Decode the actual clear record prefix
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          python3 -m tools.hyperion_clear_environment --out "$RUNNER_TEMP/kos-hyperion-clear"
+      - name: Record actual aggregate result
+        if: always()
+        run: |
+          receipt="$RUNNER_TEMP/kos-hyperion-clear/receipt.json"
+          if [[ -f "$receipt" ]]; then gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$receipt"; fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: kos-hyperion-clear-result
+          path: ${{ runner.temp }}/kos-hyperion-clear/
+          retention-days: 7
+          if-no-files-found: warn
