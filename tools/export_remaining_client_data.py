@@ -27,8 +27,8 @@ DECLARATIONS = {
     "skilldesc.txt", "skilltable.txt", "npclist.txt", "motlist.txt",
     "textureset.txt", "texturelist.txt", "propertylist.txt",
 }
-INDEX_EXT = {".eix", ".dict", ".index", ".com", ".dcr", ".idx"}
-PACK_EXT = INDEX_EXT | {".epk", ".pack", ".data", ".hyp2", ".dmp", ".ecpk"}
+INDEX_EXT = {".eix", ".dict", ".index", ".hyp2", ".idx"}
+PACK_EXT = INDEX_EXT | {".epk", ".pack", ".data", ".com", ".devilay", ".ecpk"}
 MAX_DECLARATION = 8*1024**2
 MAX_TOTAL_DECLARATIONS = 64*1024**2
 MAX_INDEX = 16*1024**2
@@ -55,7 +55,7 @@ def inspect(original, output):
             rows.append(row)
             if ext in MEDIA:
                 row["classification"]="previous_media_stage"
-            elif ext in PACK_EXT or (not ext and path.parent.name.lower()=="pack" and not declaration(path)):
+            elif path.parent.name.lower()=="pack" and (ext in PACK_EXT or (not ext and not declaration(path) and not path.name.startswith("_"))):
                 row["classification"]="pack_candidate"
                 # Read full bounded index members only, not large data packs.
                 # A signature is a format observation, not proof of decoding.
@@ -63,16 +63,22 @@ def inspect(original, output):
                         and 0<member.file_size<=MAX_INDEX
                         and budget+member.file_size<=MAX_INDEX_TOTAL):
                     budget += member.file_size
-                    head=b""
+                    data=bytearray()
                     length=0
                     try:
                         with archive.open(member) as f:
                             while block:=f.read(1024**2):
-                                head += block[:max(0,16-len(head))]
+                                data.extend(block)
                                 length+=len(block)
+                                if length>member.file_size:
+                                    raise ValueError("index exceeds declared size")
                         if length!=member.file_size:
                             raise ValueError("index length mismatch")
-                        kind=index_header(head,length)
+                        kind=index_header(data[:16],length)
+                        target="original-indexes/"+str(i)+".bin"
+                        out.writestr(target,data)
+                        row["index_payload"]=target
+                        row["index_sha256"]=hashlib.sha256(data).hexdigest()
                         row["index_class"]=kind
                         row["index_header_verified"]=True
                         headers[kind]+=1
@@ -112,6 +118,11 @@ def inspect(original, output):
     with zipfile.ZipFile(output) as out:
         if out.read("manifest.json")!=encoded or out.testzip() is not None:
             raise ValueError("private report readback failed")
+        for r in rows:
+            if "index_payload" in r:
+                data=out.read(r["index_payload"])
+                if len(data)!=r["bytes"] or hashlib.sha256(data).hexdigest()!=r["index_sha256"]:
+                    raise ValueError("original index readback failed")
         for r in selected:
             data=out.read(r["payload"])
             if len(data)!=r["bytes"] or hashlib.sha256(data).hexdigest()!=r["sha256"]:
@@ -121,7 +132,8 @@ def inspect(original, output):
             "locale_cfg_exported":sum(PurePosixPath(r["path"]).name.lower()=="locale.cfg" for r in selected),
             "pack_index_exported":sum(PurePosixPath(r["path"]).name.lower()=="index" for r in selected),
             "excluded_declarations":dict(excluded),"bounded_index_header_classes":dict(headers),
-            "index_bytes_read":budget,"manifest_sha256":hashlib.sha256(encoded).hexdigest(),
+            "index_bytes_read":budget,"original_indexes_preserved":sum("index_payload" in r for r in rows),
+            "manifest_sha256":hashlib.sha256(encoded).hexdigest(),
             "inner_packs_decoded":False,"rights_verified":False,"runtime_verified":False}
 
 
