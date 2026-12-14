@@ -981,7 +981,6 @@ fn warps_go_onto_the_portal_their_map_draws_beside_them()''')
 # Source-specific interval arithmetic for the two observed schedule flags.
 # The original reader consumes successive h/m/s segments. Thus 85mm is
 # 85 minutes followed by a zero-minute segment, not a different time.
-patch(fmt,'''/// A time with s''','''/// A time with s''') if False else None
 patch(fmt,'''fn parse_time(value: &[u8]) -> Option<u32> {''','''fn parse_time(value: &[u8]) -> Option<u32> {''')
 patch(fmt,'''/// Writes a spawn list with tabs''','''fn parse_source_schedule_time(value: &[u8]) -> Option<u32> {
     let (mut sum,mut pending)=(0u32,0u32);
@@ -1053,14 +1052,12 @@ patch(mobs,'''    fn arm_source_world_row(&mut self, row: usize, now: Millis) {'
 # Native server edge refuses scheduled content when its clock policy is
 # missing, rather than silently losing the source's mobs.
 runner="crates/m2-server/src/runner.rs"
-patch(runner,'''pub async fn start(config: ServerConfig, store: Store) -> Result<Running, StartError> {
-    let identity''','''pub async fn start(config: ServerConfig, store: Store) -> Result<Running, StartError> {
-    if config.content.groups().iter().any(|g|g.source_schedule==Some(1))
+patch(runner,'''    let auth = TcpListener::bind(SocketAddr::new(config.listen, config.auth_port)).await?;''','''    if config.content.groups().iter().any(|g|g.source_schedule==Some(1))
         && !config.core.source_clock_offset_minutes.is_some_and(|m|(-840..=840).contains(&m)) {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput,
             "source high-traffic schedules require an explicit server clock offset").into());
     }
-    let identity''')
+    let auth = TcpListener::bind(SocketAddr::new(config.listen, config.auth_port)).await?;''')
 main="crates/m2-server/src/main.rs"
 patch(main,'''    content: Option<PathBuf>,
     /// The OpenID Connect providers''','''    content: Option<PathBuf>,
