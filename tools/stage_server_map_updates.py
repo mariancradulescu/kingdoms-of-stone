@@ -35,7 +35,7 @@ def source_seconds(token):
             raise ValueError("source timer overflow")
     return value+pending
 
-def partition_spawn_rows(data, include_single_intervals=False, include_world_intervals=False):
+def partition_spawn_rows(data, include_single_intervals=False, include_world_intervals=False, include_special_schedules=False):
     ordinary, deferred, count = [], [], 0
     for number,line in enumerate(data.splitlines(keepends=True),1):
         words = line.split()
@@ -69,7 +69,11 @@ def partition_spawn_rows(data, include_single_intervals=False, include_world_int
                           and 1 <= lower <= upper <= 86400
                           and all(re.fullmatch(rb"[0-9]+[smh]?",part) for part in parts)
                           and (kind[:1] == b"m" or int(words[3]) > 0 or int(words[4]) > 0))
-        if eligible or world_eligible:
+        special_eligible = (include_special_schedules and kind in (b"mh",b"gd")
+                            and words[9] == b"1" and upper is not None
+                            and 1 <= lower <= upper <= 86400
+                            and (kind == b"mh" or int(words[3]) > 0 or int(words[4]) > 0))
+        if eligible or world_eligible or special_eligible:
             ordinary.append(line)
             count += 1
         elif flag or upper is not None or not re.fullmatch(rb"[0-9]+[smh]?",parts[0]):
@@ -81,7 +85,9 @@ def partition_spawn_rows(data, include_single_intervals=False, include_world_int
             count += 1
     return b"".join(ordinary),count,deferred
 
-def stage(archives, out, partition_source_schedules=False, include_single_intervals=False, include_world_intervals=False):
+def stage(archives, out, partition_source_schedules=False, include_single_intervals=False, include_world_intervals=False, include_special_schedules=False):
+    if include_special_schedules and not include_world_intervals:
+        raise ValueError("special schedules require world interval mode")
     if include_single_intervals and include_world_intervals:
         raise ValueError("choose one source interval mode")
     if (include_single_intervals or include_world_intervals) and not partition_source_schedules:
@@ -139,7 +145,7 @@ def stage(archives, out, partition_source_schedules=False, include_single_interv
             dest.parent.mkdir(exist_ok=True)
             dest.write_bytes(data)
         _, rows, missing = server_spawn_inputs(root)
-        ordinary_root = result/("maps_world_interval_candidate" if include_world_intervals else "maps_single_interval_candidate" if include_single_intervals else "maps_ordinary_candidate")
+        ordinary_root = result/("maps_special_schedule_candidate" if include_special_schedules else "maps_world_interval_candidate" if include_world_intervals else "maps_single_interval_candidate" if include_single_intervals else "maps_ordinary_candidate")
         if partition_source_schedules:
             ordinary_root.mkdir()
         for row in rows:
@@ -148,7 +154,7 @@ def stage(archives, out, partition_source_schedules=False, include_single_interv
                 raise RuntimeError("staged source changed")
             row["source_index"] = index
             if partition_source_schedules:
-                ordinary,count,deferred=partition_spawn_rows(data,include_single_intervals,include_world_intervals)
+                ordinary,count,deferred=partition_spawn_rows(data,include_single_intervals,include_world_intervals,include_special_schedules)
                 baseline_count=partition_spawn_rows(data)[1] if (include_single_intervals or include_world_intervals) else count
                 candidate=ordinary_root/name/row["file"]
                 candidate.parent.mkdir(exist_ok=True)
@@ -163,7 +169,9 @@ def stage(archives, out, partition_source_schedules=False, include_single_interv
                 row["ordinary_candidate_sha256"]=hashlib.sha256(ordinary).hexdigest()
                 row["ordinary_rows"]=baseline_count
                 row["single_interval_rows"]=count-baseline_count if include_single_intervals else 0
-                row["world_interval_rows"]=count-baseline_count if include_world_intervals else 0
+                world_count=partition_spawn_rows(data,False,True)[1] if include_special_schedules else count
+                row["world_interval_rows"]=world_count-baseline_count if include_world_intervals else 0
+                row["special_schedule_rows"]=count-world_count if include_special_schedules else 0
                 row["deferred_rows"]=deferred
         receipt = {"schema":1,"sources":sources,"maps":len(spelling),
                    "files":rows,"missing_by_map":missing,
@@ -174,6 +182,8 @@ def stage(archives, out, partition_source_schedules=False, include_single_interv
                 "requires_native_source_single_intervals":include_single_intervals,
                 "requires_native_source_world_intervals":include_world_intervals,
                 "world_interval_rows":sum(r["world_interval_rows"] for r in rows),
+                "special_schedule_rows":sum(r["special_schedule_rows"] for r in rows),
+                "includes_source_special_schedules":include_special_schedules,
                 "single_interval_rows":sum(r["single_interval_rows"] for r in rows),
                 "ordinary_rows":sum(r["ordinary_rows"] for r in rows),
                 "deferred_count":sum(len(r["deferred_rows"]) for r in rows),
@@ -197,8 +207,10 @@ def main():
                         help="include count-one ordinary interval candidates for the opt-in native importer")
     parser.add_argument("--include-world-intervals",action="store_true",
                         help="include ordinary world interval candidates, including packs and collections")
+    parser.add_argument("--include-special-schedules",action="store_true",
+                        help="include qualified mh/gd schedules, with explicit server clock required at runtime")
     args = parser.parse_args()
-    receipt=stage(args.archive,args.out,args.partition_source_schedules,args.include_single_intervals,args.include_world_intervals)
+    receipt=stage(args.archive,args.out,args.partition_source_schedules,args.include_single_intervals,args.include_world_intervals,args.include_special_schedules)
     print(json.dumps({"maps":receipt["maps"],"files":len(receipt["files"]),
                       "sources":receipt["sources"],
                       "source_schedule_partition":receipt.get("source_schedule_partition")},sort_keys=True))
