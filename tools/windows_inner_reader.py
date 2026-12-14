@@ -99,21 +99,32 @@ def run(source,out):
     receipt={"source":source,"archive_sha256":s["sha256"],"archive_bytes":s["bytes"],
              "source_verified":False,"completed":False,"decoded_files":0,"decoded_packs":0,"parts":[]}
     try:
-        if digest(CERT)!=CERT_SHA:
+        # Windows checkout may convert the public PEM's LF to CRLF.
+        # Only accept the exact canonical public certificate, never a new key.
+        receipt["stage"]="certificate"
+        cert_bytes=CERT.read_bytes().replace(b"\r\n",b"\n")
+        if hashlib.sha256(cert_bytes).hexdigest()!=CERT_SHA:
             raise ValueError("recipient certificate mismatch")
+        receipt["certificate_verified"]=True
+        receipt["stage"]="reader_discovery"
         seven=find_tool("7z.exe",Path(r"C:\Program Files\7-Zip\7z.exe"))
         ssl=find_tool("openssl.exe",Path(r"C:\Program Files\Git\usr\bin\openssl.exe"))
         receipt["reader"]="Windows 7-Zip"
         with tempfile.TemporaryDirectory(prefix="kos-win-inner-",dir=out.parent) as temp:
             work=Path(temp)
             original=work/s["file"]
+            canonical_cert=work/"recipient-public.pem"
+            canonical_cert.write_bytes(cert_bytes)
+            receipt["stage"]="acquisition"
             acquire(source,original)
             receipt["source_verified"]=True
+            receipt["stage"]="outer_listing"
             _,outer=listing(seven,original)
             candidates=[r for r in outer if selected(r["Path"],source)]
             expected=128 if source=="REMASTERED" else 10
             if len(candidates)!=expected:
                 raise ValueError("exact expected pack population not found")
+            receipt["stage"]="inner_read"
             rows=[]
             total=0
             bundle=work/"result.zip"
@@ -161,6 +172,7 @@ def run(source,out):
                         inner.unlink(missing_ok=True)
                 manifest=json.dumps({"schema":1,"source":source,"packs":rows},sort_keys=True,indent=2).encode()+b"\n"
                 z.writestr("manifest.json",manifest)
+            receipt["stage"]="result_readback"
             with zipfile.ZipFile(bundle) as z:
                 expected_members={"manifest.json"}
                 if z.read("manifest.json")!=manifest:
@@ -180,6 +192,7 @@ def run(source,out):
                 "decoded_files":sum(len(r["entries"]) for r in rows),"decoded_bytes":total,
                 "manifest_sha256":hashlib.sha256(manifest).hexdigest(),"bundle_sha256":digest(bundle),
                 "bundle_bytes":bundle.stat().st_size,"rights_verified":False,"native_import_completed":False})
+            receipt["stage"]="private_handoff"
             size=bundle.stat().st_size
             count=(size+SLICE-1)//SLICE
             if not 1<=count<=MAX_PARTS:
@@ -197,13 +210,14 @@ def run(source,out):
                             remaining-=len(b)
                     enc=out/f"part-{i:03}.cms"
                     subprocess.run([ssl,"cms","-encrypt","-binary","-aes-256-gcm","-in",str(raw),
-                         "-outform","DER","-out",str(enc),str(CERT)],check=True)
+                         "-outform","DER","-out",str(enc),str(canonical_cert)],check=True)
                     receipt["parts"].append({"index":i,"bytes":raw.stat().st_size,"sha256":digest(raw),
                         "encrypted_sha256":digest(enc)})
                     raw.unlink()
             if digest(original)!=s["sha256"]:
                 raise ValueError("original changed")
             receipt["completed"]=True
+            receipt["stage"]="complete"
     except Exception as e:
         receipt["failure_type"]=type(e).__name__
         raise RuntimeError("Windows reader stage failed; see aggregate receipt") from None
