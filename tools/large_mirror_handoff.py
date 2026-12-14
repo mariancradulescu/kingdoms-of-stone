@@ -75,7 +75,7 @@ def acknowledge(source, index, artifact, out):
         while time.monotonic()<deadline:
             r=subprocess.run(['gh','api',f'repos/{repo}/issues/{pr}/comments?per_page=100'],
                              capture_output=True,text=True,check=True)
-            if any(c['user']['login'].lower()==owner.lower() and c['body'].strip()==target
+            if any(c['user']['login'].lower()==owner.lower() and target in c['body'].splitlines()
                    for c in json.loads(r.stdout)):
                 accepted=True
                 break
