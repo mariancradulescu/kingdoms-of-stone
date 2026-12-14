@@ -35,7 +35,7 @@ def source_seconds(token):
             raise ValueError("source timer overflow")
     return value+pending
 
-def partition_spawn_rows(data):
+def partition_spawn_rows(data, include_single_intervals=False):
     ordinary, deferred, count = [], [], 0
     for number,line in enumerate(data.splitlines(keepends=True),1):
         words = line.split()
@@ -59,7 +59,15 @@ def partition_spawn_rows(data):
         lower = source_seconds(parts[0])
         upper = source_seconds(parts[1]) if len(parts)==2 else None
         flag = {b"h":"high_traffic_hours",b"d":"delayed_first_spawn"}.get(kind[1:])
-        if flag or upper is not None or not re.fullmatch(rb"[0-9]+[smh]?",parts[0]):
+        # Same syntactic domain as the opt-in native parser. Do not repair
+        # source tokens or imply that an unresolved mob is a valid monster.
+        eligible = (include_single_intervals and kind == b"m" and words[9] == b"1"
+                    and upper is not None and 1 <= lower <= upper <= 86400
+                    and all(re.fullmatch(rb"[0-9]+[smh]?",part) for part in parts))
+        if eligible:
+            ordinary.append(line)
+            count += 1
+        elif flag or upper is not None or not re.fullmatch(rb"[0-9]+[smh]?",parts[0]):
             deferred.append({"line":number,"original_hex":line.hex(),
                              "lower_seconds":lower,"upper_seconds":upper,
                              "schedule_flag":flag})
@@ -68,7 +76,9 @@ def partition_spawn_rows(data):
             count += 1
     return b"".join(ordinary),count,deferred
 
-def stage(archives, out, partition_source_schedules=False):
+def stage(archives, out, partition_source_schedules=False, include_single_intervals=False):
+    if include_single_intervals and not partition_source_schedules:
+        raise ValueError("single intervals require schedule partition")
     if not archives:
         raise ValueError("supply at least one source archive")
     out = Path(out)
@@ -122,7 +132,7 @@ def stage(archives, out, partition_source_schedules=False):
             dest.parent.mkdir(exist_ok=True)
             dest.write_bytes(data)
         _, rows, missing = server_spawn_inputs(root)
-        ordinary_root = result/"maps_ordinary_candidate"
+        ordinary_root = result/("maps_single_interval_candidate" if include_single_intervals else "maps_ordinary_candidate")
         if partition_source_schedules:
             ordinary_root.mkdir()
         for row in rows:
@@ -131,7 +141,8 @@ def stage(archives, out, partition_source_schedules=False):
                 raise RuntimeError("staged source changed")
             row["source_index"] = index
             if partition_source_schedules:
-                ordinary,count,deferred=partition_spawn_rows(data)
+                ordinary,count,deferred=partition_spawn_rows(data,include_single_intervals)
+                baseline_count=partition_spawn_rows(data)[1] if include_single_intervals else count
                 candidate=ordinary_root/name/row["file"]
                 candidate.parent.mkdir(exist_ok=True)
                 candidate.write_bytes(ordinary)
@@ -143,14 +154,17 @@ def stage(archives, out, partition_source_schedules=False):
                 if restored != data or next(it,None) is not None:
                     raise RuntimeError("source schedule partition lost original bytes")
                 row["ordinary_candidate_sha256"]=hashlib.sha256(ordinary).hexdigest()
-                row["ordinary_rows"]=count
+                row["ordinary_rows"]=baseline_count
+                row["single_interval_rows"]=count-baseline_count
                 row["deferred_rows"]=deferred
         receipt = {"schema":1,"sources":sources,"maps":len(spelling),
                    "files":rows,"missing_by_map":missing,
                    "absence_is_not_deletion":True,"runtime_verified":False}
         if partition_source_schedules:
             receipt["source_schedule_partition"]={
-                "original_root":"maps","ordinary_candidate_root":"maps_ordinary_candidate",
+                "original_root":"maps","ordinary_candidate_root":ordinary_root.name,
+                "requires_native_source_single_intervals":include_single_intervals,
+                "single_interval_rows":sum(r["single_interval_rows"] for r in rows),
                 "ordinary_rows":sum(r["ordinary_rows"] for r in rows),
                 "deferred_count":sum(len(r["deferred_rows"]) for r in rows),
                 "affected_files":sum(bool(r["deferred_rows"]) for r in rows),
@@ -169,8 +183,10 @@ def main():
     parser.add_argument("--out",type=Path,required=True)
     parser.add_argument("--partition-source-schedules",action="store_true",
                         help="separate ordinary syntax candidates; keep all originals and defer unsupported schedules")
+    parser.add_argument("--include-single-intervals",action="store_true",
+                        help="include count-one ordinary interval candidates for the opt-in native importer")
     args = parser.parse_args()
-    receipt=stage(args.archive,args.out,args.partition_source_schedules)
+    receipt=stage(args.archive,args.out,args.partition_source_schedules,args.include_single_intervals)
     print(json.dumps({"maps":receipt["maps"],"files":len(receipt["files"]),
                       "sources":receipt["sources"],
                       "source_schedule_partition":receipt.get("source_schedule_partition")},sort_keys=True))
