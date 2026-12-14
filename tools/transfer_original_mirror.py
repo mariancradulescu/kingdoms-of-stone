@@ -18,13 +18,15 @@ def run(source, manifest, certificate, out):
     out.mkdir(parents=True, exist_ok=False)
     with tempfile.TemporaryDirectory() as temp:
         path = Path(temp)/'original'
-        url = ('https://drive.usercontent.google.com/download?id=' +
+        url = src.get('direct') or ('https://drive.usercontent.google.com/download?id=' +
                src['mirror'] + '&export=download&confirm=t')
         result = subprocess.run(['curl','--fail','--silent','--show-error',
             '--location','--retry','2','--connect-timeout','20','--max-time','1500',
             '--output',str(path),url], check=False)
         if result.returncode or not path.exists() or path.stat().st_size != src['bytes']:
             path.unlink(missing_ok=True)
+            if src.get('direct'):
+                raise ValueError('official direct mirror did not return expected size')
             # Ordinary public download confirmation handling; no quota bypass.
             subprocess.run(['gdown',src['mirror'],'-O',str(path),'--quiet'],check=True)
         if path.stat().st_size != src['bytes'] or digest(path) != src['sha256']:
