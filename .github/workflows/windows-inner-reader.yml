@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        source: [REMASTERED, HARDCORE]
+        source: [HARDCORE]
     env:
       SOURCE: ${{ matrix.source }}
       GH_TOKEN: ${{ github.token }}
