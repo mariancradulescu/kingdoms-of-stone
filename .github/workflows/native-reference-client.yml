@@ -2,7 +2,7 @@ name: Existing full play client NativeActivity
 on:
   pull_request:
     branches: [main]
-    paths: ['.github/workflows/native-reference-client.yml','experiments/openm2/adapt_native_play.py','experiments/openm2/adapt_inventory_quantity_ui.py','experiments/openm2/adapt_gamma_surface.py','experiments/openm2/adapt_modern_terrain_quality.py','experiments/openm2/adapt_lycan_assets.py','experiments/openm2/adapt_level_growth.py','experiments/openm2/adapt_server_content.py','experiments/openm2/adapt_regen_flags.py','experiments/openm2/prepare_common_source.py','experiments/openm2/export_native_runtime_assets.py','experiments/openm2/native_graphical_session.py','experiments/openm2/android_gameplay.py','experiments/openm2/export_fixture.py','tools/install_reference_content.py','tools/render_reference_map.py','tools/stage_reference_zip.py','experiments/textures/**','experiments/renderer_portability/**','research/v16/native-reference-client.md']
+    paths: ['.github/workflows/native-reference-client.yml','experiments/openm2/adapt_native_play.py','experiments/openm2/adapt_inventory_quantity_ui.py','experiments/openm2/adapt_gamma_surface.py','experiments/openm2/adapt_modern_terrain_quality.py','experiments/openm2/adapt_modern_water.py','experiments/openm2/adapt_lycan_assets.py','experiments/openm2/adapt_level_growth.py','experiments/openm2/adapt_server_content.py','experiments/openm2/adapt_regen_flags.py','experiments/openm2/prepare_common_source.py','experiments/openm2/export_native_runtime_assets.py','experiments/openm2/native_graphical_session.py','experiments/openm2/android_gameplay.py','experiments/openm2/export_fixture.py','tools/install_reference_content.py','tools/render_reference_map.py','tools/stage_reference_zip.py','experiments/textures/**','experiments/renderer_portability/**','research/v16/native-reference-client.md']
   workflow_dispatch:
 permissions:
   contents: read
@@ -38,6 +38,7 @@ jobs:
           cargo +1.99.1 test --locked -p m2-render --test terrain kos_ -- --nocapture 2>&1 | tee "$dest/terrain-quality-tests.log"
           grep -F KOS_TERRAIN_QUALITY_BUDGET_PASS "$dest/terrain-quality-tests.log"
           grep -F 'KOS_HIGH_RES_TERRAIN_GPU_PASS side=1024' "$dest/terrain-quality-tests.log"
+          grep -F KOS_MODERN_WATER_GPU_ANIMATION_PASS "$dest/terrain-quality-tests.log"
 
           test "$(git rev-parse HEAD:crates/m2-cli/tests/play.rs)" = a4318578dd5f9d3f5f25c58de80e3e128c3223b0
           test "$(git rev-parse HEAD:crates/m2-cli/tests/own_server.rs)" = a4518425fb3b014fedabcd2a803630ce1e6a893e

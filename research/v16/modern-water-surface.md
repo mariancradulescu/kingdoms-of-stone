@@ -1,0 +1,5 @@
+# Native modern water surface
+
+Dependent on PR107 terrain quality profile. Existing water map geometry, heights, tile positions, collision and gameplay untouched. Economy retains the prior flat transparent shader. Balanced/High compute three world-space animated normal components, derivative-based attenuation of unresolved detail, view-dependent Fresnel approximation, directional specular highlight and variable transparency. Uses a bounded periodic 24-second phase from the existing World.seconds; fog's existing start/end remain unchanged. No new game assets, real scene reflection, refraction, PBR pipeline or physical waves claimed. The shader changes are a deliberate modern graphical improvement, not official parity.
+
+Test actual offscreen GPU draw on the existing authored wet-cell fixture: Economy stationary, modern profile animated, dry pixels unchanged, same frame at 0 and 24s, visible wet/dry distinction. Require marker in NativeActivity host tests. No claim of actual client-map fidelity, performance or physical Android GPU certification before evidence. No proprietary assets imported. Parent and exact CI must pass before merge.
