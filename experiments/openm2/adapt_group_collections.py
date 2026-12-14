@@ -427,7 +427,9 @@ members = [{monster=1004,count=1}]
 #[test]
 fn warps_go_onto_the_portal_their_map_draws_beside_them()''')
 
-patch(content,'''                "spawned_monsters": content.spawned()''','''                "spawned_monsters_semantics": "maximum_concurrent_count",
+patch(content,'''                "spawned_monsters": content.spawned()''','''                "spawned_monsters_semantics": if content.groups().iter().any(|g| g.source_period.is_some() && !matches!(g.spawned, Spawned::Monster(_))) {
+                    "initial_capacity_excludes_released_pack_survivors"
+                } else { "maximum_concurrent_count" },
                 "spawned_monsters": content.spawned()''')
 
 # Preserve the original test assertions; borrow now that GroupSpawn owns a vector.
@@ -445,21 +447,35 @@ patch(fmt,'''    pub respawn: u32,
     /// A chance''')
 patch(fmt,'''pub fn parse(bytes: &[u8]) -> Result<Vec<SpawnLine>, FormatError> {
     if bytes.len()''','''pub fn parse(bytes: &[u8]) -> Result<Vec<SpawnLine>, FormatError> {
-    parse_impl(bytes, false)
+    parse_impl(bytes, false, false)
 }
 
 /// Explicit opt-in for the recovered source's ordinary single-monster intervals.
 pub fn parse_source_single_intervals(bytes: &[u8]) -> Result<Vec<SpawnLine>, FormatError> {
-    parse_impl(bytes, true)
+    parse_impl(bytes, true, false)
 }
 
-fn parse_impl(bytes: &[u8], allow_intervals: bool) -> Result<Vec<SpawnLine>, FormatError> {
+/// Opt-in ordinary world rows, including packs and collections.
+pub fn parse_source_world_intervals(bytes: &[u8]) -> Result<Vec<SpawnLine>, FormatError> {
+    parse_impl(bytes, true, true)
+}
+
+fn parse_impl(bytes: &[u8], allow_intervals: bool, allow_world: bool) -> Result<Vec<SpawnLine>, FormatError> {
     if bytes.len()''')
-patch(fmt,"lines.push(parse_line(index + 1, text)?);","lines.push(parse_line(index + 1, text, allow_intervals)?);")
-patch(fmt,"fn parse_line(line: usize, text: &[u8])","fn parse_line(line: usize, text: &[u8], allow_intervals: bool)")
+patch(fmt,"lines.push(parse_line(index + 1, text)?);","lines.push(parse_line(index + 1, text, allow_intervals, allow_world)?);")
+patch(fmt,"fn parse_line(line: usize, text: &[u8])","fn parse_line(line: usize, text: &[u8], allow_intervals: bool, allow_world: bool)")
 patch(fmt,'''    let respawn = parse_time(respawn).ok_or_else(|| {''','''    let (lower, source_period_upper) = if allow_intervals && respawn.contains(&b'-') {
         let parts: Vec<_> = respawn.split(|b| *b == b'-').collect();
-        if parts.len() != 2 || kind != SpawnKind::Monster || aggressive || count != b"1" {
+        let supported = if allow_world {
+            let n = natural("the count", count)?;
+            (1..=1000).contains(&n) && match kind {
+                SpawnKind::Monster => true,
+                SpawnKind::Group | SpawnKind::GroupCollection =>
+                    number("the range",range_x)? > 0 || number("the range",range_y)? > 0,
+                _ => false,
+            }
+        } else { kind == SpawnKind::Monster && !aggressive && count == b"1" };
+        if parts.len() != 2 || !supported {
             return Err(damaged("unsupported source interval spawn kind or count".into()));
         }
         let lo = parse_time(parts[0]).ok_or_else(|| damaged("invalid source lower timer".into()))?;
@@ -510,10 +526,10 @@ patch(model,'''    pub respawn_ms: u64,
 patch(valid,'''    let (spawned, (_, area, _), centre) = (spawned?, area?, centre?);
     if !respawn''','''    let (spawned, (_, area, _), centre) = (spawned?, area?, centre?);
     let source_period = if let Some(upper) = g.source_period_upper {
-        if !matches!(spawned, Spawned::Monster(_)) || g.count != 1
-            || g.force_aggressive || g.respawn < 1.0 || g.respawn.fract() != 0.0
+        if g.count == 0 || (!matches!(spawned, Spawned::Monster(_)) && area.extent() == 0)
+            || g.respawn < 1.0 || g.respawn.fract() != 0.0
             || f64::from(upper) < g.respawn || f64::from(upper) > MAX_RESPAWN {
-            ctx.error(loc, "invalid source periodic single-monster interval");
+            ctx.error(loc, "invalid source periodic world interval");
             return None;
         }
         Some((g.respawn as u32,upper))
@@ -537,11 +553,16 @@ patch("crates/m2-cli/tests/content.rs","        m2_content::GroupSpawn {\n      
 patch(content,'''    server_spawn_manifest: Option<PathBuf>,''','''    server_spawn_manifest: Option<PathBuf>,
     /// Enable only the recovered source's single-monster periodic intervals.
     #[arg(long, requires = "server_spawn_manifest")]
-    source_single_intervals: bool,''')
-patch(content,'''read_server_spawns(args.server_spawn_manifest.as_deref(), &maps)?''','''read_server_spawns(args.server_spawn_manifest.as_deref(), &maps, args.source_single_intervals)?''')
-patch(content,'''fn read_server_spawns(path: Option<&Path>, maps: &[Map])''','''fn read_server_spawns(path: Option<&Path>, maps: &[Map], source_single_intervals: bool)''')
+    source_single_intervals: bool,
+    /// Enable ordinary source world intervals, including packs and collections.
+    #[arg(long, requires = "server_spawn_manifest", conflicts_with = "source_single_intervals")]
+    source_world_intervals: bool,''')
+patch(content,'''read_server_spawns(args.server_spawn_manifest.as_deref(), &maps)?''','''read_server_spawns(args.server_spawn_manifest.as_deref(), &maps, args.source_single_intervals, args.source_world_intervals)?''')
+patch(content,'''fn read_server_spawns(path: Option<&Path>, maps: &[Map])''','''fn read_server_spawns(path: Option<&Path>, maps: &[Map], source_single_intervals: bool, source_world_intervals: bool)''')
 patch(content,'''            let lines = m2_formats::script::spawn_list::parse(&bytes)
-                .with_context''','''            let lines = if source_single_intervals {
+                .with_context''','''            let lines = if source_world_intervals {
+                m2_formats::script::spawn_list::parse_source_world_intervals(&bytes)
+            } else if source_single_intervals {
                 m2_formats::script::spawn_list::parse_source_single_intervals(&bytes)
             } else {
                 m2_formats::script::spawn_list::parse(&bytes)
@@ -559,7 +580,9 @@ patch(content,'''    file.groups.push(Group {
         source_period_upper: line.source_period_upper,
         collection,''')
 patch(content,'''                "converted_collection_groups": content.groups().iter()''','''                "source_periodic_single_groups": content.groups().iter()
-                    .filter(|g| g.source_period.is_some()).count(),
+                    .filter(|g| g.source_period.is_some() && g.count == 1 && matches!(g.spawned, Spawned::Monster(_))).count(),
+                "source_periodic_shared_rows": content.groups().iter()
+                    .filter(|g| g.source_period.is_some() && (g.count != 1 || !matches!(g.spawned, Spawned::Monster(_)))).count(),
                 "converted_collection_groups": content.groups().iter()''')
 
 # Use the actual server's clock and timer queue, not a second simulation.
@@ -666,6 +689,241 @@ fn kos_source_single_interval_native_import() {
     let written=std::fs::read_to_string(folder.0.join("content/spawns/imported.toml")).unwrap();
     assert!(written.contains("source_period_upper = 240"));
     println!("KOS_SOURCE_SINGLE_INTERVAL_IMPORT_PASS");
+}
+
+#[test]
+fn warps_go_onto_the_portal_their_map_draws_beside_them()''')
+
+
+# The recovered world regen counts occupied slots by the character owning
+# the regen pointer: the leader for a pack, each individual for m. The
+# destruction of that owner releases a slot even if pack followers remain.
+# Keep one periodic timer per original row, not a timer per death or pack.
+server_mod="crates/m2-server-core/src/server/mod.rs"
+patch(server_mod,'''    group_timers: BTreeSet<(Millis, GroupId)>,''','''    group_timers: BTreeSet<(Millis, GroupId)>,
+    source_world_rows: Vec<mobs::SourceWorldRow>,
+    source_world_timers: BTreeSet<(Millis, usize)>,
+    source_world_owners: BTreeMap<GroupId, usize>,''')
+patch(server_mod,'''            group_timers: BTreeSet::new(),''','''            group_timers: BTreeSet::new(),
+            source_world_rows: Vec::new(),
+            source_world_timers: BTreeSet::new(),
+            source_world_owners: BTreeMap::new(),''')
+patch(mobs,'''pub(super) fn below(rng: &mut ChaCha20Rng, n: u32) -> u32 {''','''pub(super) fn below(rng: &mut ChaCha20Rng, n: u32) -> u32 {''')
+# Insert before the Group declaration's derive, not between a doc and its function.
+patch(mobs,'''/// Monsters that live in one area: those of a group of one monster, or one''','''/// One original row and its occupied owner slots.
+pub(super) struct SourceWorldRow {
+    spawn: m2_content::GroupSpawn,
+    active: BTreeSet<GroupId>,
+}
+
+/// Monsters that live in one area: those of a group of one monster, or one''')
+patch(mobs,'''        for spawn in content.groups() {
+            match spawn.spawned {''','''        for spawn in content.groups() {
+            if spawn.source_period.is_some() &&
+                (spawn.count != 1 || !matches!(spawn.spawned, Spawned::Monster(_))) {
+                let row = self.source_world_rows.len();
+                self.source_world_rows.push(SourceWorldRow {
+                    spawn: spawn.clone(), active: BTreeSet::new()
+                });
+                self.fill_source_world_row(row, Millis(0));
+                self.arm_source_world_row(row, Millis(0));
+                continue;
+            }
+            match spawn.spawned {''')
+patch(mobs,'''    fn arm_source_period(&mut self, id: GroupId, now: Millis, (lower,upper): (u32,u32)) {''','''    fn arm_source_world_row(&mut self, row: usize, now: Millis) {
+        let Some((lower,upper)) = self.source_world_rows.get(row).and_then(|r| r.spawn.source_period)
+            else { return };
+        let seconds = lower + below(&mut self.world_rng, upper-lower+1);
+        let at = now.plus(u64::from(seconds)*1000);
+        if at > now { self.source_world_timers.insert((at,row)); }
+    }
+
+    fn fill_source_world_row(&mut self, row: usize, now: Millis) {
+        let Some(source) = self.source_world_rows.get(row) else { return };
+        let spawn = source.spawn.clone();
+        let vacancies = usize::from(spawn.count).saturating_sub(source.active.len());
+        let content = Arc::clone(&self.content);
+        let mut added = Vec::new();
+        for _ in 0..vacancies {
+            let (number, packed) = match spawn.spawned {
+                Spawned::Monster(vnum) => (vnum,false),
+                Spawned::Pack(number) => (number,true),
+                Spawned::Collection(_) => {
+                    let Some(collection) = &spawn.collection else { continue };
+                    let Some(number) = self.choose_collection(collection) else { continue };
+                    (number,true)
+                }
+            };
+            let size = if packed { content.pack(number).map_or(0, |p| p.size()) } else { 1 };
+            // Followers can outlive their leader. Use the existing native
+            // population budget, including stored entities, rather than
+            // silently deleting surviving monsters. Retry on the next event.
+            if size == 0 || (self.mobs.len() as u64).saturating_add(size) > m2_content::MAX_SPAWNED {
+                break;
+            }
+            let centre = if packed { self.random_point(spawn.centre,spawn.area) } else { spawn.centre };
+            let id = self.new_group(Group {
+                collection: None, source_period: None,
+                force_aggressive: spawn.force_aggressive,
+                centre, area: if packed { Area::Circle(PACK_RADIUS) } else { spawn.area },
+                roams: packed.then_some((spawn.centre,spawn.area)),
+                members: Vec::new(), caller: None, rotation: spawn.rotation,
+                respawn: spawn.respawn_ms,
+            });
+            let members = if packed {
+                self.place_pack(number,id,centre,spawn.rotation)
+            } else if let Some(monster) = content.monster(number) {
+                let at = self.random_point(centre,spawn.area);
+                let rotation = self.facing(spawn.rotation);
+                vec![self.add_mob(monster,Some(id),at,rotation,spawn.area.narrowest() >= MIN_STROLL_RADIUS)]
+            } else { Vec::new() };
+            if members.is_empty() {
+                self.spare_groups.push(id);
+                continue;
+            }
+            if let Some(group) = self.groups.get_mut(id.0 as usize) {
+                group.members.clone_from(&members);
+            }
+            self.grid.insert_group(id,centre);
+            self.source_world_owners.insert(id,row);
+            self.source_world_rows[row].active.insert(id);
+            added.extend(members);
+        }
+        if !added.is_empty() {
+            self.refresh_activity(now);
+            for vid in added {
+                self.show_mob(vid,now);
+                self.look_around(vid,now);
+            }
+        }
+    }
+
+    fn arm_source_period(&mut self, id: GroupId, now: Millis, (lower,upper): (u32,u32)) {''')
+patch(mobs,'''        while let Some(&(at, vid)) = self.timers.first() {''','''        while let Some(&(at, row)) = self.source_world_timers.first() {
+            if at > now { break; }
+            self.source_world_timers.pop_first();
+            self.fill_source_world_row(row, now);
+            self.arm_source_world_row(row, now);
+        }
+        while let Some(&(at, vid)) = self.timers.first() {''')
+patch(mobs,'''        if !all_gone {
+            return;
+        }
+        let Some(group) = self.groups.get(id.0 as usize) else {''','''        if let Some(row) = self.source_world_owners.get(&id).copied() {
+            if members.first() == Some(&vid) || all_gone {
+                if let Some(source) = self.source_world_rows.get_mut(row) {
+                    source.active.remove(&id);
+                }
+            }
+            if all_gone {
+                self.source_world_owners.remove(&id);
+                self.retire_group(id);
+            }
+            return;
+        }
+        if !all_gone {
+            return;
+        }
+        let Some(group) = self.groups.get(id.0 as usize) else {''')
+patch(mobs,'''    fn dismiss(&mut self, id: GroupId, stone: u32) {
+        let Some(group) = self.groups.get_mut(id.0 as usize) else {''','''    fn dismiss(&mut self, id: GroupId, stone: u32) {
+        if self.groups.get(id.0 as usize).is_none() { return; }
+        self.retire_group(id);
+        if let Some(stone) = self.mobs.get_mut(&stone) {
+            stone.called.retain(|called| *called != id);
+        }
+    }
+
+    fn retire_group(&mut self, id: GroupId) {
+        let Some(group) = self.groups.get_mut(id.0 as usize) else {''')
+patch(mobs,'''        self.awake.remove(&id);
+        if let Some(stone) = self.mobs.get_mut(&stone) {
+            stone.called.retain(|called| *called != id);
+        }
+        self.spare_groups.push(id);''','''        self.awake.remove(&id);
+        self.spare_groups.push(id);''')
+
+patch(mobs,'''    #[test]
+    fn draws_stay_below_their_bound()''','''    #[test]
+    fn kos_source_world_row_refills_on_leader_removal_and_keeps_followers() {
+        for selection in ["pack = 7",
+            "collection = {number = 9, policy = \\"relative_weight_v1\\", choices = [{pack = 7, weight = 1}]}"] {
+            let mut sources=m2_content::Sources::new();
+            sources.insert("content.toml","format = 1\\nname = \\"shared row test\\"\\n").unwrap();
+            sources.insert("maps.toml","format = 1\\n[[map]]\\nname = \\"test_map\\"\\nbase = [4600,9600]\\nsize = [256,256]\\n").unwrap();
+            sources.insert("monsters.toml","format = 1\\n[[monster]]\\nvnum = 1001\\nname = \\"leader\\"\\nkind = \\"monster\\"\\nhp = 50\\n[[monster]]\\nvnum = 1002\\nname = \\"follower\\"\\nkind = \\"monster\\"\\nhp = 60\\n").unwrap();
+            sources.insert("packs.toml","format = 1\\n[[pack]]\\nnumber = 7\\nleader = 1001\\nmembers = [{monster = 1002, count = 1}]\\n").unwrap();
+            let spawns=format!("format = 1\\n[[group]]\\nmap = \\"test_map\\"\\nat = [150,100]\\nradius = 10\\n{selection}\\ncount = 2\\nrespawn = 2\\nsource_period_upper = 4\\nforce_aggressive = true\\n");
+            sources.insert("spawns/field.toml",&spawns).unwrap();
+            let content=m2_content::parse(&sources).unwrap();
+            let mut server=Server::with_content(crate::Config::default(),Arc::new(content),[7;32]);
+            assert_eq!(server.source_world_rows.len(),1);
+            assert_eq!(server.source_world_rows[0].active.len(),2);
+            assert_eq!(server.entities(),4);
+            let first=server.source_world_timers.first().unwrap().0;
+            assert!((2000..=4000).contains(&first.0));
+            server.world_tick(first);
+            assert_eq!(server.entities(),4);
+            let id=*server.source_world_rows[0].active.first().unwrap();
+            let old=server.groups[id.0 as usize].members.clone();
+            let follower_at=server.mobs[&old[1]].at;
+            let follower_hp=server.mobs[&old[1]].hp;
+            let second=server.source_world_timers.first().unwrap().0;
+            server.mobs.get_mut(&old[0]).unwrap().doing=Doing::Dead;
+            server.remove_corpse(old[0],Millis(second.0-1));
+            assert_eq!(server.source_world_rows[0].active.len(),1);
+            assert!(server.source_world_owners.contains_key(&id));
+            assert_eq!(server.source_world_timers.first().unwrap().0,second);
+            assert!(server.group_timers.is_empty());
+            server.world_tick(second);
+            assert_eq!(server.source_world_rows[0].active.len(),2);
+            assert!(!server.source_world_rows[0].active.contains(&id));
+            assert_eq!(server.mobs[&old[1]].at,follower_at);
+            assert_eq!(server.mobs[&old[1]].hp,follower_hp);
+            assert_eq!(server.mobs[&old[1]].group,Some(id));
+            assert_eq!(server.entities(),6);
+            server.mobs.get_mut(&old[1]).unwrap().doing=Doing::Dead;
+            server.remove_corpse(old[1],second);
+            assert!(!server.source_world_owners.contains_key(&id));
+            assert!(server.spare_groups.contains(&id));
+            assert!(old.iter().all(|v| !server.mobs.contains_key(v)));
+            assert_eq!(server.entities(),4);
+            assert_eq!(server.source_world_rows[0].active.len(),2);
+            assert!(server.group_timers.is_empty());
+        }
+        println!("KOS_SOURCE_SHARED_WORLD_ROW_RUNTIME_PASS");
+    }
+
+    #[test]
+    fn draws_stay_below_their_bound()''')
+patch("crates/m2-cli/tests/content.rs",'''#[test]
+fn warps_go_onto_the_portal_their_map_draws_beside_them()''','''#[test]
+fn kos_source_world_intervals_native_import() {
+    let folder=Folder::new();
+    client(&folder);
+    assert!(import(&folder,&[]).status.success());
+    std::fs::write(folder.0.join("content/packs.toml"),
+        b"format = 1\\n[[pack]]\\nnumber = 7\\nleader = 1001\\n").unwrap();
+    let collections=folder.0.join("collections.json");
+    std::fs::write(&collections,b"[{\\"number\\":9,\\"policy\\":\\"relative_weight_v1\\",\\"choices\\":[{\\"pack\\":7,\\"weight\\":1}]}]").unwrap();
+    let path=folder.0.join("regen.txt");
+    std::fs::write(&path,b"ga 20 30 1 1 0 1 2m-4m 100 2 7\\nr 30 40 1 1 0 1 3m-5m 100 3 9\\nm 40 50 1 1 0 1 2m-4m 100 2 1001\\n").unwrap();
+    let manifest=folder.0.join("server-spawns.json");
+    std::fs::write(&manifest,serde_json::to_vec(&serde_json::json!([
+        {"map":"test_map","files":[path]}
+    ])).unwrap()).unwrap();
+    let args=["--force","--server-spawn-manifest",manifest.to_str().unwrap(),
+        "--group-collections",collections.to_str().unwrap()];
+    assert!(!import(&folder,&[args[0],args[1],args[2],args[3],args[4],"--source-single-intervals"]).status.success());
+    let output=import(&folder,&[args[0],args[1],args[2],args[3],args[4],"--source-world-intervals"]);
+    assert!(output.status.success(),"{}",text(&output.stderr));
+    let content=parse(&read_content(&folder.0.join("content"))).unwrap();
+    let groups:Vec<_>=content.groups().iter().filter(|g| g.source_period.is_some()).collect();
+    assert_eq!(groups.len(),3);
+    assert!(groups.iter().any(|g|g.spawned==Spawned::Pack(7) && g.count==2 && g.force_aggressive && g.source_period==Some((120,240))));
+    assert!(groups.iter().any(|g|g.spawned==Spawned::Collection(9) && g.count==3 && g.source_period==Some((180,300))));
+    assert!(groups.iter().any(|g|g.spawned==Spawned::Monster(1001) && g.count==2 && g.source_period==Some((120,240))));
+    println!("KOS_SOURCE_SHARED_WORLD_ROW_IMPORT_PASS");
 }
 
 #[test]

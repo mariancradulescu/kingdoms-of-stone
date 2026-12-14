@@ -105,3 +105,30 @@ class ServerMapUpdateTests(unittest.TestCase):
             self.assertEqual((out/"maps/test/regen.txt").read_bytes(),raw)
             self.assertEqual((out/"maps_single_interval_candidate/test/regen.txt").read_bytes(),fixed+eligible)
             self.assertEqual([bytes.fromhex(x["original_hex"]) for x in r["files"][0]["deferred_rows"]],other)
+
+    def test_world_interval_rows_and_special_schedules_stay_separate(self):
+        fixed=b"m 1 2 3 4 0 0 2m 100 1 99\n"
+        eligible=[b"m 1 2 3 4 0 0 2m-4m 100 2 99\n",
+                  b"ga 1 2 3 4 0 0 2m-4m 100 2 7\n",
+                  b"r 1 2 3 4 0 0 2m-4m 100 3 9\n"]
+        other=[b"mh 1 2 3 4 0 0 2m-4m 100 1 99\n",
+               b"gd 1 2 3 4 0 0 2m-4m 100 1 7\n",
+               b"g 1 2 0 0 0 0 2m-4m 100 1 7\n"]
+        raw=fixed+b"".join(eligible+other)
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            a=self.make(root/"a.zip",[("map/test/regen.txt",raw)])
+            out=root/"out"
+            r=stage([a],out,True,False,True)
+            summary=r["source_schedule_partition"]
+            self.assertEqual(summary["ordinary_rows"],1)
+            self.assertEqual(summary["world_interval_rows"],3)
+            self.assertEqual(summary["deferred_count"],3)
+            self.assertTrue(summary["exact_reconstruction_verified"])
+            self.assertTrue(summary["requires_native_source_world_intervals"])
+            self.assertEqual((out/"maps/test/regen.txt").read_bytes(),raw)
+            self.assertEqual((out/"maps_world_interval_candidate/test/regen.txt").read_bytes(),
+                             fixed+b"".join(eligible))
+            self.assertEqual([bytes.fromhex(x["original_hex"]) for x in r["files"][0]["deferred_rows"]],other)
+            with self.assertRaises(ValueError):
+                stage([a],root/"invalid",True,True,True)
