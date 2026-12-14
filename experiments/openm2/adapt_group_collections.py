@@ -427,7 +427,7 @@ members = [{monster=1004,count=1}]
 #[test]
 fn warps_go_onto_the_portal_their_map_draws_beside_them()''')
 
-patch(content,'''                "spawned_monsters": content.spawned()''','''                "spawned_monsters_semantics": if content.groups().iter().any(|g| g.source_period.is_some() && !matches!(g.spawned, Spawned::Monster(_))) {
+patch(content,'''                "spawned_monsters": content.spawned()''','''                "spawned_monsters_semantics": if content.groups().iter().any(|g| g.source_period.is_some() && !matches!(g.spawned, m2_content::Spawned::Monster(_))) {
                     "initial_capacity_excludes_released_pack_survivors"
                 } else { "maximum_concurrent_count" },
                 "spawned_monsters": content.spawned()''')
@@ -580,9 +580,9 @@ patch(content,'''    file.groups.push(Group {
         source_period_upper: line.source_period_upper,
         collection,''')
 patch(content,'''                "converted_collection_groups": content.groups().iter()''','''                "source_periodic_single_groups": content.groups().iter()
-                    .filter(|g| g.source_period.is_some() && g.count == 1 && matches!(g.spawned, Spawned::Monster(_))).count(),
+                    .filter(|g| g.source_period.is_some() && g.count == 1 && matches!(g.spawned, m2_content::Spawned::Monster(_))).count(),
                 "source_periodic_shared_rows": content.groups().iter()
-                    .filter(|g| g.source_period.is_some() && (g.count != 1 || !matches!(g.spawned, Spawned::Monster(_)))).count(),
+                    .filter(|g| g.source_period.is_some() && (g.count != 1 || !matches!(g.spawned, m2_content::Spawned::Monster(_)))).count(),
                 "converted_collection_groups": content.groups().iter()''')
 
 # Use the actual server's clock and timer queue, not a second simulation.
