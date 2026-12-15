@@ -160,6 +160,8 @@ def play(s):
         self.touch_pinch = false;
         self.pressed_at = None;
         self.turning = false;
+        self.cursor = None;
+        self.client.interface.ui.pointer_left();
         self.client.interface.ui.release();
         if self.client.game.auto_farm.active() {
             self.client.game.cancel_auto_farm();
@@ -262,6 +264,8 @@ def play(s):
                         if self.touch_orbit {
                             self.touch_orbit=false;
                             self.pressed_at=None;
+                            self.cursor=None;
+                            self.client.interface.ui.pointer_left();
                             self.client.interface.ui.release();
                             self.client.game.fighter.button_up();
                         } else {
@@ -280,6 +284,8 @@ def play(s):
                         self.touch_pinch=false;
                         self.touch_orbit=false;
                         self.pressed_at = None;
+                        self.cursor=None;
+                        self.client.interface.ui.pointer_left();
                         self.client.interface.ui.release();
                         self.client.game.fighter.button_up();
                     }
@@ -299,6 +305,8 @@ def play(s):
                     self.touch_orbit=false;
                     self.touch_pinch=false;
                     self.pressed_at=None;
+                    self.cursor=None;
+                    self.client.interface.ui.pointer_left();
                     self.client.interface.ui.release();
                 }
                 self.held = ModifiersState::empty();''')
