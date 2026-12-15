@@ -567,3 +567,72 @@ mod kos_modern_part_count_tests {
     }
 }
 ''')
+
+
+# Actual Armonia2 RO source uses Windows-1250. Preserve original bytes
+# until the existing interface text decoder, rather than rewriting input.
+# Mapping is the standard Windows-1250 code page, undefined bytes '?'.
+patch("crates/m2-cli/src/interface.rs",
+      '''    if codepage != 1252 {
+        return readable(bytes);
+    }''',
+      '''    if codepage == 1250 {
+        return bytes.iter().map(|&b| match b {
+            b' '..=b'~' => char::from(b),
+            0x80..=0xff => KOS_CP1250_HIGH[usize::from(b - 0x80)],
+            _ => '?',
+        }).collect();
+    }
+    if codepage != 1252 {
+        return readable(bytes);
+    }''')
+with (root/"crates/m2-cli/src/interface.rs").open("a") as out:
+    table = ", ".join("'"+bytes([i]).decode("cp1250",errors="replace").replace("\ufffd","?")+"'" for i in range(128,256))
+    out.write("\nconst KOS_CP1250_HIGH: [char;128] = ["+table+"];\n")
+    out.write(r'''
+#[cfg(test)]
+mod kos_romanian_locale_tests {
+    use super::*;
+    #[test]
+    fn kos_lycan_romanian_codepage_native() {
+        assert_eq!(decode(b"Incizie Tripl\xe3",1250),"Incizie Triplă");
+        assert_eq!(decode(b"Love\xbate du\xbamanul rapid ca fulgerul.",1250),
+            "Loveşte duşmanul rapid ca fulgerul.");
+        assert_eq!(decode(b"C\xe2ine s\xe3lbatic \x8e\x81\x00",1250),"Câine sălbatic Ž??");
+        assert_eq!(decode(b"Schwert\xfc \x80",1252),"Schwertü €");
+        assert_eq!(decode(b"Schwert\xfc",949),"Schwert?");
+        println!("KOS_ROMANIAN_CP1250_NATIVE_PASS");
+    }
+}
+''')
+
+# Actual PASSIVE entries in modern RO skilldesc use p_/pp_ icon stems.
+# In this source each has three exact grade sub-images in skill/passive.
+# Retain the old generic lookup for all other jobs, and all other grades.
+patch("crates/m2-assets/src/skills.rs",
+      '''    let path = if JOB_WORDS.contains(&job) {''',
+      '''    let path = if job == b"PASSIVE" && (icon.starts_with(b"p_") || icon.starts_with(b"pp_")) {
+        let number = grade.min(ICON_GRADES - 1) + 1;
+        [b"d:/ymir work/ui/skill/passive/".as_slice(), icon,
+            format!("_{number:02}.sub").as_bytes()].concat()
+    } else if JOB_WORDS.contains(&job) {''')
+with (root/"crates/m2-assets/src/skills.rs").open("a") as out:
+    out.write(r'''
+#[cfg(test)]
+mod kos_modern_passive_icons {
+    use super::*;
+    #[test]
+    fn kos_passive_grade_source_paths() {
+        // Parse the same public-format rows, with neutral fixture names.
+        let lines = skill_desc::parse(b"221\tPASSIVE\tTest\t\t\tDescription\t\t\t\t\tPASSIVE\t\tp_palbang\t\t\t\t\t\t\t\t\t\t\n236\tPASSIVE\tTest\t\t\tDescription\t\t\t\t\tPASSIVE\t\tpp_palbang\t\t\t\t\t\t\t\t\t\t\n").unwrap();
+        assert_eq!(lines.len(),2);
+        for (line,stem) in lines.iter().zip(["p_palbang","pp_palbang"]) {
+            for grade in 0..=3 {
+                assert_eq!(skill_icon(line,grade).unwrap(),
+                    format!("d:/ymir work/ui/skill/passive/{stem}_{:02}.sub",grade.min(2)+1).into_bytes());
+            }
+        }
+        println!("KOS_MODERN_PASSIVE_GRADE_ICON_PATHS_PASS");
+    }
+}
+''')

@@ -42,6 +42,8 @@ jobs:
           cargo +1.99.1 test --locked -p m2-assets --test actor -- --nocapture 2>&1 | tee "$RUNNER_TEMP/evidence/actor-tests.log"
           cargo +1.99.1 test --locked -p m2-assets --lib skills::tests -- --nocapture 2>&1 | tee "$RUNNER_TEMP/evidence/skill-tests.log"
           grep -F KOS_LYCAN_CLAW_SKILL_SOURCE_PASS "$RUNNER_TEMP/evidence/skill-tests.log"
+          cargo +1.99.1 test --locked -p m2-assets --lib kos_passive_grade_source_paths -- --nocapture 2>&1 | tee "$RUNNER_TEMP/evidence/passive-grade-tests.log"
+          grep -F KOS_MODERN_PASSIVE_GRADE_ICON_PATHS_PASS "$RUNNER_TEMP/evidence/passive-grade-tests.log"
           export WGPU_BACKEND=gl LIBGL_ALWAYS_SOFTWARE=1
           xvfb-run -a cargo +1.99.1 test --locked -p m2-cli --test models -- --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/evidence/model-tests.log"
           grep -F KOS_LYCAN_ACTOR_SOURCE_IDENTITY_AND_MOTION_PASS "$RUNNER_TEMP/evidence/model-tests.log"
@@ -49,6 +51,7 @@ jobs:
           cargo +1.99.1 test --locked -p m2-cli --bin openm2 kos_lycan_ -- --nocapture 2>&1 | tee "$RUNNER_TEMP/evidence/client-identity-tests.log"
           grep -F KOS_LYCAN_CHARACTER_IDENTITY_PASS "$RUNNER_TEMP/evidence/client-identity-tests.log"
           grep -F KOS_LYCAN_SKILL_WINDOW_PASS "$RUNNER_TEMP/evidence/client-identity-tests.log"
+          grep -F KOS_ROMANIAN_CP1250_NATIVE_PASS "$RUNNER_TEMP/evidence/client-identity-tests.log"
           cargo +1.99.1 test --locked -p m2-protocol -p m2-core -p m2-server-core -- --nocapture 2>&1 | tee "$RUNNER_TEMP/evidence/shared-client-server-tests.log"
           grep -F KOS_LYCAN_SHARED_SERVER_MEMBERSHIP_PASS "$RUNNER_TEMP/evidence/shared-client-server-tests.log"
           grep -F KOS_LYCAN_TRAINING_RESET_MEMBERSHIP_PASS "$RUNNER_TEMP/evidence/shared-client-server-tests.log"
