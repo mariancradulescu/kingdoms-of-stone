@@ -8,7 +8,7 @@ permissions:
 jobs:
   install-and-start:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - name: Acquire official publicly offered Android package
         shell: bash
@@ -114,9 +114,19 @@ jobs:
                       adb("shell","uiautomator","dump","/sdcard/kos-observation.xml")
                       raw=adb("shell","cat","/sdcard/kos-observation.xml").stdout
                       words=[]
+                      controls=[]
                       try:
-                          words=[(n.get("text","")+" "+n.get("content-desc","")).lower()
-                                 for n in ET.fromstring(raw).iter("node")]
+                          for n in ET.fromstring(raw).iter("node"):
+                              words.append((n.get("text","")+" "+n.get("content-desc","")).lower())
+                              # Only nonpersonal, visible patcher status labels.
+                              # Never retain login fields, resource payloads or URLs.
+                              if n.get("password")=="true" or n.get("class","").endswith("EditText"):
+                                  continue
+                              for v in (n.get("text",""),n.get("content-desc","")):
+                                  if not v.strip(): continue
+                                  v=re.sub(r"https?://\S+|[\w.+-]+@[\w.-]+\.[A-Za-z]+|\b[0-9a-fA-F]{16,}\b","[redacted]",v.strip())
+                                  if len(v)<=120 and re.fullmatch(r"[\w\s.,:;!?%/()\[\]→+–—-]+",v):
+                                      controls.append(v)
                       except ET.ParseError: pass
                       joined=" ".join(words)
                       category={k:any(w in joined for w in variants) for k,variants in {
@@ -126,7 +136,9 @@ jobs:
                           "play":["play","start game","joacă","pornește joc"],
                       }.items()}
                       return {"resumed_components":names,"visible_categories":category,
-                              "ui_node_count":len(words)}
+                              "ui_node_count":len(words),
+                              "status_labels":list(dict.fromkeys(controls))[:12],
+                              "foreground_patch_activity":any(c.endswith("PatchActivity") for c in names)}
                   r["offline_ui"]=ui_state()
                   # The ordinary publisher updater may use its public service.
                   # No credentials, account creation, purchases or clicks on
@@ -146,16 +158,22 @@ jobs:
                           if ":" in line and line.split(":")[0].strip()!="lo")
                   begin=received()
                   observations=[]
-                  for _ in range(6):
-                      time.sleep(10)
+                  for _ in range(18):
+                      time.sleep(12)
                       state=ui_state()
                       delta=max(0,received()-begin)
                       state["emulator_rx_delta_bytes"]=delta
                       observations.append(state)
-                      if delta>256*1024*1024:
+                      if delta>1024*1024*1024:
                           r["online_stop_reason"]="traffic_budget";break
                       if any(not c.endswith("PatchActivity") for c in state["resumed_components"]):
                           r["online_stop_reason"]="other_activity_observed";break
+                  # Diagnose process failure separately from the UI state.
+                  # Only counts, no unrestricted logcat output.
+                  logs=adb("logcat","-d","-s","AndroidRuntime:E","libc:F").stdout
+                  r["runtime_error_counts"]={"fatal_exception":logs.count("FATAL EXCEPTION"),
+                      "fatal_signal":logs.count("Fatal signal"),
+                      "native_link_error":logs.count("UnsatisfiedLinkError")}
                   r["online_observations"]=observations
                   r.setdefault("online_stop_reason","observation_budget")
                   adb("shell","am","force-stop",r["package"])
