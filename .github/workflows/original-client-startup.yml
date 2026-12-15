@@ -18,17 +18,17 @@ jobs:
         run: |
           python -m pip install rarfile==4.5 gdown==5.2.0
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m tools.stage_original_client_startup "$env:RUNNER_TEMP/kos-original" HYPERION2
+          python -m tools.stage_original_client_startup "$env:RUNNER_TEMP/kos-original" REMASTERED
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Observe normal launcher startup in a disposable Windows runner
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $root = Join-Path $env:RUNNER_TEMP 'kos-original'
-          $stage = Join-Path $root 'client/Hyperion2_New_Official'
-          $launcher = Join-Path $stage 'Hyperion2-AutoPatcher.exe'
+          $stage = Join-Path $root 'client/Metin2 Remastered'
+          $launcher = Join-Path $stage 'AutoPatcher.exe'
           $report = [ordered]@{
-            source = 'HYPERION2'; normal_launcher = $true
+            source = 'REMASTERED'; normal_launcher = $true
             launch_requested = $false; launcher_observed = $false
             launcher_window_observed = $false; game_process_observed = $false
             login_attempted = $false; inner_packs_decoded = 0
@@ -43,7 +43,7 @@ jobs:
             # No account, payment, update or protected-content access.
             # Normal publisher launcher under a temporary standard Windows user.
             $report.launcher_signature = (Get-AuthenticodeSignature -FilePath $launcher).Status.ToString()
-            $report.game_signature = (Get-AuthenticodeSignature -FilePath (Join-Path $stage 'Hyperion2.exe')).Status.ToString()
+            $report.game_signature = (Get-AuthenticodeSignature -FilePath (Join-Path $stage 'Metin2Distribute.exe')).Status.ToString()
             New-LocalUser -Name $user -Password $password -Description 'Disposable game startup probe' | Out-Null
             $created = $true
             $sid = (Get-LocalUser -Name $user).SID.Value
@@ -67,7 +67,7 @@ jobs:
                 $report.launcher_observed = $true
                 if ($p.MainWindowHandle -ne 0) { $report.launcher_window_observed = $true }
               }
-              $game = @(Get-CimInstance Win32_Process -Filter "Name='Hyperion2.exe'" -ErrorAction SilentlyContinue |
+              $game = @(Get-CimInstance Win32_Process -Filter "Name='Metin2Distribute.exe'" -ErrorAction SilentlyContinue |
                 Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($stage,[StringComparison]::OrdinalIgnoreCase) })
               if ($game.Count -gt 0) { $report.game_process_observed = $true }
               if ($p.HasExited -and $report.game_process_observed) { break }
