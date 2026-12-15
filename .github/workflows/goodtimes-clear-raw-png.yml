@@ -1,0 +1,32 @@
+name: Actual GoodTimes clear standalone PNG validation
+on:
+  pull_request:
+    branches: [main]
+    paths: ['tools/goodtimes_clear_raw_png.py','.github/workflows/goodtimes-clear-raw-png.yml']
+permissions:
+  contents: read
+jobs:
+  decode:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          python3 -m pip install --user gdown==5.2.0 rarfile==4.5 Pillow
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends unrar
+      - name: Validate actual clear standalone PNGs
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          python3 -m tools.goodtimes_clear_raw_png --out "$RUNNER_TEMP/goodtimes-raw-png"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: goodtimes-raw-png-receipt-and-encrypted-result
+          path: |
+            ${{ runner.temp }}/goodtimes-raw-png/receipt.json
+            ${{ runner.temp }}/goodtimes-raw-png/result.cms
+          retention-days: 7
+          if-no-files-found: warn
