@@ -105,18 +105,46 @@ jobs:
                   # Extend the previously successful install observation, rather than
                   # mistaking the patcher Activity for the actual game. Observe only
                   # publisher-provided UI, without login or access-control changes.
+                  # The prior receipt showed the Android system immersive-mode
+                  # tutorial covering every observation. Dismiss ONLY that exact
+                  # operating-system tutorial by its normal visible button.
+                  def ui_nodes():
+                      dump=adb("shell","uiautomator","dump","/sdcard/kos-observation.xml")
+                      if dump.returncode!=0: return []
+                      raw=adb("shell","cat","/sdcard/kos-observation.xml").stdout
+                      try: return list(ET.fromstring(raw).iter("node"))
+                      except ET.ParseError: return []
+                  def dismiss_immersive_tutorial(nodes):
+                      system=[n for n in nodes if n.get("package")=="com.android.systemui"]
+                      if not any(n.get("text")=="Viewing full screen" for n in system):
+                          return False
+                      buttons=[n for n in system if n.get("text")=="Got it"
+                               and n.get("clickable")=="true" and n.get("enabled")=="true"]
+                      if len(buttons)!=1: return False
+                      bounds=re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]",buttons[0].get("bounds",""))
+                      if not bounds: return False
+                      x1,y1,x2,y2=map(int,bounds.groups())
+                      if not (x2>x1 and y2>y1): return False
+                      tap=adb("shell","input","tap",str((x1+x2)//2),str((y1+y2)//2))
+                      return tap.returncode==0
                   def ui_state():
                       result=adb("shell","dumpsys","activity","activities").stdout
                       names=sorted(set(re.findall(re.escape(r["package"])+r"/[A-Za-z0-9_.$]+",
                           "\n".join(x for x in result.splitlines() if "ResumedActivity" in x))))
                       # Record only coarse UI classifications, no screenshots,
                       # account information or full device log in public receipts.
-                      adb("shell","uiautomator","dump","/sdcard/kos-observation.xml")
-                      raw=adb("shell","cat","/sdcard/kos-observation.xml").stdout
+                      nodes=ui_nodes()
+                      tutorial_before=any(n.get("package")=="com.android.systemui" and n.get("text")=="Viewing full screen" for n in nodes)
+                      dismissed=dismiss_immersive_tutorial(nodes)
+                      if dismissed:
+                          time.sleep(2)
+                          nodes=ui_nodes()
+                      tutorial_after=any(n.get("package")=="com.android.systemui" and n.get("text")=="Viewing full screen" for n in nodes)
                       words=[]
                       controls=[]
                       try:
-                          for n in ET.fromstring(raw).iter("node"):
+                          for n in nodes:
+                              if n.get("package")!=r["package"]: continue
                               words.append((n.get("text","")+" "+n.get("content-desc","")).lower())
                               # Only nonpersonal, visible patcher status labels.
                               # Never retain login fields, resource payloads or URLs.
@@ -137,6 +165,10 @@ jobs:
                       }.items()}
                       return {"resumed_components":names,"visible_categories":category,
                               "ui_node_count":len(words),
+                              "system_immersive_tutorial_before":tutorial_before,
+                              "system_immersive_tutorial_tap_sent":dismissed,
+                              "system_immersive_tutorial_after":tutorial_after,
+                              "ui_owner_packages":sorted({n.get("package","") for n in nodes if n.get("package")}),
                               "status_labels":list(dict.fromkeys(controls))[:12],
                               "foreground_patch_activity":any(c.endswith("PatchActivity") for c in names)}
                   r["offline_ui"]=ui_state()
