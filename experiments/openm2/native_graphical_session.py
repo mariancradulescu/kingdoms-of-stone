@@ -188,6 +188,42 @@ try:
     check_frame("before")
     pid_before=shell("pidof",package)
     assert pid_before
+    # Exercise an actual unclaimed ground drag on the native Activity, not
+    # merely a mathematical unit test. Choose a terrain-colored interior
+    # patch outside the HUD and away from the character at screen center.
+    image=Image.open(frames/"before.png").convert("RGB")
+    width,height=image.size
+    candidates=[]
+    for y in range(int(height*.47),int(height*.65),8):
+        for x in range(int(width*.60),int(width*.73),8):
+            pixels=[image.getpixel((x+dx,y+dy)) for dx in (-2,0,2) for dy in (-2,0,2)]
+            if all(g>r+20 and g>b+20 and g>40 for r,g,b in pixels):
+                candidates.append((x,y))
+    if not candidates:
+        raise RuntimeError("no interior fixture terrain point for orbit probe")
+    x,y=min(candidates,key=lambda p:(p[0]-width*.66)**2+(p[1]-height*.56)**2)
+    dx=max(20,round(width*.04))
+    shell("input","swipe",str(x),str(y),str(x+dx),str(y),"450")
+    orbit_log=wait_log("KOS_ANDROID_CAMERA_ORBIT_RELEASE","graphical-orbit.log",30)
+    require_clean_gl(orbit_log)
+    def camera_event(label):
+        matches=re.findall(r"KOS_ANDROID_CAMERA_ORBIT_"+label+r" yaw=([-+0-9.eE]+) pitch=([-+0-9.eE]+)",orbit_log)
+        assert len(matches)==1,(label,matches)
+        return tuple(map(float,matches[0]))
+    start_yaw,start_pitch=camera_event("BEGIN")
+    end_yaw,end_pitch=camera_event("RELEASE")
+    import math
+    assert all(math.isfinite(v) for v in (start_yaw,start_pitch,end_yaw,end_pitch))
+    assert end_yaw < start_yaw-.05,(start_yaw,end_yaw)
+    assert abs(end_pitch-start_pitch)<.03,(start_pitch,end_pitch)
+    assert shell("pidof",package)==pid_before
+    check_frame("orbit")
+    (evidence/"camera-orbit.json").write_text(json.dumps({
+        "gesture":"native input swipe","start":[x,y],"end":[x+dx,y],
+        "yaw_before":start_yaw,"yaw_after":end_yaw,"pitch_before":start_pitch,
+        "pitch_after":end_pitch,"deferred_ground_click_suppressed":True,
+        "test_fixture_only":True},indent=2))
+    print("KOS_ANDROID_NATIVE_CAMERA_ORBIT_PASS",flush=True)
     shell("input","tap","800","400")
     require_clean_gl(wait_log("KOS_REFERENCE_TOUCH","graphical-device.log",30))
     # HOME on the tiny rotating emulator returned immediately to our task
@@ -213,7 +249,7 @@ try:
     time.sleep(2)
     require_clean_gl(adb("logcat","-d").decode(errors="replace"))
     check_frame("resumed")
-    for filename,label in [("desktop-reference.png","desktop-reference"),("before.png","before"),("resumed.png","resumed")]:
+    for filename,label in [("desktop-reference.png","desktop-reference"),("before.png","before"),("orbit.png","orbit"),("resumed.png","resumed")]:
         saved=frames/filename
         metadata=json.loads((evidence/(label+"-frame.json")).read_text())
         assert hashlib.sha256(saved.read_bytes()).hexdigest()==metadata["sha256"]
@@ -223,7 +259,7 @@ try:
     print("KOS_NATIVE_GRAPHICAL_REAL_SERVER_TOUCH_RESUME_PASS",flush=True)
     (evidence/"graphical-result.json").write_text(json.dumps({
         "native_activity":True,"same_patched_server":True,
-        "touch_event":True,"suspend_resume":True,"test_fixture_only":True},indent=2))
+        "touch_event":True,"camera_orbit":True,"suspend_resume":True,"test_fixture_only":True},indent=2))
 finally:
     sp.run(["adb","shell","am","force-stop",package],check=False)
     for port in (11002,13001):
