@@ -1,0 +1,171 @@
+name: Original GoodTimes ARM64 AOSP startup
+concurrency:
+  group: goodtimes-arm64-aosp-${{ github.ref }}
+  cancel-in-progress: false
+on:
+  push:
+    branches: [ops/goodtimes-arm64-aosp]
+    paths: ['.github/workflows/original-goodtimes-arm64-aosp.yml']
+permissions:
+  contents: read
+jobs:
+  arm64-startup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - name: Qualify stock ARM64 software emulator before downloading client
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/arm64-receipt" "$RUNNER_TEMP/kos-preview-avd/kos_arm64.avd"
+          test "$(uname -m)" = x86_64
+          export NEW_SDK="$ANDROID_HOME"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/kos-preview-avd"
+          # Use only the normal stable SDK and official default AOSP image.
+          # Do not request Google APIs or preview packages; ordinary SDK license checks remain.
+          test -x "$NEW_SDK/emulator/qemu/linux-x86_64/qemu-system-aarch64"
+          "$NEW_SDK/emulator/emulator" -version | tee "$RUNNER_TEMP/arm64-receipt/qemu-version.txt"
+          "$NEW_SDK/cmdline-tools/latest/bin/sdkmanager" --channel=0 --list > "$RUNNER_TEMP/sdk-list.txt"
+          python3 - <<'PY'
+          import json,re,os
+          from pathlib import Path
+          root=Path(os.environ["RUNNER_TEMP"])
+          packages=set(re.findall(r"system-images;android-(\d+);default;arm64-v8a(?=\s|\|)",(root/"sdk-list.txt").read_text()))
+          levels=sorted({int(x) for x in packages if 28<=int(x)<=35},reverse=True)
+          (root/"arm64-receipt/available-aosp.json").write_text(json.dumps({"available_api_levels":levels}))
+          assert levels,"No stable AOSP ARM64 image available"
+          (root/"selected-api").write_text(str(levels[0]))
+          PY
+          API="$(cat "$RUNNER_TEMP/selected-api")"
+          "$NEW_SDK/cmdline-tools/latest/bin/sdkmanager" --channel=0 --install "system-images;android-$API;default;arm64-v8a"
+          cat > "$ANDROID_AVD_HOME/kos_arm64.ini" <<EOF
+          avd.ini.encoding=UTF-8
+          path=$ANDROID_AVD_HOME/kos_arm64.avd
+          path.rel=avd/kos_arm64.avd
+          target=android-$API
+          EOF
+          cat > "$ANDROID_AVD_HOME/kos_arm64.avd/config.ini" <<EOF
+          AvdId=kos_arm64
+          avd.ini.displayname=kos_arm64
+          image.sysdir.1=system-images/android-$API/default/arm64-v8a/
+          target=android-$API
+          tag.id=default
+          abi.type=arm64-v8a
+          hw.cpu.arch=arm64
+          hw.ramSize=4096
+          disk.dataPartition.size=16G
+          hw.lcd.width=720
+          hw.lcd.height=1600
+          hw.lcd.density=320
+          EOF
+          export ANDROID_HOME="$NEW_SDK" ANDROID_SDK_ROOT="$NEW_SDK" ANDROID_I_WANT_MY_TCG=yes
+          export PATH="$NEW_SDK/platform-tools:$PATH"
+          df -h "$RUNNER_TEMP"
+          nohup "$NEW_SDK/emulator/emulator" -avd kos_arm64 -accel off -gpu software -no-snapshot -no-window -no-boot-anim -cores 2 -memory 4096 > "$RUNNER_TEMP/kos-preview-emulator.log" 2>&1 &
+          pid=$!
+          python3 - "$pid" <<'PY'
+          import json,os,subprocess as sp,time,sys
+          from pathlib import Path
+          path=Path(os.environ["RUNNER_TEMP"])/"arm64-receipt/boot.json"
+          pid=int(sys.argv[1])
+          result={"host_arch":"x86_64","guest_boot":False,"client_started":False}
+          def adb(*args):
+              return sp.run(["adb",*args],capture_output=True,text=True,timeout=20).stdout.strip()
+          try:
+              for _ in range(180):
+                  try:
+                      if adb("shell","getprop","sys.boot_completed")=="1":
+                          result["guest_boot"]=True
+                          break
+                  except sp.TimeoutExpired: pass
+                  try: os.kill(pid,0)
+                  except ProcessLookupError: break
+                  time.sleep(5)
+              if result["guest_boot"]:
+                  result.update({"guest_arch":adb("shell","uname","-m"),"guest_abis":adb("shell","getprop","ro.product.cpu.abilist"),"guest_api":adb("shell","getprop","ro.build.version.sdk"),"native_bridge":adb("shell","getprop","ro.dalvik.vm.native.bridge")})
+                  result["arm64_guest_qualified"]=result["guest_arch"]=="aarch64" and "arm64-v8a" in result["guest_abis"].split(",") and result["native_bridge"] in ("","0")
+              else:
+                  log=(Path(os.environ["RUNNER_TEMP"])/"kos-preview-emulator.log").read_text(errors="replace").lower()
+                  result["boot_error_categories"]={x:x in log for x in ("hvf error","failed to initialize","no space left","panic","broken avd","trampolining to legacy emulator","unknown option","vulkan")}
+          finally:
+              path.write_text(json.dumps(result,indent=2)+"\n")
+              print(json.dumps(result,indent=2))
+          assert result.get("arm64_guest_qualified"),"ARM64 guest not qualified"
+          PY
+      - name: Install unchanged signed publisher APK and start normally
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/kos-arm64-app"
+          python3 -m venv "$RUNNER_TEMP/kos-arm64-venv"
+          source "$RUNNER_TEMP/kos-arm64-venv/bin/activate"
+          pip install gdown==5.2.0
+          gdown '1rPcDp8NBDvRHeTX5XNAMTb5AMGDVPdkP' -O "$RUNNER_TEMP/kos-arm64-app/original.apk"
+          test "$(stat -c %s "$RUNNER_TEMP/kos-arm64-app/original.apk")" -eq 52436660
+          echo "b3422a69a152dc8086c981a01efc7933de49a1d7d6091deaa3a17b36a29ca802  $RUNNER_TEMP/kos-arm64-app/original.apk" | sha256sum -c -
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;35.0.1"
+          "$ANDROID_HOME/build-tools/35.0.1/apksigner" verify --print-certs "$RUNNER_TEMP/kos-arm64-app/original.apk" > "$RUNNER_TEMP/kos-arm64-app/signature.txt"
+          grep -q 'certificate SHA-256 digest: fe2b3ce7d3877269bb8d1785e19ca4ab1d9e61eab7dd39b81424828f3fad5537' "$RUNNER_TEMP/kos-arm64-app/signature.txt"
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          python3 - <<'PY'
+          import json,os,re,subprocess as sp,time,xml.etree.ElementTree as ET
+          from pathlib import Path
+          root=Path(os.environ["RUNNER_TEMP"])
+          result={"package":"com.goodtimes.client","original_apk_verified":True,"installed":False,"launch_requested":False,"observations":[],"gameplay_verified":False,"login_attempted":False,"inner_packs_decoded":0}
+          path=root/"arm64-receipt/startup.json"
+          def adb(*args):
+              return sp.run(["adb",*args],capture_output=True,text=True,timeout=90)
+          def free_bytes():
+              return int(adb("shell","df","-k","/data").stdout.splitlines()[-1].split()[3])*1024
+          def rx():
+              return sum(int(x.split(":")[1].split()[0]) for x in adb("shell","cat","/proc/net/dev").stdout.splitlines() if ":" in x and x.split(":")[0].strip()!="lo")
+          try:
+              result["free_before_install"]=free_bytes()
+              assert result["free_before_install"]>9121849075,"publisher storage requirement"
+              p=adb("install",str(root/"kos-arm64-app/original.apk"))
+              result["installed"]=p.returncode==0 and "Success" in p.stdout
+              assert result["installed"],"installation failed"
+              adb("shell","cmd","connectivity","airplane-mode","disable")
+              adb("shell","svc","wifi","enable")
+              adb("shell","svc","data","enable")
+              for _ in range(30):
+                  net=adb("shell","dumpsys","connectivity").stdout
+                  m=re.search(r"Active default network:\s*(\d+)",net)
+                  result["validated_network"]=bool(m and any("VALIDATED" in x and "INTERNET" in x and ("network{"+m[1]+"}") in x for x in net.splitlines() if "NetworkAgentInfo" in x))
+                  if result["validated_network"]: break
+                  time.sleep(2)
+              assert result["validated_network"],"no validated online network"
+              baseline=rx()
+              result["launch_requested"]=True
+              launch=adb("shell","am","start","-W","-n","com.goodtimes.client/com.goodtimes.client.PatchActivity")
+              result["launch_status_ok"]="Status: ok" in launch.stdout
+              for _ in range(60):
+                  time.sleep(15)
+                  act=adb("shell","dumpsys","activity","activities").stdout
+                  comps=sorted(set(re.findall(r"com\.goodtimes\.client/[A-Za-z0-9_.$]+","\n".join(x for x in act.splitlines() if "ResumedActivity" in x))))
+                  words=[]
+                  if adb("shell","uiautomator","dump","/sdcard/kos-observation.xml").returncode==0:
+                      try:
+                          xml=ET.fromstring(adb("shell","cat","/sdcard/kos-observation.xml").stdout)
+                          for n in xml.iter("node"):
+                              if n.get("package")=="com.goodtimes.client" and n.get("password")!="true" and not n.get("class","").endswith("EditText"):
+                                  words.extend((n.get("text",""),n.get("content-desc","")))
+                      except ET.ParseError: pass
+                  joined=" ".join(words).lower()
+                  obs={"components":comps,"rx_delta_bytes":max(0,rx()-baseline),"guest_free_bytes":free_bytes(),"sdl_error":"sdl error" in joined,"missing_libmain":"libmain.so" in joined and ("find" in joined or "not found" in joined),"login_visible":any(x in joined for x in ("login","sign in","autentificare")),"play_visible":any(x in joined for x in ("start game","joacă","pornește joc"))}
+                  result["observations"].append(obs)
+                  if obs["sdl_error"] or obs["login_visible"] or obs["play_visible"] or obs["rx_delta_bytes"]>12*1024**3: break
+              result["game_activity_observed"]=any(any(x.endswith("GoodTimesActivity") for x in o["components"]) for o in result["observations"])
+              result["login_or_play_visible"]=any((o["login_visible"] or o["play_visible"]) and not o["sdl_error"] for o in result["observations"])
+          finally:
+              adb("shell","am","force-stop",result["package"])
+              path.write_text(json.dumps(result,indent=2)+"\n")
+              print(json.dumps(result,indent=2))
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: original-goodtimes-arm64-aosp-receipt
+          path: ${{ runner.temp }}/arm64-receipt/
+          retention-days: 7
+          if-no-files-found: warn
