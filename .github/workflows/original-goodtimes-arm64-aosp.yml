@@ -25,7 +25,11 @@ jobs:
           # Do not request Google APIs or preview packages; ordinary SDK license checks remain.
           export EMU_DIR="$NEW_SDK/emulator"
           # Some releases include only the headless ARM64 backend. Check both.
-          find "$EMU_DIR/qemu" -maxdepth 3 -type f -name 'qemu-system-*' -printf '%f\n' | sort -u > "$RUNNER_TEMP/arm64-receipt/preinstalled-backends.txt"
+          if test -d "$EMU_DIR/qemu"; then
+            find "$EMU_DIR/qemu" -maxdepth 3 -type f -name 'qemu-system-*' -printf '%f\n' | sort -u > "$RUNNER_TEMP/arm64-receipt/preinstalled-backends.txt"
+          else
+            echo "No preinstalled QEMU directory" > "$RUNNER_TEMP/arm64-receipt/preinstalled-backends.txt"
+          fi
           if ! test -x "$EMU_DIR/qemu/linux-x86_64/qemu-system-aarch64" && ! test -x "$EMU_DIR/qemu/linux-x86_64/qemu-system-aarch64-headless"; then
             # Google's archived emulator 37.3.3, build 16489710. Separate install;
             # verify archive against the independent published reproduction hash.
