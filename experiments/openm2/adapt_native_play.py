@@ -145,8 +145,8 @@ def play(s):
         let app = crate::take_android_app().context("Android Activity required for graphical play")?;
         EventLoop::builder().with_android_app(app).build().context("opening Android window")?
     };''')
-    s=one(s,"        cursor: None,\n        pressed_at: None,","        cursor: None,\n        #[cfg(target_os = \"android\")]\n        touch_id: None,\n        pressed_at: None,")
-    s=one(s,"    cursor: Option<PhysicalPosition<f64>>,\n    /// Where the left button","    cursor: Option<PhysicalPosition<f64>>,\n    #[cfg(target_os = \"android\")]\n    touch_id: Option<u64>,\n    /// Where the left button")
+    s=one(s,"        cursor: None,\n        pressed_at: None,","        cursor: None,\n        #[cfg(target_os = \"android\")]\n        touch_id: None,\n        #[cfg(target_os = "android")]\n        touch_primary: None,\n        #[cfg(target_os = "android")]\n        touch_secondary: None,\n        #[cfg(target_os = "android")]\n        touch_orbit: false,\n        #[cfg(target_os = "android")]\n        touch_pinch: false,\n        pressed_at: None,")
+    s=one(s,"    cursor: Option<PhysicalPosition<f64>>,\n    /// Where the left button","    cursor: Option<PhysicalPosition<f64>>,\n    #[cfg(target_os = \"android\")]\n    touch_id: Option<u64>,\n    #[cfg(target_os = "android")]\n    touch_primary: Option<PhysicalPosition<f64>>,\n    #[cfg(target_os = "android")]\n    touch_secondary: Option<(u64, PhysicalPosition<f64>)>,\n    #[cfg(target_os = "android")]\n    touch_orbit: bool,\n    #[cfg(target_os = "android")]\n    touch_pinch: bool,\n    /// Where the left button")
     s=one(s,'            self.title = title;\n        }','''            #[cfg(target_os = "android")]
             eprintln!("KOS_REFERENCE_SCREEN: {}", self.client.title);
             self.title = title;
@@ -154,6 +154,10 @@ def play(s):
     s=one(s,"    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {",'''    #[cfg(target_os = "android")]
     fn suspended(&mut self, _: &ActiveEventLoop) {
         self.touch_id = None;
+        self.touch_primary = None;
+        self.touch_secondary = None;
+        self.touch_orbit = false;
+        self.touch_pinch = false;
         self.pressed_at = None;
         self.turning = false;
         self.client.interface.ui.release();
@@ -180,11 +184,17 @@ def play(s):
             #[cfg(target_os = "android")]
             WindowEvent::Touch(t) => {
                 use winit::event::TouchPhase;
-                // Single-finger tap/drag uses the existing UI and world hit
-                // testing. Multitouch camera/joystick/IME are separate gates.
+                // Primary pointer retains the normal UI, item drag and target
+                // path. Only an unclaimed world-ground drag becomes an orbit.
+                // A second world finger rotates the camera independently;
+                // two fingers on the ground additionally pinch to zoom.
+                let scale=f64::from(self.client.interface.ui.scale()).max(0.5);
                 match t.phase {
                     TouchPhase::Started if self.touch_id.is_none() => {
                         self.touch_id = Some(t.id);
+                        self.touch_primary=Some(t.location);
+                        self.touch_orbit=false;
+                        self.touch_pinch=false;
                         self.window_event(event_loop, _id, WindowEvent::CursorMoved {
                             device_id: t.device_id, position: t.location,
                         });
@@ -193,30 +203,105 @@ def play(s):
                         });
                         eprintln!("KOS_REFERENCE_TOUCH");
                     }
+                    TouchPhase::Started if self.touch_secondary.is_none()
+                        && self.in_game() && !self.client.interface.ui.is_over(t.location.x as f32,t.location.y as f32) => {
+                        self.touch_secondary=Some((t.id,t.location));
+                        if self.pressed_at.is_some() || self.touch_orbit {
+                            self.touch_pinch=true;
+                            self.touch_orbit=true;
+                            self.pressed_at=None;
+                        }
+                    }
                     TouchPhase::Moved if self.touch_id == Some(t.id) => {
+                        let old=self.touch_primary.replace(t.location);
+                        let mut delta=None;
+                        if let Some(old)=old {
+                            if self.touch_pinch && let Some((_,b))=self.touch_secondary {
+                                delta=Some(kos_camera_pinch(old,b,t.location,b,scale));
+                            } else if self.in_game() && (self.touch_orbit ||
+                                self.pressed_at.is_some_and(|down|
+                                    (down.x-t.location.x).hypot(down.y-t.location.y)>CLICK_SLOP*scale)) {
+                                // Once a drag is recognized, release cannot walk.
+                                let from=if self.touch_orbit { old } else { self.pressed_at.unwrap_or(old) };
+                                self.pressed_at=None;
+                                self.touch_orbit=true;
+                                let (yaw,pitch)=kos_camera_drag(from,t.location,scale);
+                                delta=Some((yaw,pitch,1.0));
+                            }
+                        }
+                        if let Some((yaw,pitch,zoom))=delta {
+                            let camera=&mut self.client.game.camera;
+                            camera.yaw+=yaw;
+                            camera.pitch=(camera.pitch+pitch).clamp(0.05,1.5);
+                            camera.distance=(camera.distance*zoom).clamp(300.0,10_000.0);
+                        }
                         self.window_event(event_loop, _id, WindowEvent::CursorMoved {
                             device_id: t.device_id, position: t.location,
                         });
+                    }
+                    TouchPhase::Moved if self.touch_secondary.is_some_and(|(id,_)|id==t.id) => {
+                        if let Some((_,old))=self.touch_secondary.replace((t.id,t.location)) {
+                            let (yaw,pitch,zoom)=if self.touch_pinch
+                                && let Some(a)=self.touch_primary {
+                                kos_camera_pinch(a,old,a,t.location,scale)
+                            } else {
+                                let (yaw,pitch)=kos_camera_drag(old,t.location,scale);
+                                (yaw,pitch,1.0)
+                            };
+                            let camera=&mut self.client.game.camera;
+                            camera.yaw+=yaw;
+                            camera.pitch=(camera.pitch+pitch).clamp(0.05,1.5);
+                            camera.distance=(camera.distance*zoom).clamp(300.0,10_000.0);
+                        }
                     }
                     TouchPhase::Ended if self.touch_id == Some(t.id) => {
                         self.touch_id = None;
-                        self.window_event(event_loop, _id, WindowEvent::CursorMoved {
-                            device_id: t.device_id, position: t.location,
-                        });
-                        self.window_event(event_loop, _id, WindowEvent::MouseInput {
-                            device_id: t.device_id, state: ElementState::Released, button: MouseButton::Left,
-                        });
+                        self.touch_primary=None;
+                        self.touch_secondary=None;
+                        self.touch_pinch=false;
+                        if self.touch_orbit {
+                            self.touch_orbit=false;
+                            self.pressed_at=None;
+                            self.client.interface.ui.release();
+                            self.client.game.fighter.button_up();
+                        } else {
+                            self.window_event(event_loop, _id, WindowEvent::CursorMoved {
+                                device_id: t.device_id, position: t.location,
+                            });
+                            self.window_event(event_loop, _id, WindowEvent::MouseInput {
+                                device_id: t.device_id, state: ElementState::Released, button: MouseButton::Left,
+                            });
+                        }
                     }
                     TouchPhase::Cancelled if self.touch_id == Some(t.id) => {
                         self.touch_id = None;
+                        self.touch_primary=None;
+                        self.touch_secondary=None;
+                        self.touch_pinch=false;
+                        self.touch_orbit=false;
                         self.pressed_at = None;
                         self.client.interface.ui.release();
                         self.client.game.fighter.button_up();
+                    }
+                    TouchPhase::Ended | TouchPhase::Cancelled if self.touch_secondary.is_some_and(|(id,_)|id==t.id) => {
+                        self.touch_secondary=None;
+                        self.touch_pinch=false;
                     }
                     _ => {}
                 }
             }
             WindowEvent::CloseRequested => event_loop.exit(),''')
+    s=one(s,"                self.held = ModifiersState::empty();",'''                #[cfg(target_os = "android")]
+                {
+                    self.touch_id=None;
+                    self.touch_primary=None;
+                    self.touch_secondary=None;
+                    self.touch_orbit=false;
+                    self.touch_pinch=false;
+                    self.pressed_at=None;
+                    self.client.interface.ui.release();
+                }
+                self.held = ModifiersState::empty();''')
     return s
 patch("crates/m2-cli/src/play.rs",play)
 patch("crates/m2-cli/src/screens.rs",lambda s:one(s,"    /// Shows `logo`, the game's own",'''    #[cfg(target_os = "android")]
