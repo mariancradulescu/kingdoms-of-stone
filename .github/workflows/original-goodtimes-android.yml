@@ -67,11 +67,11 @@ jobs:
           export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           test -e /dev/kvm
           sudo chmod a+rw /dev/kvm
-          sdkmanager --install "emulator" "system-images;android-34;google_apis;x86_64"
+          sdkmanager --install "emulator" "system-images;android-35;google_apis;x86_64"
           export ANDROID_USER_HOME="$RUNNER_TEMP/goodtimes-user"
           export ANDROID_AVD_HOME="$RUNNER_TEMP/goodtimes-avd"
           mkdir -p "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME"
-          printf 'no\n' | avdmanager create avd --force --name goodtimes_original --package "system-images;android-34;google_apis;x86_64" --path "$ANDROID_AVD_HOME/goodtimes_original.avd"
+          printf 'no\n' | avdmanager create avd --force --name goodtimes_original --package "system-images;android-35;google_apis;x86_64" --path "$ANDROID_AVD_HOME/goodtimes_original.avd"
           # Publisher updater requires 9,121,849,075 bytes (49525509266).
           # Provision the existing disposable AVD normally, not an APK change.
           config="$ANDROID_AVD_HOME/goodtimes_original.avd/config.ini"
@@ -101,7 +101,7 @@ jobs:
           try:
               r["emulator_abis"]=adb("shell","getprop","ro.product.cpu.abilist").stdout.strip()
               r["offline_mode_requested"]=False
-              r["startup_profile"]="clean_online_first_launch_api34_native_dependency_diagnostic"
+              r["startup_profile"]="api35_explicit_arm64_nonstreaming_install_preflight"
               r["gpu_mode_requested"]="swiftshader"
               r["guest_gles_version"]=adb("shell","getprop","ro.opengles.version").stdout.strip()
               r["guest_native_bridge"]=adb("shell","getprop","ro.dalvik.vm.native.bridge").stdout.strip()
@@ -131,7 +131,7 @@ jobs:
               r["guest_data_free_bytes_before_install"]=data_free()
               r["host_temp_free_bytes_before_install"]=__import__("shutil").disk_usage(root).free
               r["requested_avd_data_partition_bytes"]=16*1024**3
-              install=adb("install",str(root/"goodtimes/original.apk"))
+              install=adb("install","--no-streaming","--abi","arm64-v8a",str(root/"goodtimes/original.apk"))
               r["install_exit_code"]=install.returncode
               r["install_result"]=install.stdout.strip()[-300:]
               r["installed"]=install.returncode==0 and "Success" in install.stdout
@@ -145,6 +145,32 @@ jobs:
                           value=match[1].strip()
                           r["installed_native_metadata"][name]=value.rsplit("/",1)[-1] if "/" in value else value
                   r["extract_native_libs_flag"]="EXTRACT_NATIVE_LIBS" in package_info
+                  # Inspect only installed package code directory (not app data).
+                  paths=adb("shell","pm","path",r["package"]).stdout.splitlines()
+                  base=next((x.removeprefix("package:") for x in paths if x.startswith("package:") and x.endswith("/base.apk")),None)
+                  r["installed_code_path_found"]=bool(base)
+                  r["installed_library_readback"]=[]
+                  if base and re.fullmatch(r"/data/app/[A-Za-z0-9_./~+=-]+/base\.apk",base):
+                      parent=base.rsplit("/",1)[0]
+                      for entry in r["native_inventory"]:
+                          for isa in ("arm64","arm64-v8a","x86_64"):
+                              lib=parent+"/lib/"+isa+"/"+entry["library"]
+                              st=adb("shell","stat","-c","%s",lib)
+                              row={"isa":isa,"library":entry["library"],"present":st.returncode==0,"bytes":None,"length_match":False}
+                              if st.returncode==0:
+                                  try: row["bytes"]=int(st.stdout.strip());row["length_match"]=row["bytes"]==entry["bytes"]
+                                  except ValueError: pass
+                              r["installed_library_readback"].append(row)
+                  manifest=sp.run([str(Path(os.environ["ANDROID_HOME"])/"build-tools/35.0.1/aapt"),"dump","xmltree",str(root/"goodtimes/original.apk"),"AndroidManifest.xml"],capture_output=True,text=True,check=True).stdout
+                  m=re.search(r"android:extractNativeLibs[^\n]*?\(type 0x12\)(0x[0-9a-fA-F]+)",manifest)
+                  r["manifest_extract_native_libs"]=None if m is None else int(m[1],16)!=0
+                  # Only proceed with full update if both native package files
+                  # were installed at the exact expected sizes.
+                  r["native_install_preflight_pass"]=all(any(x["library"]==entry["library"] and x["length_match"] for x in r["installed_library_readback"]) for entry in r["native_inventory"])
+                  if not r["native_install_preflight_pass"]:
+                      r["status"]="native_install_preflight_unconfirmed"
+                      print("KOS_NATIVE_INSTALL_PREFLIGHT_UNCONFIRMED")
+                      raise SystemExit(0)
               if not r["installed"]:
                   r["status"]="installation_failed"
               else:
@@ -294,6 +320,8 @@ jobs:
                       state["guest_data_free_bytes"]=data_free()
                       state["android_network"]=network_state()
                       observations.append(state)
+                      if len(observations)>=3 and all(x["visible_categories"]["network_error"] and any("retry"==label.lower() for label in x["status_labels"]) for x in observations[-3:]):
+                          r["online_stop_reason"]="publisher_network_error";break
                       if delta>12*1024**3:
                           r["online_stop_reason"]="traffic_budget";break
                       if len(observations)>=3 and all(any("not enough disk space" in label.lower() for label in x["status_labels"]) for x in observations[-3:]):
