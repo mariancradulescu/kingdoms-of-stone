@@ -275,7 +275,7 @@ p="crates/m2-cli/src/screens.rs"
 patch(p,"                ids::AFFECTS,\n            ],","                ids::AFFECTS,\n                \"auto.openbox\",\n            ],")
 patch(p,"        ids::TARGET,\n        ids::RESTART,","        ids::TARGET,\n        \"auto.panel\",\n        ids::RESTART,")
 patch(p,"    Settings(Settings),\n}","    Settings(Settings),\n    AutoFarm(String, String),\n}")
-patch(p,"                UiEvent::Clicked(id) => {\n                    if self.screen == Screen::Game","""                UiEvent::Clicked(id) => {
+patch(p,"                UiEvent::Clicked(id) => {\n                    if self.screen == Screen::Game",'''                UiEvent::Clicked(id) => {
                     if self.screen == Screen::Game && id.starts_with("auto.") {
                         match id.as_str() {
                             "auto.open" => {
@@ -287,7 +287,7 @@ patch(p,"                UiEvent::Clicked(id) => {\n                    if self.
                             "auto.filter" => { self.ui.focus("auto.filter"); }
                             _ => self.actions.push(Action::AutoFarm(id.trim_start_matches("auto.").to_owned(),String::new())),
                         }
-                    } else if self.screen == Screen::Game""")
+                    } else if self.screen == Screen::Game''')
 patch(p,"    fn submitted(&mut self, id: &str, text: &str) {\n        match id {",'''    fn submitted(&mut self, id: &str, text: &str) {
         match id {
             "auto.filter" if self.screen == Screen::Game => {
