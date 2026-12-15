@@ -23,8 +23,24 @@ jobs:
           export ANDROID_AVD_HOME="$RUNNER_TEMP/kos-preview-avd"
           # Use only the normal stable SDK and official default AOSP image.
           # Do not request Google APIs or preview packages; ordinary SDK license checks remain.
-          test -x "$NEW_SDK/emulator/qemu/linux-x86_64/qemu-system-aarch64"
-          "$NEW_SDK/emulator/emulator" -version | tee "$RUNNER_TEMP/arm64-receipt/qemu-version.txt"
+          export EMU_DIR="$NEW_SDK/emulator"
+          # Some releases include only the headless ARM64 backend. Check both.
+          find "$EMU_DIR/qemu" -maxdepth 3 -type f -name 'qemu-system-*' -printf '%f\n' | sort -u > "$RUNNER_TEMP/arm64-receipt/preinstalled-backends.txt"
+          if ! test -x "$EMU_DIR/qemu/linux-x86_64/qemu-system-aarch64" && ! test -x "$EMU_DIR/qemu/linux-x86_64/qemu-system-aarch64-headless"; then
+            # Google's archived emulator 37.3.3, build 16489710. Separate install;
+            # verify archive against the independent published reproduction hash.
+            mkdir -p "$RUNNER_TEMP/kos-emu-3733"
+            curl --fail --location --silent --show-error --max-time 300 https://dl.google.com/android/repository/emulator-linux_x64-16489710.zip -o "$RUNNER_TEMP/kos-emu-3733/emulator.zip"
+            echo "a0da0fa20903a69ae52ab501f30fc5c768dcce31434cd2f55d52addc1a2c0495  $RUNNER_TEMP/kos-emu-3733/emulator.zip" | sha256sum -c -
+            unzip -q "$RUNNER_TEMP/kos-emu-3733/emulator.zip" -d "$RUNNER_TEMP/kos-emu-3733"
+            export EMU_DIR="$RUNNER_TEMP/kos-emu-3733/emulator"
+            rm "$RUNNER_TEMP/kos-emu-3733/emulator.zip"
+          fi
+          find "$EMU_DIR/qemu" -maxdepth 3 -type f -name 'qemu-system-*' -printf '%f\n' | sort -u > "$RUNNER_TEMP/arm64-receipt/selected-backends.txt"
+          if ! test -x "$EMU_DIR/qemu/linux-x86_64/qemu-system-aarch64" && ! test -x "$EMU_DIR/qemu/linux-x86_64/qemu-system-aarch64-headless"; then
+            echo "KOS_ARM64_QEMU_BACKEND_UNAVAILABLE"; exit 1
+          fi
+          "$EMU_DIR/emulator" -version | tee "$RUNNER_TEMP/arm64-receipt/qemu-version.txt"
           "$NEW_SDK/cmdline-tools/latest/bin/sdkmanager" --channel=0 --list > "$RUNNER_TEMP/sdk-list.txt"
           python3 - <<'PY'
           import json,re,os
@@ -61,7 +77,7 @@ jobs:
           export ANDROID_HOME="$NEW_SDK" ANDROID_SDK_ROOT="$NEW_SDK" ANDROID_I_WANT_MY_TCG=yes
           export PATH="$NEW_SDK/platform-tools:$PATH"
           df -h "$RUNNER_TEMP"
-          nohup "$NEW_SDK/emulator/emulator" -avd kos_arm64 -accel off -gpu software -no-snapshot -no-window -no-boot-anim -cores 2 -memory 4096 > "$RUNNER_TEMP/kos-preview-emulator.log" 2>&1 &
+          nohup "$EMU_DIR/emulator" -avd kos_arm64 -accel off -gpu software -no-snapshot -no-window -no-boot-anim -cores 2 -memory 4096 > "$RUNNER_TEMP/kos-preview-emulator.log" 2>&1 &
           pid=$!
           python3 - "$pid" <<'PY'
           import json,os,subprocess as sp,time,sys
