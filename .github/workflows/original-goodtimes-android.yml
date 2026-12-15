@@ -74,9 +74,11 @@ jobs:
           done
           test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
           # Original package, no signature changes, no app account or credentials.
-          adb shell cmd connectivity airplane-mode enable
-          adb shell svc wifi disable
-          adb shell svc data disable
+          # Start from the stock connected emulator, rather than a failed
+          # offline patch session. Verify Android's normal network first.
+          adb shell cmd connectivity airplane-mode disable
+          adb shell svc wifi enable
+          adb shell svc data enable
           python3 - <<'PY'
           import json,os,subprocess as sp,time,re,hashlib,struct,xml.etree.ElementTree as ET
           from pathlib import Path
@@ -87,7 +89,21 @@ jobs:
               return sp.run(["adb",*args],capture_output=True,text=True,timeout=60)
           try:
               r["emulator_abis"]=adb("shell","getprop","ro.product.cpu.abilist").stdout.strip()
-              r["offline_mode_requested"]=True
+              r["offline_mode_requested"]=False
+              r["startup_profile"]="clean_online_first_launch"
+              def network_state():
+                  output=adb("shell","dumpsys","connectivity").stdout
+                  active=re.search(r"Active default network:\s*(\d+)",output)
+                  if not active:
+                      return {"default_network_present":False,"validated":False,"internet_capability":False}
+                  net_id=active.group(1)
+                  lines=[line for line in output.splitlines()
+                         if "NetworkAgentInfo" in line and re.search(r"\bnetwork\{"+re.escape(net_id)+r"\}",line)]
+                  # Keep only capability flags, not device addresses or routes.
+                  validated=any(re.search(r"\bVALIDATED\b",line) for line in lines)
+                  internet=any(re.search(r"\bINTERNET\b",line) for line in lines)
+                  return {"default_network_present":True,"validated":bool(validated),"internet_capability":bool(internet)}
+              r["network_before_install"]=network_state()
               def data_free():
                   lines=adb("shell","df","-k","/data").stdout.strip().splitlines()
                   if len(lines)<2: return None
@@ -105,6 +121,16 @@ jobs:
               if not r["installed"]:
                   r["status"]="installation_failed"
               else:
+                  # Wait for the operating system to validate its ordinary
+                  # internet connection before the first app start.
+                  for _ in range(20):
+                      r["network_before_first_launch"]=network_state()
+                      if r["network_before_first_launch"]["validated"] and r["network_before_first_launch"]["internet_capability"]:
+                          break
+                      time.sleep(3)
+                  if not (r["network_before_first_launch"]["validated"] and r["network_before_first_launch"]["internet_capability"]):
+                      r["status"]="android_default_network_not_validated"
+                      raise RuntimeError("Android did not report a validated default internet network")
                   adb("logcat","-c")
                   r["launch_requested"]=True
                   launch=adb("shell","am","start","-W","-n",r["package"]+"/"+r["activity"])
@@ -205,43 +231,16 @@ jobs:
                               "ui_owner_packages":sorted({n.get("package","") for n in nodes if n.get("package")}),
                               "status_labels":list(dict.fromkeys(controls))[:12],
                               "foreground_patch_activity":any(c.endswith("PatchActivity") for c in names)}
-                  r["offline_ui"]=ui_state()
-                  # The ordinary publisher updater may use its public service.
-                  # No credentials, account creation, purchases or clicks on
-                  # unknown controls. Enable the standard network only inside
-                  # this disposable emulator. Bound observation and traffic.
-                  adb("shell","cmd","connectivity","airplane-mode","disable")
-                  adb("shell","svc","wifi","enable")
+                  r["initial_online_ui"]=ui_state()
                   r["normal_online_startup_requested"]=True
-                  adb("shell","am","force-stop",r["package"])
-                  start=adb("shell","am","start","-W","-n",r["package"]+"/"+r["activity"])
-                  r["online_launch_ok"]="Status: ok" in start.stdout
-                  # Interface counters are intentionally whole-emulator totals;
-                  # conservative limit, not a per-application measurement.
+                  r["online_launch_ok"]=r["launch_status_ok"]
+                  # Only stock interface counters and ordinary app UI are
+                  # observed. No relaunch of a failed offline session.
                   def received():
                       raw=adb("shell","cat","/proc/net/dev").stdout
                       return sum(int(line.split(":")[1].split()[0]) for line in raw.splitlines()
                           if ":" in line and line.split(":")[0].strip()!="lo")
-                  # The prior run 49520942788 proved the official Retry
-                  # control is displayed after offline startup and persists
-                  # online. Use that ordinary control once, only after the
-                  # app-owned exact network failure dialog is observed.
-                  def retry_visible_update():
-                      nodes=[n for n in ui_nodes() if n.get("package")==r["package"]]
-                      labels={n.get("text","") for n in nodes}
-                      expected={"The update failed:","The update server could not be reached. Check your internet connection and try again."}
-                      if not expected<=labels: return {"matched":False,"tap_sent":False}
-                      buttons=[n for n in nodes if n.get("text")=="Retry" and n.get("clickable")=="true" and n.get("enabled")=="true"]
-                      if len(buttons)!=1: return {"matched":True,"tap_sent":False}
-                      m=re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]",buttons[0].get("bounds",""))
-                      if not m: return {"matched":True,"tap_sent":False}
-                      x1,y1,x2,y2=map(int,m.groups())
-                      if not (x2>x1 and y2>y1): return {"matched":True,"tap_sent":False}
-                      tap=adb("shell","input","tap",str((x1+x2)//2),str((y1+y2)//2))
-                      return {"matched":True,"tap_sent":tap.returncode==0}
                   begin=received()
-                  time.sleep(8)
-                  r["online_retry"]=retry_visible_update()
                   r["guest_data_free_bytes_before_online_observation"]=data_free()
                   observations=[]
                   for _ in range(60):
@@ -250,6 +249,7 @@ jobs:
                       delta=max(0,received()-begin)
                       state["emulator_rx_delta_bytes"]=delta
                       state["guest_data_free_bytes"]=data_free()
+                      state["android_network"]=network_state()
                       observations.append(state)
                       if delta>12*1024**3:
                           r["online_stop_reason"]="traffic_budget";break
@@ -266,9 +266,6 @@ jobs:
                   r["online_observations"]=observations
                   r.setdefault("online_stop_reason","observation_budget")
                   adb("shell","am","force-stop",r["package"])
-                  adb("shell","cmd","connectivity","airplane-mode","enable")
-                  adb("shell","svc","wifi","disable")
-                  adb("shell","svc","data","disable")
                   r["gameplay_verified"]=False
                   r["inner_packs_decoded"]=0
           finally:
