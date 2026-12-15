@@ -90,9 +90,12 @@ jobs:
           try:
               r["emulator_abis"]=adb("shell","getprop","ro.product.cpu.abilist").stdout.strip()
               r["offline_mode_requested"]=False
-              r["startup_profile"]="clean_online_first_launch_swiftshader"
+              r["startup_profile"]="clean_online_first_launch_swiftshader_with_normal_relaunch"
               r["gpu_mode_requested"]="swiftshader"
               r["guest_gles_version"]=adb("shell","getprop","ro.opengles.version").stdout.strip()
+              r["guest_native_bridge"]=adb("shell","getprop","ro.dalvik.vm.native.bridge").stdout.strip()
+              r["guest_kernel_arch"]=adb("shell","uname","-m").stdout.strip()
+              r["guest_android_api"]=adb("shell","getprop","ro.build.version.sdk").stdout.strip()
               def network_state():
                   output=adb("shell","dumpsys","connectivity").stdout
                   active=re.search(r"Active default network:\s*(\d+)",output)
@@ -282,15 +285,39 @@ jobs:
                       "fatal_signal":logs.count("Fatal signal"),
                       "native_link_error":logs.count("UnsatisfiedLinkError")}
                   # Keep only diagnostic category counts from standard runtime logs, never raw lines.
-                  diagnostic=adb("logcat","-d","-s","SDL:V","SDLActivity:V","libEGL:W","EGL_emulation:W","OpenGLRenderer:W","AudioTrack:W","AndroidRuntime:E","libc:F").stdout.lower()
+                  diagnostic=adb("logcat","-d","-v","brief","*:W").stdout.lower()
                   r["runtime_diagnostic_counts"]={key:sum(1 for line in diagnostic.splitlines() if any(token in line for token in terms)) for key,terms in {
                       "egl_context_failure":("egl_bad","failed to create context","eglcreatecontext failed","eglmakecurrent failed"),
                       "window_failure":("could not create window","failed to create window","native window"),
                       "graphics_api_failure":("unsupported opengl","failed to initialize egl","vulkan error","failed to initialize vulkan"),
                       "audio_failure":("audio device","audio driver","audiotrack","opensl"),
                       "resource_failure":("no such file","file not found","could not open","failed to load"),
-                      "sdl_error":("sdl error",)
+                      "sdl_error":("sdl error",),
+                      "linker_failure":("dlopen failed","cannot locate symbol","library not found","unsatisfiedlinkerror"),
+                      "native_bridge_failure":("native bridge failed","nativebridge failed","houdini error","ndk translation failed")
                   }.items()}
+                  # A normal second launch can distinguish a one-time patch handoff error
+                  # from a persistent startup failure, without clearing updated data.
+                  r["normal_relaunch_attempted"]=False
+                  if r.get("post_transition_observations") and r["post_transition_observations"][-1]["visible_categories"]["sdl_error"]:
+                      r["normal_relaunch_attempted"]=True
+                      adb("shell","am","force-stop",r["package"])
+                      time.sleep(2)
+                      second_begin=received()
+                      launch2=adb("shell","am","start","-W","-n",r["package"]+"/"+r["activity"])
+                      r["normal_relaunch_status_ok"]="Status: ok" in launch2.stdout
+                      r["normal_relaunch_observations"]=[]
+                      for _ in range(12):
+                          time.sleep(5)
+                          state=ui_state()
+                          state["emulator_rx_delta_bytes"]=max(0,received()-second_begin)
+                          state["guest_data_free_bytes"]=data_free()
+                          r["normal_relaunch_observations"].append(state)
+                          if state["emulator_rx_delta_bytes"]>128*1024**2:
+                              r["normal_relaunch_stop_reason"]="repeat_download_budget";break
+                          if state["visible_categories"]["sdl_error"] or state["visible_categories"]["login"]:
+                              r["normal_relaunch_stop_reason"]="visible_terminal_state";break
+                      r.setdefault("normal_relaunch_stop_reason","observation_budget")
                   r["online_observations"]=observations
                   r.setdefault("online_stop_reason","observation_budget")
                   adb("shell","am","force-stop",r["package"])
