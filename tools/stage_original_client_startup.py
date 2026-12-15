@@ -16,6 +16,11 @@ CLIENTS = {
         "HARDCORE/app/hardcoreapp.exe": 6522880,
         "HARDCORE/app/config.exe": 460800,
     }),
+    "REMASTERED": ("Metin2 Remastered", {
+        "Metin2 Remastered/AutoPatcher.exe": 1360384,
+        "Metin2 Remastered/Metin2Distribute.exe": 3139584,
+        "Metin2 Remastered/config.exe": 251904,
+    }),
     "HYPERION2": ("Hyperion2_New_Official", {
         "Hyperion2_New_Official/Hyperion2-AutoPatcher.exe": 2380800,
         "Hyperion2_New_Official/Hyperion2.exe": 4969472,
