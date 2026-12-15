@@ -330,6 +330,9 @@ patch(p,"                Action::Settings(settings) => self.change_settings(sett
                     let preferences = self.game.auto_farm.preferences();
                     self.game.configure_auto(&id,&value,&world,now);
                     let after = self.game.auto_farm.preferences();
+                    #[cfg(target_os = "android")]
+                    eprintln!("KOS_AUTO_ACTION {} hunt={} loot={} mode={:?} filters={}",
+                        id,self.game.auto_farm.hunt,self.game.auto_farm.loot,after.mode,after.filters.len());
                     if id.starts_with("row") {
                         self.interface.ui.set_text("auto.filter",&after.filters.join(", "));
                     }
