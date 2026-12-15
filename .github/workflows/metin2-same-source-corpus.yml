@@ -71,6 +71,8 @@ jobs:
           grep -F KOS_NATIVE_LEVEL_CONDITIONED_DROP_PASS "$RUNNER_TEMP/evidence/inventory-gameplay.log"
           grep -F KOS_NATIVE_WEIGHTED_KILL_POOL_PASS "$RUNNER_TEMP/evidence/inventory-gameplay.log"
           grep -F KOS_NATIVE_PERSISTENT_LOOT_RECONNECT_PASS "$RUNNER_TEMP/evidence/inventory-gameplay.log"
+          cargo +1.99.1 test --locked -p m2-server-core --lib kos_cosmetic_commerce -- --nocapture 2>&1 | tee "$RUNNER_TEMP/evidence/cosmetic-commerce.log"
+          grep -F KOS_NATIVE_COSMETIC_COMMERCE_PASS "$RUNNER_TEMP/evidence/cosmetic-commerce.log"
           cat "$GITHUB_WORKSPACE/experiments/openm2/shop_consumption_shortcuts_tests.rs" >> crates/m2-server-core/tests/shops.rs
           cargo +1.99.1 test --locked -p m2-server-core --test shops -- --nocapture 2>&1 | tee "$RUNNER_TEMP/evidence/shop-gameplay.log"
           grep -F KOS_SHOP_DEPLETION_SHORTCUTS_PASS "$RUNNER_TEMP/evidence/shop-gameplay.log"
