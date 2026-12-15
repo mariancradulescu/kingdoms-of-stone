@@ -2,7 +2,7 @@
 
 The original file remains intact. Share the existing Oodle1, relocations,
 reflection, model and texture readers; no new renderer or decompressor.
-Read only the ten typed curve layouts observed in the original animations.
+Read only the eleven typed curve layouts observed in the original animations.
 Unknown layouts, malformed curves and other compression types remain refused.
 """
 from pathlib import Path
@@ -289,7 +289,7 @@ fn format7_quantized(data: Object<'_>, format: u32)
             let a = packed[0] as u32;
             let b = packed[1] as u32;
             let c = packed[2] as u32;
-            let omit = (usize::from(b & high != 0) << 1) | usize::from(c & high != 0);
+            let omit = (((b & high != 0) as usize) << 1) | ((c & high != 0) as usize);
             let mut q = [0.0f32; 4];
             for (i, v) in [a,b,c].into_iter().enumerate() {
                 let j = (omit + i + 1) & 3;
