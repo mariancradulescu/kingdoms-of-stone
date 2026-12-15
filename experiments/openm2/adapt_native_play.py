@@ -148,7 +148,18 @@ def play(s):
     s=one(s,"        cursor: None,\n        pressed_at: None,","        cursor: None,\n        #[cfg(target_os = \"android\")]\n        touch_id: None,\n        #[cfg(target_os = \"android\")]\n        touch_primary: None,\n        #[cfg(target_os = \"android\")]\n        touch_secondary: None,\n        #[cfg(target_os = \"android\")]\n        touch_orbit: false,\n        #[cfg(target_os = \"android\")]\n        touch_pinch: false,\n        pressed_at: None,")
     s=one(s,"    cursor: Option<PhysicalPosition<f64>>,\n    /// Where the left button","    cursor: Option<PhysicalPosition<f64>>,\n    #[cfg(target_os = \"android\")]\n    touch_id: Option<u64>,\n    #[cfg(target_os = \"android\")]\n    touch_primary: Option<PhysicalPosition<f64>>,\n    #[cfg(target_os = \"android\")]\n    touch_secondary: Option<(u64, PhysicalPosition<f64>)>,\n    #[cfg(target_os = \"android\")]\n    touch_orbit: bool,\n    #[cfg(target_os = \"android\")]\n    touch_pinch: bool,\n    /// Where the left button")
     s=one(s,'            self.title = title;\n        }','''            #[cfg(target_os = "android")]
-            eprintln!("KOS_REFERENCE_SCREEN: {}", self.client.title);
+            {
+                eprintln!("KOS_REFERENCE_SCREEN: {}", self.client.title);
+                if self.in_game() {
+                    let ui=&self.client.interface.ui;
+                    for id in ["auto.open","auto.hunt","auto.loot","auto.mode","auto.browse",
+                        "auto.row0","auto.done","auto.stop","auto.close"] {
+                        if let Some(r)=ui.rect(id) {
+                            eprintln!("KOS_AUTO_UI_RECT {id} {} {} {} {}",r.x,r.y,r.w,r.h);
+                        }
+                    }
+                }
+            }
             self.title = title;
         }''')
     s=one(s,"    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {",'''    #[cfg(target_os = "android")]
