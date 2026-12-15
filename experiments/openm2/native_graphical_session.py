@@ -76,10 +76,13 @@ try:
     common=["--host","127.0.0.1","--auth-port","11002","--game-port","13001",
             "--server-key",pin,"--provider","key"]
     report=sp.check_output([str(host/"openm2"),"bot",*common,"--device-key",str(key),
-                            "--create","KOSNative","--empire","jinno","--stay","1"],
+                            "--create","KOSNative","--class","shaman-female","--empire","jinno","--stay","1"],
                             stderr=sp.STDOUT,timeout=90,text=True)
     (evidence/"graphical-create.log").write_text(report)
+    # The upstream graphical fixture provides actual bare-handed attack motion
+    # only for the female shaman. The previous default warrior had no motion.
     assert "game: created KOSNative" in report and "logged out" in report
+    assert "ShamanFemale" in report, "graphical combat fixture class mismatch"
     # Use a normal landscape handset resolution rather than the tiny
     # 640x320 default emulator surface. It also makes UI hit tests meaningful.
     shell("wm","size","720x1280")
