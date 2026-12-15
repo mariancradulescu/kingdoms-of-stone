@@ -148,7 +148,7 @@ def clear_records(path,z):
         z.writestr(target,raw)
         return [{"offset":offset,"stored_bytes":20+comp,"decoded_bytes":real,"sha256":sha,"payload":target}],"all_425_clear_candidates_accounted_for"
 
-def run(out):
+def run(out,member=None):
     out.mkdir(parents=True,exist_ok=False)
     s=SOURCES["HYPERION2"]
     receipt={"source":"HYPERION2","archive_sha256":s["sha256"],"source_verified":False,"complete":False,"full_pack_decoded":False,"parts":[]}
@@ -156,20 +156,29 @@ def run(out):
         if digest(CERT)!=CERT_SHA: raise ValueError("certificate mismatch")
         with tempfile.TemporaryDirectory(prefix="hyperion-clear-",dir=out.parent) as t:
             work=Path(t)
-            original=work/s["file"]
-            receipt["stage"]="acquisition"
-            receipt["acquisition_route"]=acquire_exact_hyperion(original)
-            receipt["source_verified"]=True
+            if member is not None:
+                staged=member
+                receipt["stage"]="member_verification"
+                receipt["acquisition_route"]="previously_verified_exact_member"
+            else:
+                original=work/s["file"]
+                receipt["stage"]="acquisition"
+                receipt["acquisition_route"]=acquire_exact_hyperion(original)
+                receipt["source_verified"]=True
+                receipt["stage"]="clear_record_reconciliation"
+                staged=work/"environment.data"
+                with open_archive(original) as a:
+                    candidates=[m for m in a.infolist() if not m.is_dir() and PurePosixPath(m.filename.replace("\\","/")).name.lower()=="environment.data" and PurePosixPath(m.filename.replace("\\","/")).parent.name.lower()=="pack"]
+                    if len(candidates)!=1 or not safe_member(candidates[0]): raise ValueError("exact environment member unavailable")
+                    m=candidates[0]
+                    with a.open(m) as f, staged.open("xb") as w:
+                        while block:=f.read(CHUNK):
+                            w.write(block)
+                    if staged.stat().st_size!=m.file_size: raise ValueError("member size mismatch")
+            if not staged.is_file() or staged.stat().st_size!=118506496 or digest(staged)!="305eae71956891d4a3cfb43c25f883dab529aa2e94d8f0eb82f1c272ed91bcbe":
+                raise ValueError("exact environment.data member required")
+            receipt["source_member_verified"]=True
             receipt["stage"]="clear_record_reconciliation"
-            staged=work/"environment.data"
-            with open_archive(original) as a:
-                candidates=[m for m in a.infolist() if not m.is_dir() and PurePosixPath(m.filename.replace("\\","/")).name.lower()=="environment.data" and PurePosixPath(m.filename.replace("\\","/")).parent.name.lower()=="pack"]
-                if len(candidates)!=1 or not safe_member(candidates[0]): raise ValueError("exact environment member unavailable")
-                m=candidates[0]
-                with a.open(m) as f, staged.open("xb") as w:
-                    while block:=f.read(CHUNK):
-                        w.write(block)
-                if staged.stat().st_size!=m.file_size: raise ValueError("member size mismatch")
             bundle=work/"result.zip"
             with zipfile.ZipFile(bundle,"x",compression=zipfile.ZIP_DEFLATED) as z:
                 rows,reason=clear_records(staged,z)
@@ -194,4 +203,6 @@ def run(out):
 if __name__=="__main__":
     p=argparse.ArgumentParser()
     p.add_argument("--out",type=Path,required=True)
-    run(p.parse_args().out)
+    p.add_argument("--member",type=Path,help="Exact previously verified environment.data, not a replacement build")
+    args=p.parse_args()
+    run(args.out,args.member)
