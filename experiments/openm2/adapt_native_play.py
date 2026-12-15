@@ -226,6 +226,10 @@ def play(s):
                                 // Once a drag is recognized, release cannot walk.
                                 let from=if self.touch_orbit { old } else { self.pressed_at.unwrap_or(old) };
                                 self.pressed_at=None;
+                                if !self.touch_orbit {
+                                    let camera=&self.client.game.camera;
+                                    eprintln!("KOS_ANDROID_CAMERA_ORBIT_BEGIN yaw={} pitch={}",camera.yaw,camera.pitch);
+                                }
                                 self.touch_orbit=true;
                                 let (yaw,pitch)=kos_camera_drag(from,t.location,scale);
                                 delta=Some((yaw,pitch,1.0));
@@ -262,6 +266,8 @@ def play(s):
                         self.touch_secondary=None;
                         self.touch_pinch=false;
                         if self.touch_orbit {
+                            let camera=&self.client.game.camera;
+                            eprintln!("KOS_ANDROID_CAMERA_ORBIT_RELEASE yaw={} pitch={}",camera.yaw,camera.pitch);
                             self.touch_orbit=false;
                             self.pressed_at=None;
                             self.cursor=None;
