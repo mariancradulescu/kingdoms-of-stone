@@ -153,6 +153,8 @@ def play(s):
         self.pressed_at = None;
         self.turning = false;
         self.client.interface.ui.release();
+        self.client.game.cancel_auto_farm();
+        if let Some(connection) = &self.client.connection { connection.remote.send(Command::Stop); }
         self.client.game.fighter.key_up();
         self.client.game.fighter.button_up();
         self.client.game.steering.release_all();
