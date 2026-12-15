@@ -11,8 +11,62 @@ def patch(path,old,new):
     p.write_text(s.replace(old,new,1))
 
 p="crates/m2-cli/src/play.rs"
-patch(p,"struct Game {",'''#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+patch(p,"struct Game {",'''#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum LootMode { All, Include, Exclude }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+enum HuntPriority { Nearest, Monsters, Metin }
+
+/// Player preferences only. Never persist an active automation session.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+struct AutoPreferences {
+    format: u32,
+    monsters: bool,
+    stones: bool,
+    radius: u32,
+    mode: LootMode,
+    filters: Vec<String>,
+    priority: HuntPriority,
+    return_center: bool,
+}
+impl Default for AutoPreferences {
+    fn default() -> Self {
+        Self { format: 1, monsters: true, stones: true, radius: 30,
+            mode: LootMode::All, filters: Vec::new(), priority: HuntPriority::Nearest,
+            return_center: true }
+    }
+}
+impl AutoPreferences {
+    fn parse(text: &str) -> Option<Self> {
+        let mut p: Self = toml::from_str(text).ok()?;
+        if p.format != 1 { return None; }
+        p.radius = p.radius.clamp(5,60);
+        p.filters = p.filters.iter().map(|s| s.trim().to_lowercase())
+            .filter(|s| !s.is_empty()).take(64).map(|s| s.chars().take(100).collect()).collect();
+        Some(p)
+    }
+    fn path(settings: &Path) -> PathBuf { settings.with_extension("auto-farm.toml") }
+    fn load(settings: &Path) -> Self {
+        use std::io::Read as _;
+        let mut text = String::new();
+        if let Ok(file) = std::fs::File::open(Self::path(settings))
+            && file.take(16_385).read_to_string(&mut text).is_ok()
+            && text.len() <= 16_384
+            && let Some(p) = Self::parse(&text) { return p; }
+        Self::default()
+    }
+    fn write(&self, settings: &Path) -> Result<()> {
+        let path = Self::path(settings);
+        if let Some(folder) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            std::fs::create_dir_all(folder)?;
+        }
+        let part = path.with_extension("toml.part");
+        std::fs::write(&part, toml::to_string(self)?)?;
+        std::fs::rename(part,path)?;
+        Ok(())
+    }
+}
 
 #[derive(Debug)]
 struct AutoFarm {
@@ -23,6 +77,9 @@ struct AutoFarm {
     radius: u32,
     mode: LootMode,
     filters: Vec<String>,
+    priority: HuntPriority,
+    return_center: bool,
+    returning: bool,
     origin: Option<Point>,
     attempted: BTreeMap<u32, (u32, Millis)>,
 }
@@ -31,12 +88,34 @@ impl Default for AutoFarm {
     fn default() -> Self {
         Self { hunt: false, loot: false, monsters: true, stones: true,
             radius: 30, mode: LootMode::All, filters: Vec::new(),
+            priority: HuntPriority::Nearest, return_center: true, returning: false,
             origin: None, attempted: BTreeMap::new() }
     }
 }
 
 impl AutoFarm {
     fn active(&self) -> bool { self.hunt || self.loot }
+    fn from_preferences(p: AutoPreferences) -> Self {
+        Self { monsters: p.monsters, stones: p.stones, radius: p.radius, mode: p.mode,
+            filters: p.filters, priority: p.priority, return_center: p.return_center,
+            ..Self::default() }
+    }
+    fn preferences(&self) -> AutoPreferences {
+        AutoPreferences { monsters: self.monsters, stones: self.stones, radius: self.radius,
+            mode: self.mode, filters: self.filters.clone(), priority: self.priority,
+            return_center: self.return_center, ..AutoPreferences::default() }
+    }
+    fn priority_rank(&self, e: &Entity) -> u8 {
+        match self.priority {
+            HuntPriority::Monsters if e.kind != EntityKind::Monster => 1,
+            HuntPriority::Metin if e.kind != EntityKind::MetinStone => 1,
+            _ => 0,
+        }
+    }
+    fn return_point(&self, here: Point, moving: bool) -> Option<Point> {
+        self.origin.filter(|origin| self.return_center && !moving && !self.returning
+            && self.inside(here) && here.distance(*origin) > 200.0)
+    }
     fn inside(&self, point: Point) -> bool {
         self.origin.is_some_and(|origin| origin.distance(point) <= f64::from(self.radius) * 100.0)
     }
@@ -61,8 +140,8 @@ impl AutoFarm {
     }
     fn nearest_foe(&self, world: &World, here: Point, now: Millis) -> Option<u32> {
         world.entities.values().filter(|e| self.foe_ok(e, now))
-            .map(|e| (here.distance(e.track.point(now)), e.vid))
-            .min_by(|a,b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1))).map(|(_,vid)|vid)
+            .map(|e| (self.priority_rank(e),here.distance(e.track.point(now)), e.vid))
+            .min_by(|a,b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2))).map(|(_,_,vid)|vid)
     }
     fn nearest_loot(&self, world: &World, here: Point, now: Millis, items: Option<&Items>) -> Option<u32> {
         world.ground.iter().filter(|(vid,item)| {
@@ -76,7 +155,7 @@ impl AutoFarm {
 
 struct Game {''')
 patch(p,"    fight_script: bool,","    fight_script: bool,\n    auto_farm: AutoFarm,")
-patch(p,"            fight_script: args.fight,","            fight_script: args.fight,\n            auto_farm: AutoFarm::default(),")
+patch(p,"            fight_script: args.fight,","            fight_script: args.fight,\n            auto_farm: AutoFarm::from_preferences(args.settings.as_deref().map(AutoPreferences::load).unwrap_or_default()),")
 patch(p,"        self.fighter = Fighter::default();","        self.cancel_auto_farm();\n        self.fighter = Fighter::default();")
 patch(p,"    /// A frame of picking up:",'''    /// Stop user automation; keep filter preferences for explicit reactivation.
     fn cancel_auto_farm(&mut self) {
@@ -88,6 +167,7 @@ patch(p,"    /// A frame of picking up:",'''    /// Stop user automation; keep f
         self.auto_farm.hunt = false;
         self.auto_farm.loot = false;
         self.auto_farm.origin = None;
+        self.auto_farm.returning = false;
         self.auto_farm.attempted.clear();
     }
 
@@ -103,6 +183,12 @@ patch(p,"    /// A frame of picking up:",'''    /// Stop user automation; keep f
             "mode" => self.auto_farm.mode = match self.auto_farm.mode {
                 LootMode::All => LootMode::Include, LootMode::Include => LootMode::Exclude,
                 LootMode::Exclude => LootMode::All },
+            "priority" => self.auto_farm.priority = match self.auto_farm.priority {
+                HuntPriority::Nearest => HuntPriority::Monsters,
+                HuntPriority::Monsters => HuntPriority::Metin,
+                HuntPriority::Metin => HuntPriority::Nearest },
+            "return" => { self.auto_farm.return_center = !self.auto_farm.return_center;
+                self.auto_farm.returning = false; }
             "filter" => self.auto_farm.set_filters(value),
             "stop" => { self.cancel_auto_farm(); return; }
             _ => return,
@@ -110,6 +196,7 @@ patch(p,"    /// A frame of picking up:",'''    /// Stop user automation; keep f
         if !self.auto_farm.active() {
             if was_active { self.fighter.stop(); self.gatherer.stop(); }
             self.auto_farm.origin = None;
+            self.auto_farm.returning = false;
         } else if !was_active {
             if let Some(me) = world.my_entity().filter(|me| !me.dead) {
                 self.auto_farm.origin = Some(me.track.point(now));
@@ -159,9 +246,19 @@ patch(p,"    /// A frame of picking up:",'''    /// Stop user automation; keep f
         }
         // Collect eligible nearby loot before selecting another foe.
         if self.auto_farm.loot && let Some(vid) = self.auto_farm.nearest_loot(world,here,now,self.items.as_ref()) {
+            if self.auto_farm.returning { remote.send(Command::Stop); self.auto_farm.returning=false; }
             self.gatherer.go_for(vid);
         } else if self.auto_farm.hunt && let Some(vid) = self.auto_farm.nearest_foe(world,here,now) {
+            if self.auto_farm.returning { remote.send(Command::Stop); self.auto_farm.returning=false; }
             self.fighter.press_on(vid);
+        } else if let Some(origin) = self.auto_farm.return_point(here,me.track.is_moving(now)) {
+            let path = walls::path(self.walls(),here,origin);
+            // Do not repeatedly request an unreachable route. Only reuse
+            // the normal pathfinder, and reject routes leaving the zone.
+            self.auto_farm.returning = true;
+            if !path.is_empty() && path.iter().all(|p| self.auto_farm.inside(*p)) {
+                remote.send(Command::MoveTo { path });
+            }
         }
     }
 
@@ -178,8 +275,14 @@ patch(p,"        if stage == Some(Stage::InGame) && self.game.left_map(&world, n
 patch(p,"                Action::Settings(settings) => self.change_settings(settings),",'''                Action::Settings(settings) => self.change_settings(settings),
                 Action::AutoFarm(id, value) => {
                     let before = self.game.auto_farm.active();
+                    let preferences = self.game.auto_farm.preferences();
                     self.game.configure_auto(&id,&value,&world,now);
-                    if before && (matches!(id.as_str(), "hunt" | "loot" | "stop") || !self.game.auto_farm.active())
+                    let after = self.game.auto_farm.preferences();
+                    if preferences != after && let Some(path) = &self.args.settings
+                        && let Err(error) = after.write(path) {
+                        self.interface.notice(&format!("Auto preferences not saved: {error:#}"));
+                    }
+                    if before && (matches!(id.as_str(), "hunt" | "loot" | "stop" | "return") || !self.game.auto_farm.active())
                         && let Some(connection) = &self.connection {
                         connection.remote.send(Command::Stop);
                     }
@@ -193,6 +296,9 @@ patch(p,"        let screen = self.interface.screen();\n        let music",'''  
         ui.set_text("auto.radius", &format!("{} m", auto.radius));
         ui.set_text("auto.mode", match auto.mode { LootMode::All => "All loot",
             LootMode::Include => "Include only", LootMode::Exclude => "Exclude list" });
+        ui.set_text("auto.priority", match auto.priority { HuntPriority::Nearest => "Nearest first",
+            HuntPriority::Monsters => "Monsters first", HuntPriority::Metin => "Metin first" });
+        ui.set_text("auto.return", if auto.return_center { "Return ON" } else { "Return OFF" });
         ui.set_text("auto.open", if auto.active() { "Auto ON" } else { "Auto" });
         let screen = self.interface.screen();
         let music''')
@@ -236,6 +342,25 @@ patch(p,"    #[test]\n    fn a_skill_aims_at_a_foe_a_friend_or_us_within_reach()
         auto.mode=LootMode::Include;
         auto.set_filters("");
         assert_eq!(auto.nearest_loot(&world,here,now,None),None);
+        // A farther Metin can be chosen ahead of a nearer monster, but
+        // players and targets outside the selected radius remain excluded.
+        world.entities.get_mut(&2).unwrap().dead = false;
+        world.entities.get_mut(&4).unwrap().track = m2_core::Track::still(Point::new(200,0),now);
+        auto.monsters = true;
+        auto.priority = HuntPriority::Nearest;
+        assert_eq!(auto.nearest_foe(&world,here,now),Some(4));
+        auto.priority = HuntPriority::Metin;
+        assert_eq!(auto.nearest_foe(&world,here,now),Some(2));
+        auto.priority = HuntPriority::Monsters;
+        assert_eq!(auto.nearest_foe(&world,here,now),Some(4));
+        assert_eq!(auto.return_point(Point::new(300,0),false),Some(here));
+        assert_eq!(auto.return_point(Point::new(300,0),true),None);
+        auto.returning = true;
+        assert_eq!(auto.return_point(Point::new(300,0),false),None);
+        auto.returning = false;
+        assert_eq!(auto.return_point(Point::new(600,0),false),None);
+        auto.return_center = false;
+        assert_eq!(auto.return_point(Point::new(300,0),false),None);
         println!("KOS_NATIVE_AUTO_FARM_POLICY_PASS");
     }
 
@@ -251,7 +376,7 @@ patch(p,"    windows: [",'''    windows: [
             children: [(id: "auto.open", size: (104,30), kind: Button(skin: "large_button", text: "Auto"))],
         ),
         (
-            id: "auto.panel", anchor: Center, pos: (0, -20), size: (320, 244),
+            id: "auto.panel", anchor: Center, pos: (0, -20), size: (320, 280),
             hidden: true, kind: Panel(skin: "board"),
             children: [
                 (pos: (10,8), size: (300,22), kind: Text(text: "Auto Hunt / Auto Loot", align: Center)),
@@ -268,8 +393,10 @@ patch(p,"    windows: [",'''    windows: [
                     (id: "auto.filter", pos: (4,2), size: (Fill(4),18), kind: Edit(max_chars: 100)),
                 ]),
                 (id: "auto.apply", pos: (230,194), size: (74,22), kind: Button(skin: "large_button", text: "Apply")),
-                (id: "auto.stop", pos: (16,218), size: (138,24), kind: Button(skin: "large_button", text: "Stop")),
-                (id: "auto.close", pos: (166,218), size: (138,24), kind: Button(skin: "large_button", text: "Close")),
+                (id: "auto.priority", pos: (16,218), size: (138,28), kind: Button(skin: "large_button", text: "Nearest first")),
+                (id: "auto.return", pos: (166,218), size: (138,28), kind: Button(skin: "large_button", text: "Return ON")),
+                (id: "auto.stop", pos: (16,250), size: (138,26), kind: Button(skin: "large_button", text: "Stop")),
+                (id: "auto.close", pos: (166,250), size: (138,26), kind: Button(skin: "large_button", text: "Close")),
             ],
         ),''')
 p="crates/m2-cli/src/screens.rs"
@@ -325,6 +452,10 @@ patch("crates/m2-cli/src/screens.rs", "    #[test]\n    fn the_character_window_
         interface.ui.set_text("auto.filter","50, potion");
         assert!(matches!(click(&mut interface,"auto.apply").as_slice(),
             [Action::AutoFarm(id,value)] if id == "filter" && value == "50, potion"));
+        assert!(matches!(click(&mut interface,"auto.priority").as_slice(),
+            [Action::AutoFarm(id,_)] if id == "priority"));
+        assert!(matches!(click(&mut interface,"auto.return").as_slice(),
+            [Action::AutoFarm(id,_)] if id == "return"));
         assert!(matches!(click(&mut interface,"auto.stop").as_slice(),
             [Action::AutoFarm(id,_)] if id == "stop"));
         assert!(click(&mut interface,"auto.close").is_empty());
@@ -336,3 +467,29 @@ patch("crates/m2-cli/src/screens.rs", "    #[test]\n    fn the_character_window_
 
     #[test]
     fn the_character_window_opens_by_key_and_from_the_taskbar()''')
+
+p="crates/m2-cli/src/play.rs"
+patch(p,"        let settings = player_settings(args);",'''        interface.ui.set_text("auto.filter", &game.auto_farm.filters.join(", "));
+        let settings = player_settings(args);''')
+patch(p,"    #[test]\n    fn kos_auto_farm_bounds_filters_and_ownership()",'''    #[test]
+    fn kos_auto_farm_preferences_roundtrip() {
+        let folder = std::env::temp_dir().join(format!("kos-auto-profile-{}",std::process::id()));
+        let path = folder.join("settings.toml");
+        let p = AutoPreferences { radius: 45, monsters: false, mode: LootMode::Exclude,
+            filters: vec!["yang".into(),"123".into()], priority: HuntPriority::Metin,
+            return_center: false, ..AutoPreferences::default() };
+        p.write(&path).unwrap();
+        assert_eq!(AutoPreferences::load(&path),p);
+        let auto=AutoFarm::from_preferences(AutoPreferences::load(&path));
+        assert!(!auto.active() && auto.origin.is_none());
+        assert_eq!(auto.preferences(),p);
+        assert!(AutoPreferences::parse("format = 2").is_none());
+        assert_eq!(AutoPreferences::parse("format = 1\\nradius = 999").unwrap().radius,60);
+        std::fs::write(AutoPreferences::path(&path),"invalid [").unwrap();
+        assert_eq!(AutoPreferences::load(&path),AutoPreferences::default());
+        let _=std::fs::remove_dir_all(folder);
+        println!("KOS_NATIVE_AUTO_FARM_PREFERENCES_PASS");
+    }
+
+    #[test]
+    fn kos_auto_farm_bounds_filters_and_ownership()''')
