@@ -51,6 +51,7 @@ def prepare(root, project, dest):
         ("experiments/openm2/adapt_cosmetic_commerce.py", []),
         ("experiments/openm2/adapt_gamma_surface.py", []),
         ("experiments/openm2/adapt_modern_terrain_quality.py", []),
+        ("experiments/openm2/adapt_mobile_camera.py", []),
         ("experiments/openm2/adapt_modern_water.py", []),
         ("experiments/openm2/adapt_high_linear_lighting.py", []),
         ("experiments/openm2/adapt_dynamic_model_shadows.py", []),

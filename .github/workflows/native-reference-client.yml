@@ -2,7 +2,7 @@ name: Existing full play client NativeActivity
 on:
   pull_request:
     branches: [main]
-    paths: ['.github/workflows/native-reference-client.yml','experiments/openm2/adapt_native_play.py','experiments/openm2/adapt_inventory_quantity_ui.py','experiments/openm2/adapt_auto_farm.py','experiments/openm2/adapt_gamma_surface.py','experiments/openm2/adapt_modern_terrain_quality.py','experiments/openm2/adapt_modern_water.py','experiments/openm2/adapt_high_linear_lighting.py','experiments/openm2/adapt_dynamic_model_shadows.py','experiments/openm2/adapt_dynamic_model_receivers.py','experiments/openm2/adapt_lycan_assets.py','experiments/openm2/adapt_level_growth.py','experiments/openm2/adapt_server_content.py','experiments/openm2/adapt_regen_flags.py','experiments/openm2/prepare_common_source.py','experiments/openm2/export_native_runtime_assets.py','experiments/openm2/native_graphical_session.py','experiments/openm2/android_gameplay.py','experiments/openm2/export_fixture.py','tools/install_reference_content.py','tools/render_reference_map.py','tools/stage_reference_zip.py','experiments/textures/**','experiments/renderer_portability/**','research/v16/native-reference-client.md']
+    paths: ['.github/workflows/native-reference-client.yml','experiments/openm2/adapt_native_play.py','experiments/openm2/adapt_mobile_camera.py','experiments/openm2/adapt_inventory_quantity_ui.py','experiments/openm2/adapt_auto_farm.py','experiments/openm2/adapt_gamma_surface.py','experiments/openm2/adapt_modern_terrain_quality.py','experiments/openm2/adapt_modern_water.py','experiments/openm2/adapt_high_linear_lighting.py','experiments/openm2/adapt_dynamic_model_shadows.py','experiments/openm2/adapt_dynamic_model_receivers.py','experiments/openm2/adapt_lycan_assets.py','experiments/openm2/adapt_level_growth.py','experiments/openm2/adapt_server_content.py','experiments/openm2/adapt_regen_flags.py','experiments/openm2/prepare_common_source.py','experiments/openm2/export_native_runtime_assets.py','experiments/openm2/native_graphical_session.py','experiments/openm2/android_gameplay.py','experiments/openm2/export_fixture.py','tools/install_reference_content.py','tools/render_reference_map.py','tools/stage_reference_zip.py','experiments/textures/**','experiments/renderer_portability/**','research/v16/native-reference-client.md']
   workflow_dispatch:
 permissions:
   contents: read
@@ -35,7 +35,8 @@ jobs:
           rustup toolchain install 1.99.1 --profile minimal
           cargo +1.99.1 test --locked -p m2-render gamma_surface_respects_downlevel_capabilities -- --nocapture | tee "$dest/surface-tests.log"
           grep -F KOS_GAMMA_SURFACE_CAPABILITY_PASS "$dest/surface-tests.log"
-          cargo +1.99.1 test --locked -p m2-render --test terrain kos_ -- --nocapture 2>&1 | tee "$dest/terrain-quality-tests.log"
+          # Serialize headless GPU contexts after native SIGSEGVs in runs 49495399066 and 49497530338. Keep every test and marker; no retry-to-green.
+          cargo +1.99.1 test --locked -p m2-render --test terrain kos_ -- --nocapture --test-threads=1 2>&1 | tee "$dest/terrain-quality-tests.log"
           grep -F KOS_TERRAIN_QUALITY_BUDGET_PASS "$dest/terrain-quality-tests.log"
           grep -F 'KOS_HIGH_RES_TERRAIN_GPU_PASS side=1024' "$dest/terrain-quality-tests.log"
           grep -F KOS_MODERN_WATER_GPU_ANIMATION_PASS "$dest/terrain-quality-tests.log"
@@ -43,7 +44,7 @@ jobs:
           grep -F KOS_HIGH_TERRAIN_LINEAR_MIPS_PASS "$dest/terrain-quality-tests.log"
           grep -F KOS_DYNAMIC_MODEL_SHADOW_GPU_PASS "$dest/terrain-quality-tests.log"
           grep -F KOS_DYNAMIC_MODEL_RECEIVER_GPU_PASS "$dest/terrain-quality-tests.log"
-          cargo +1.99.1 test --locked -p m2-render --test gpu -- --nocapture 2>&1 | tee "$dest/model-gpu-regression.log"
+          cargo +1.99.1 test --locked -p m2-render --test gpu -- --nocapture --test-threads=1 2>&1 | tee "$dest/model-gpu-regression.log"
 
           test "$(git rev-parse HEAD:crates/m2-cli/tests/play.rs)" = a4318578dd5f9d3f5f25c58de80e3e128c3223b0
           test "$(git rev-parse HEAD:crates/m2-cli/tests/own_server.rs)" = a4518425fb3b014fedabcd2a803630ce1e6a893e
@@ -64,6 +65,8 @@ jobs:
           grep -F KOS_NATIVE_AUTO_FARM_POLICY_PASS "$dest/auto-farm-tests.log"
           grep -F KOS_NATIVE_AUTO_FARM_UI_PASS "$dest/auto-farm-tests.log"
           grep -F KOS_NATIVE_AUTO_FARM_PREFERENCES_PASS "$dest/auto-farm-tests.log"
+          cargo +1.99.1 test --locked -p m2-cli --bin openm2 kos_native_mobile_camera_math -- --nocapture 2>&1 | tee "$dest/mobile-camera-tests.log"
+          grep -F KOS_NATIVE_MOBILE_CAMERA_MATH_PASS "$dest/mobile-camera-tests.log"
           grep -F KOS_NATIVE_QUANTITY_UI_PASS "$dest/quantity-ui-tests.log"
           cargo +1.99.1 test --locked -p m2-cli --test bot_transcript 2>&1 | tee "$dest/wire-tests.log"
           cargo +1.99.1 test --locked -p m2-cli --test own_server -- --skip play_draws_an_import_of_the_players_client 2>&1 | tee -a "$dest/wire-tests.log"
