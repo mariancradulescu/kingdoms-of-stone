@@ -67,7 +67,7 @@ jobs:
           sed -i '/^disk\.dataPartition\.size[[:space:]]*=/d' "$config"
           printf '\ndisk.dataPartition.size=16G\n' >> "$config"
           df -h "$RUNNER_TEMP"
-          nohup emulator -avd goodtimes_original -no-window -no-audio -no-snapshot -no-boot-anim -gpu swangle > "$RUNNER_TEMP/goodtimes/emulator.log" 2>&1 &
+          nohup emulator -avd goodtimes_original -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader > "$RUNNER_TEMP/goodtimes/emulator.log" 2>&1 &
           for i in $(seq 1 100); do
             if adb devices | grep -Eq '^emulator-[0-9]+[[:space:]]+device$' && [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; then break; fi
             sleep 2
@@ -90,7 +90,9 @@ jobs:
           try:
               r["emulator_abis"]=adb("shell","getprop","ro.product.cpu.abilist").stdout.strip()
               r["offline_mode_requested"]=False
-              r["startup_profile"]="clean_online_first_launch"
+              r["startup_profile"]="clean_online_first_launch_swiftshader"
+              r["gpu_mode_requested"]="swiftshader"
+              r["guest_gles_version"]=adb("shell","getprop","ro.opengles.version").stdout.strip()
               def network_state():
                   output=adb("shell","dumpsys","connectivity").stdout
                   active=re.search(r"Active default network:\s*(\d+)",output)
@@ -215,6 +217,10 @@ jobs:
                       except ET.ParseError: pass
                       joined=" ".join(words)
                       category={k:any(w in joined for w in variants) for k,variants in {
+                          "sdl_error":["sdl error"],
+                          "graphics_error":["egl_bad","egl error","opengl es","could not create gl","could not create window","failed to create context","vulkan error"],
+                          "audio_error":["audio device","audio driver","audiotrack","opensl"],
+                          "resource_error":["no such file","file not found","could not open","failed to load"],
                           "network_error":["connection","network","internet","conexiune","rețea"],
                           "update":["update","patch","download","actualizare","descarc"],
                           "login":["login","sign in","autentific","conectare"],
@@ -257,12 +263,34 @@ jobs:
                           r["online_stop_reason"]="publisher_storage_refusal";break
                       if any(not c.endswith("PatchActivity") for c in state["resumed_components"]):
                           r["online_stop_reason"]="other_activity_observed";break
+                  # Observe the actual resumed game Activity rather than stopping at its first frame.
+                  # Do not interact with game or account controls.
+                  if r.get("online_stop_reason")=="other_activity_observed":
+                      r["post_transition_observations"]=[]
+                      for _ in range(6):
+                          time.sleep(5)
+                          state=ui_state()
+                          state["guest_data_free_bytes"]=data_free()
+                          state["android_network"]=network_state()
+                          r["post_transition_observations"].append(state)
+                          if state["visible_categories"]["sdl_error"] and len(r["post_transition_observations"])>=2:
+                              break
                   # Diagnose process failure separately from the UI state.
                   # Only counts, no unrestricted logcat output.
                   logs=adb("logcat","-d","-s","AndroidRuntime:E","libc:F").stdout
                   r["runtime_error_counts"]={"fatal_exception":logs.count("FATAL EXCEPTION"),
                       "fatal_signal":logs.count("Fatal signal"),
                       "native_link_error":logs.count("UnsatisfiedLinkError")}
+                  # Keep only diagnostic category counts from standard runtime logs, never raw lines.
+                  diagnostic=adb("logcat","-d","-s","SDL:V","SDLActivity:V","libEGL:W","EGL_emulation:W","OpenGLRenderer:W","AudioTrack:W","AndroidRuntime:E","libc:F").stdout.lower()
+                  r["runtime_diagnostic_counts"]={key:sum(1 for line in diagnostic.splitlines() if any(token in line for token in terms)) for key,terms in {
+                      "egl_context_failure":("egl_bad","failed to create context","eglcreatecontext failed","eglmakecurrent failed"),
+                      "window_failure":("could not create window","failed to create window","native window"),
+                      "graphics_api_failure":("unsupported opengl","failed to initialize egl","vulkan error","failed to initialize vulkan"),
+                      "audio_failure":("audio device","audio driver","audiotrack","opensl"),
+                      "resource_failure":("no such file","file not found","could not open","failed to load"),
+                      "sdl_error":("sdl error",)
+                  }.items()}
                   r["online_observations"]=observations
                   r.setdefault("online_stop_reason","observation_budget")
                   adb("shell","am","force-stop",r["package"])
