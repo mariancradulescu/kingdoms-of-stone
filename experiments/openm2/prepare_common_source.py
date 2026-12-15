@@ -29,6 +29,7 @@ def prepare(root, project, dest):
             raise ValueError(f"source provenance mismatch: {path}")
     adapters = [
         ("experiments/textures/adapt_native_textures.py", ["experiments/textures"]),
+        ("experiments/openm2/adapt_gr2_format7.py", []),
         ("experiments/openm2/adapt_lycan_assets.py", []),
         ("experiments/openm2/adapt_level_growth.py", []),
         ("experiments/openm2/adapt_level_conditioned_drops.py", []),
