@@ -206,7 +206,26 @@ jobs:
                       raw=adb("shell","cat","/proc/net/dev").stdout
                       return sum(int(line.split(":")[1].split()[0]) for line in raw.splitlines()
                           if ":" in line and line.split(":")[0].strip()!="lo")
+                  # The prior run 49520942788 proved the official Retry
+                  # control is displayed after offline startup and persists
+                  # online. Use that ordinary control once, only after the
+                  # app-owned exact network failure dialog is observed.
+                  def retry_visible_update():
+                      nodes=[n for n in ui_nodes() if n.get("package")==r["package"]]
+                      labels={n.get("text","") for n in nodes}
+                      expected={"The update failed:","The update server could not be reached. Check your internet connection and try again."}
+                      if not expected<=labels: return {"matched":False,"tap_sent":False}
+                      buttons=[n for n in nodes if n.get("text")=="Retry" and n.get("clickable")=="true" and n.get("enabled")=="true"]
+                      if len(buttons)!=1: return {"matched":True,"tap_sent":False}
+                      m=re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]",buttons[0].get("bounds",""))
+                      if not m: return {"matched":True,"tap_sent":False}
+                      x1,y1,x2,y2=map(int,m.groups())
+                      if not (x2>x1 and y2>y1): return {"matched":True,"tap_sent":False}
+                      tap=adb("shell","input","tap",str((x1+x2)//2),str((y1+y2)//2))
+                      return {"matched":True,"tap_sent":tap.returncode==0}
                   begin=received()
+                  time.sleep(8)
+                  r["online_retry"]=retry_visible_update()
                   observations=[]
                   for _ in range(18):
                       time.sleep(12)
