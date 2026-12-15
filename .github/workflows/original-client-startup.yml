@@ -1,0 +1,103 @@
+name: Original client normal Windows startup observation
+on:
+  pull_request:
+    branches: [main]
+    paths: ['tools/stage_original_client_startup.py','.github/workflows/original-client-startup.yml']
+permissions:
+  contents: read
+jobs:
+  startup:
+    runs-on: windows-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Recover the exact previously verified portable client
+        shell: pwsh
+        run: |
+          python -m pip install rarfile==4.5 gdown==5.2.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m tools.stage_original_client_startup "$env:RUNNER_TEMP/kos-original"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Observe normal launcher startup in a disposable Windows runner
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'kos-original'
+          $stage = Join-Path $root 'client/HARDCORE'
+          $launcher = Join-Path $stage 'Patcher - Start.exe'
+          $report = [ordered]@{
+            source = 'HARDCORE'; normal_launcher = $true
+            launch_requested = $false; launcher_observed = $false
+            launcher_window_observed = $false; game_process_observed = $false
+            login_attempted = $false; inner_packs_decoded = 0
+            status = 'preflight'
+          }
+          $user = 'KOSStartProbe'
+          $group = 'KOSOriginalClientProbe'
+          $password = ConvertTo-SecureString (([guid]::NewGuid().ToString('N'))+'aA1!') -AsPlainText -Force
+          $created = $false
+          $p = $null
+          try {
+            # No account, payment, update or protected-content access.
+            # Normal publisher launcher under a temporary standard Windows user.
+            $report.launcher_signature = (Get-AuthenticodeSignature -FilePath $launcher).Status.ToString()
+            $report.game_signature = (Get-AuthenticodeSignature -FilePath (Join-Path $stage 'app/hardcoreapp.exe')).Status.ToString()
+            New-LocalUser -Name $user -Password $password -Description 'Disposable game startup probe' | Out-Null
+            $created = $true
+            $sid = (Get-LocalUser -Name $user).SID.Value
+            $users = (Get-LocalGroup -SID 'S-1-5-32-545').Name
+            Add-LocalGroupMember -Group $users -Member $user -ErrorAction SilentlyContinue
+            & icacls $root /grant "*$($sid):(RX)" | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'root access grant failed' }
+            & icacls (Join-Path $root 'client') /grant "*$($sid):(OI)(CI)M" /T /Q | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'client access grant failed' }
+            # Keep the original snapshot offline and do not request an update.
+            Get-ChildItem -LiteralPath $stage -Recurse -File -Filter '*.exe' | ForEach-Object {
+              New-NetFirewallRule -DisplayName ('KOS test '+[guid]::NewGuid()) -Group $group -Direction Outbound -Program $_.FullName -Action Block | Out-Null
+            }
+            $cred = [pscredential]::new("$env:COMPUTERNAME\$user",$password)
+            $report.launch_requested = $true
+            $p = Start-Process -FilePath $launcher -WorkingDirectory $stage -Credential $cred -LoadUserProfile -UseNewEnvironment -PassThru
+            for ($i=0; $i -lt 20; $i++) {
+              Start-Sleep -Seconds 1
+              $p.Refresh()
+              if (-not $p.HasExited) {
+                $report.launcher_observed = $true
+                if ($p.MainWindowHandle -ne 0) { $report.launcher_window_observed = $true }
+              }
+              $game = @(Get-CimInstance Win32_Process -Filter "Name='hardcoreapp.exe'" -ErrorAction SilentlyContinue |
+                Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($stage,[StringComparison]::OrdinalIgnoreCase) })
+              if ($game.Count -gt 0) { $report.game_process_observed = $true }
+              if ($p.HasExited -and $report.game_process_observed) { break }
+            }
+            if ($p.HasExited) { $report.launcher_exit_code = $p.ExitCode }
+            if ($report.game_process_observed) { $report.status = 'game_process_observed' }
+            elseif ($report.launcher_window_observed) { $report.status = 'launcher_window_only' }
+            elseif ($report.launcher_observed) { $report.status = 'launcher_process_only' }
+            else { $report.status = 'launcher_exited_without_observed_window' }
+          } catch {
+            $report.status = 'startup_probe_failed'
+            $report.error_type = $_.Exception.GetType().Name
+            $report.error_hresult = $_.Exception.HResult
+            throw
+          } finally {
+            if ($p -and -not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+            Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+              Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($stage,[StringComparison]::OrdinalIgnoreCase) } |
+              ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+            Get-NetFirewallRule -Group $group -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
+            if ($created) { Remove-LocalUser -Name $user -ErrorAction SilentlyContinue }
+            $report | ConvertTo-Json -Depth 4 | Set-Content -Encoding utf8 (Join-Path $root 'startup.json')
+            $report | ConvertTo-Json -Depth 4
+          }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: original-client-startup-receipt
+          path: |
+            ${{ runner.temp }}/kos-original/stage.json
+            ${{ runner.temp }}/kos-original/startup.json
+          retention-days: 7
+          if-no-files-found: warn
