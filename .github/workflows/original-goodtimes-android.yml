@@ -23,7 +23,7 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.1/apksigner" verify --print-certs "$RUNNER_TEMP/goodtimes/original.apk" > "$RUNNER_TEMP/goodtimes/signature.txt"
           "$ANDROID_HOME/build-tools/35.0.1/aapt" dump badging "$RUNNER_TEMP/goodtimes/original.apk" > "$RUNNER_TEMP/goodtimes/badging.txt"
           python3 - <<'PY'
-          import hashlib,json,os,re,zipfile
+          import hashlib,json,os,re,zipfile,subprocess,tempfile
           from pathlib import Path
           root=Path(os.environ["RUNNER_TEMP"])
           apk=root/"goodtimes/original.apk"
@@ -35,6 +35,16 @@ jobs:
           assert re.fullmatch(r"[a-zA-Z0-9_.$]+",activity[1])
           with zipfile.ZipFile(apk) as z:
               abis=sorted({n.split("/")[1] for n in z.namelist() if re.fullmatch(r"lib/[^/]+/[^/]+\.so",n)})
+              native_inventory=[]
+              for n in sorted(z.namelist()):
+                  if not re.fullmatch(r"lib/[^/]+/[^/]+\.so",n): continue
+                  with tempfile.NamedTemporaryFile() as tmp:
+                      tmp.write(z.read(n));tmp.flush()
+                      proc=subprocess.run(["readelf","-d",tmp.name],capture_output=True,text=True,check=True)
+                  needed=re.findall(r"\(NEEDED\).*?\[([^\]]+)\]",proc.stdout)
+                  native_inventory.append({"abi":n.split("/")[1],"library":n.split("/")[-1],"needed":needed})
+              native_names={row["library"] for row in native_inventory}
+              nonbundled=sorted({lib for row in native_inventory for lib in row["needed"] if lib not in native_names})
           cert=re.findall(r"certificate SHA-256 digest: ([0-9a-fA-F]+)",(root/"goodtimes/signature.txt").read_text())
           assert cert==["fe2b3ce7d3877269bb8d1785e19ca4ab1d9e61eab7dd39b81424828f3fad5537"], "original signer changed"
           assert package[1]=="com.goodtimes.client" and package[2]=="8" and package[3]=="1.8"
@@ -43,7 +53,7 @@ jobs:
                   "sha256":hashlib.file_digest(apk.open("rb"),"sha256").hexdigest(),
                   "signature_verified":True,"signer_certificate_sha256":cert,
                   "package":package[1],"version_code":package[2],"version_name":package[3],
-                  "activity":activity[1],"native_abis":abis,"installed":False,
+                  "activity":activity[1],"native_abis":abis,"native_inventory":native_inventory,"nonbundled_needed":nonbundled,"installed":False,
                   "launch_requested":False,"process_observed":False,"activity_resumed":False,
                   "login_attempted":False,"inner_packs_decoded":0}
           (root/"receipt/android-startup.json").write_text(json.dumps(report,indent=2))
@@ -90,7 +100,7 @@ jobs:
           try:
               r["emulator_abis"]=adb("shell","getprop","ro.product.cpu.abilist").stdout.strip()
               r["offline_mode_requested"]=False
-              r["startup_profile"]="clean_online_first_launch_swiftshader_audio_normal_relaunch"
+              r["startup_profile"]="clean_online_first_launch_api35_native_dependency_diagnostic"
               r["gpu_mode_requested"]="swiftshader"
               r["guest_gles_version"]=adb("shell","getprop","ro.opengles.version").stdout.strip()
               r["guest_native_bridge"]=adb("shell","getprop","ro.dalvik.vm.native.bridge").stdout.strip()
@@ -235,7 +245,13 @@ jobs:
                       # SDL's ordinary visible error dialog may exceed the patcher label limit.
                       # Preserve only fixed diagnostic tokens, not full user/device text.
                       error_tokens=[token for token in ("dlopen failed","cannot locate symbol","unsatisfiedlinkerror","library not found","wrong elf class","unexpected e_machine","native bridge","version mismatch","no such file","permission denied","java.lang.","egl_bad","could not create window","audio device","an error occurred while trying to start the application","please try again and/or reinstall","posix_spawn_file_actions_addchdir_np") if token in joined] if category["sdl_error"] else []
-                      return {"resumed_components":names,"visible_categories":category,"sdl_dialog_diagnostic_tokens":error_tokens,
+                      # Report library basenames and exception names from the ordinary
+                      # error dialog only; never publish paths, credentials or raw dumps.
+                      lib_pattern=r"\b(lib[A-Za-z0-9_.+-]+\.so(?:\.[0-9]+)*)\b"
+                      error_libs=sorted(set(re.findall(lib_pattern,joined))) if category["sdl_error"] else []
+                      error_types=sorted(set(re.findall(r"\b(?:java\.lang\.)?(?:unsatisfiedlinkerror|classnotfoundexception|noclassdeffounderror|exceptionininitializererror|securityexception)\b",joined))) if category["sdl_error"] else []
+                      missing_libs=sorted(set(re.findall(r"(?:couldn.t find|cannot find|library not found|dlopen failed[^\n]{0,80}?library)[\s:\"']+(lib[A-Za-z0-9_.+-]+\.so(?:\.[0-9]+)*)",joined))) if category["sdl_error"] else []
+                      return {"resumed_components":names,"visible_categories":category,"sdl_dialog_diagnostic_tokens":error_tokens,"sdl_dialog_libraries":error_libs,"sdl_dialog_exception_types":error_types,"sdl_dialog_missing_libraries":missing_libs,
                               "ui_node_count":len(words),
                               "focused_window_class":focus_class,
                               "all_ui_node_count":len(nodes),
@@ -327,6 +343,14 @@ jobs:
                   # Recheck warning and error categories after the actual relaunch, too.
                   final_log=adb("logcat","-d","-v","brief","*:W").stdout.lower()
                   r["post_relaunch_loader_warning_counts"]={token:final_log.count(token) for token in ("dlopen failed","cannot locate symbol","unsatisfiedlinkerror","native bridge failed","wrong elf class","unexpected e_machine","version mismatch")}
+                  # Filter to linker/nativeloader messages naming a bundled library or package.
+                  # Only publish library basenames, not unrestricted logs.
+                  all_logs=adb("logcat","-d","-v","brief","*:V").stdout
+                  lib_pat=r"\b(lib[A-Za-z0-9_.+-]+\.so(?:\.[0-9]+)*)\b"
+                  own_libs={row["library"] for row in r["native_inventory"]}
+                  loader_lines=[line for line in all_logs.splitlines() if any(t in line.lower() for t in ("dlopen failed","cannot locate symbol","couldn't find","not accessible for the namespace","not found","unsatisfiedlinkerror")) and (r["package"] in line or own_libs.intersection(re.findall(lib_pat,line)))]
+                  r["app_loader_warning_library_names"]=sorted({lib for line in loader_lines for lib in re.findall(lib_pat,line)})
+                  r["app_loader_warning_count"]=len(loader_lines)
                   r["online_observations"]=observations
                   r.setdefault("online_stop_reason","observation_budget")
                   adb("shell","am","force-stop",r["package"])
