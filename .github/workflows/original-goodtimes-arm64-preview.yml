@@ -17,16 +17,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/arm64-receipt" "$RUNNER_TEMP/kos-preview-sdk" "$RUNNER_TEMP/kos-preview-avd/kos_arm64.avd"
+          mkdir -p "$RUNNER_TEMP/arm64-receipt" "$RUNNER_TEMP/kos-preview-avd/kos_arm64.avd"
           test "$(uname -m)" = x86_64
-          export OLD_SDK="$ANDROID_HOME"
-          export NEW_SDK="$RUNNER_TEMP/kos-preview-sdk"
+          export NEW_SDK="$ANDROID_HOME"
           export ANDROID_AVD_HOME="$RUNNER_TEMP/kos-preview-avd"
-          cp -R "$OLD_SDK/licenses" "$NEW_SDK/"
+          # Reuse the runner's provisioned stable SDK, including its existing
+          # accepted licenses and emulator. No preview package requested.
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends libgl1 libgl1-mesa-dri libxkbcommon0 libpulse0
-          ln -s "$OLD_SDK/platform-tools" "$NEW_SDK/platform-tools"
-          "$OLD_SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$NEW_SDK" --channel=3 --install "emulator" "system-images;android-35;google_apis;arm64-v8a"
+          "$NEW_SDK/cmdline-tools/latest/bin/sdkmanager" --channel=0 --install "system-images;android-35;google_apis;arm64-v8a"
           test -x "$NEW_SDK/emulator/emulator"
           "$NEW_SDK/emulator/emulator" -version | tee "$RUNNER_TEMP/arm64-receipt/qemu-version.txt"
           test -x "$NEW_SDK/emulator/qemu/linux-x86_64/qemu-system-aarch64"
