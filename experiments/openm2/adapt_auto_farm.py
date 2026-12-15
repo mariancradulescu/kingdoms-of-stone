@@ -80,6 +80,8 @@ struct AutoFarm {
     priority: HuntPriority,
     return_center: bool,
     returning: bool,
+    catalog: Vec<(u32,String)>,
+    catalog_page: usize,
     origin: Option<Point>,
     attempted: BTreeMap<u32, (u32, Millis)>,
 }
@@ -89,6 +91,7 @@ impl Default for AutoFarm {
         Self { hunt: false, loot: false, monsters: true, stones: true,
             radius: 30, mode: LootMode::All, filters: Vec::new(),
             priority: HuntPriority::Nearest, return_center: true, returning: false,
+            catalog: Vec::new(), catalog_page: 0,
             origin: None, attempted: BTreeMap::new() }
     }
 }
@@ -104,6 +107,39 @@ impl AutoFarm {
         AutoPreferences { monsters: self.monsters, stones: self.stones, radius: self.radius,
             mode: self.mode, filters: self.filters.clone(), priority: self.priority,
             return_center: self.return_center, ..AutoPreferences::default() }
+    }
+    fn search_catalog(&mut self, items: Option<&Items>, query: &str) {
+        let q=query.trim().to_lowercase();
+        let matches=|id: u32, name: &str| {
+            q.parse::<u32>().map_or_else(|_|name.to_lowercase().contains(&q),|v| v==id)
+        };
+        self.catalog.clear();
+        self.catalog_page=0;
+        if matches(1,"Yang") { self.catalog.push((1,"Yang".to_owned())); }
+        if let Some(items)=items {
+            self.catalog.extend(items.iter().filter_map(|info| {
+                let id=info.record.vnum;
+                if id==1 { return None; }
+                let name=ground::item_name(Some(items),id);
+                matches(id,&name).then_some((id,name))
+            }));
+        }
+    }
+    fn catalog_rows(&self) -> &[(u32,String)] {
+        let first=(self.catalog_page*4).min(self.catalog.len());
+        &self.catalog[first..(first+4).min(self.catalog.len())]
+    }
+    fn toggle_catalog_row(&mut self, row: usize) {
+        if let Some((id,_))=self.catalog_rows().get(row) {
+            let key=id.to_string();
+            if self.filters.contains(&key) { self.filters.retain(|v|v!=&key); }
+            else if self.filters.len()<64 {
+                // Keep the text representation lossless when edited by hand.
+                let length=self.filters.join(", ").chars().count()+2+key.len();
+                if length<=512 { self.filters.push(key); }
+            }
+            self.attempted.clear();
+        }
     }
     fn priority_rank(&self, e: &Entity) -> u8 {
         match self.priority {
@@ -183,6 +219,16 @@ patch(p,"    /// A frame of picking up:",'''    /// Stop user automation; keep f
             "mode" => self.auto_farm.mode = match self.auto_farm.mode {
                 LootMode::All => LootMode::Include, LootMode::Include => LootMode::Exclude,
                 LootMode::Exclude => LootMode::All },
+            "browse" | "search" => self.auto_farm.search_catalog(self.items.as_ref(),value),
+            "prev" => self.auto_farm.catalog_page=self.auto_farm.catalog_page.saturating_sub(1),
+            "next" => {
+                if (self.auto_farm.catalog_page+1)*4 < self.auto_farm.catalog.len() {
+                    self.auto_farm.catalog_page+=1;
+                }
+            }
+            "row0" | "row1" | "row2" | "row3" => {
+                if let Ok(row)=id[3..].parse() { self.auto_farm.toggle_catalog_row(row); }
+            }
             "priority" => self.auto_farm.priority = match self.auto_farm.priority {
                 HuntPriority::Nearest => HuntPriority::Monsters,
                 HuntPriority::Monsters => HuntPriority::Metin,
@@ -278,6 +324,9 @@ patch(p,"                Action::Settings(settings) => self.change_settings(sett
                     let preferences = self.game.auto_farm.preferences();
                     self.game.configure_auto(&id,&value,&world,now);
                     let after = self.game.auto_farm.preferences();
+                    if id.starts_with("row") {
+                        self.interface.ui.set_text("auto.filter",&after.filters.join(", "));
+                    }
                     if preferences != after && let Some(path) = &self.args.settings
                         && let Err(error) = after.write(path) {
                         self.interface.notice(&format!("Auto preferences not saved: {error:#}"));
@@ -296,6 +345,19 @@ patch(p,"        let screen = self.interface.screen();\n        let music",'''  
         ui.set_text("auto.radius", &format!("{} m", auto.radius));
         ui.set_text("auto.mode", match auto.mode { LootMode::All => "All loot",
             LootMode::Include => "Include only", LootMode::Exclude => "Exclude list" });
+        if ui.is_visible("auto.catalog") {
+            ui.set_text("auto.page",&format!("{} / {}",auto.catalog_page+1,
+                auto.catalog.len().div_ceil(4).max(1)));
+            for row in 0..4 {
+                let key=format!("auto.row{row}");
+                if let Some((id,name))=auto.catalog_rows().get(row) {
+                    let mark=if auto.filters.contains(&id.to_string()) { "[x]" } else { "[ ]" };
+                    let label: String=name.chars().take(26).collect();
+                    ui.set_text(&key,&format!("{mark} {label} ({id})"));
+                    ui.set_visible(&key,true);
+                } else { ui.set_visible(&key,false); }
+            }
+        }
         ui.set_text("auto.priority", match auto.priority { HuntPriority::Nearest => "Nearest first",
             HuntPriority::Monsters => "Monsters first", HuntPriority::Metin => "Metin first" });
         ui.set_text("auto.return", if auto.return_center { "Return ON" } else { "Return OFF" });
@@ -387,10 +449,11 @@ patch(p,"    windows: [",'''    windows: [
                 (id: "auto.minus", pos: (16,108), size: (72,28), kind: Button(skin: "large_button", text: "-")),
                 (id: "auto.radius", pos: (94,112), size: (132,22), kind: Text(text: "30 m", align: Center)),
                 (id: "auto.plus", pos: (232,108), size: (72,28), kind: Button(skin: "large_button", text: "+")),
-                (id: "auto.mode", pos: (16,142), size: (288,28), kind: Button(skin: "xlarge_button", text: "All loot")),
+                (id: "auto.mode", pos: (16,142), size: (138,28), kind: Button(skin: "large_button", text: "All loot")),
+                (id: "auto.browse", pos: (166,142), size: (138,28), kind: Button(skin: "large_button", text: "Item catalog")),
                 (pos: (16,174), size: (288,18), kind: Text(text: "Names or IDs, comma separated")),
                 (pos: (16,194), size: (210,22), kind: Panel(skin: "field"), children: [
-                    (id: "auto.filter", pos: (4,2), size: (Fill(4),18), kind: Edit(max_chars: 100)),
+                    (id: "auto.filter", pos: (4,2), size: (Fill(4),18), kind: Edit(max_chars: 512)),
                 ]),
                 (id: "auto.apply", pos: (230,194), size: (74,22), kind: Button(skin: "large_button", text: "Apply")),
                 (id: "auto.priority", pos: (16,218), size: (138,28), kind: Button(skin: "large_button", text: "Nearest first")),
@@ -398,20 +461,59 @@ patch(p,"    windows: [",'''    windows: [
                 (id: "auto.stop", pos: (16,250), size: (138,26), kind: Button(skin: "large_button", text: "Stop")),
                 (id: "auto.close", pos: (166,250), size: (138,26), kind: Button(skin: "large_button", text: "Close")),
             ],
+        ),
+        (
+            id: "auto.catalog", anchor: Center, pos: (0,-20), size: (320,270),
+            hidden: true, kind: Panel(skin: "board"),
+            children: [
+                (pos: (10,8), size: (300,22), kind: Text(text: "Select exact item IDs", align: Center)),
+                (pos: (16,36), size: (210,24), kind: Panel(skin: "field"), children: [
+                    (id: "auto.search", pos: (4,2), size: (Fill(4),18), kind: Edit(max_chars: 80)),
+                ]),
+                (id: "auto.find", pos: (230,36), size: (74,24), kind: Button(skin: "large_button", text: "Find")),
+                (id: "auto.row0", pos: (16,68), size: (288,30), kind: Button(skin: "xlarge_button", text: "")),
+                (id: "auto.row1", pos: (16,102), size: (288,30), kind: Button(skin: "xlarge_button", text: "")),
+                (id: "auto.row2", pos: (16,136), size: (288,30), kind: Button(skin: "xlarge_button", text: "")),
+                (id: "auto.row3", pos: (16,170), size: (288,30), kind: Button(skin: "xlarge_button", text: "")),
+                (id: "auto.prev", pos: (16,206), size: (72,28), kind: Button(skin: "large_button", text: "<")),
+                (id: "auto.page", pos: (94,210), size: (132,22), kind: Text(text: "1 / 1", align: Center)),
+                (id: "auto.next", pos: (232,206), size: (72,28), kind: Button(skin: "large_button", text: ">")),
+                (id: "auto.done", pos: (90,238), size: (140,26), kind: Button(skin: "large_button", text: "Done")),
+            ],
         ),''')
 p="crates/m2-cli/src/screens.rs"
 patch(p,"                ids::AFFECTS,\n            ],","                ids::AFFECTS,\n                \"auto.openbox\",\n            ],")
-patch(p,"        ids::TARGET,\n        ids::RESTART,","        ids::TARGET,\n        \"auto.panel\",\n        ids::RESTART,")
+patch(p,"        ids::TARGET,\n        ids::RESTART,","        ids::TARGET,\n        \"auto.panel\",\n        \"auto.catalog\",\n        ids::RESTART,")
 patch(p,"    Settings(Settings),\n}","    Settings(Settings),\n    AutoFarm(String, String),\n}")
 patch(p,"                UiEvent::Clicked(id) => {\n                    if self.screen == Screen::Game",'''                UiEvent::Clicked(id) => {
                     if self.screen == Screen::Game && id.starts_with("auto.") {
                         match id.as_str() {
                             "auto.open" => {
+                                self.ui.set_visible("auto.catalog",false);
                                 let show = !self.ui.is_visible("auto.panel");
                                 self.ui.set_visible("auto.panel",show);
                                 if show { self.ui.raise("auto.panel"); }
                             }
                             "auto.close" => { self.ui.blur(); self.ui.set_visible("auto.panel",false); }
+                            "auto.browse" => {
+                                self.ui.blur();
+                                self.ui.set_visible("auto.panel",false);
+                                self.ui.set_visible("auto.catalog",true);
+                                self.ui.raise("auto.catalog");
+                                let value=self.ui.text("auto.search").unwrap_or("").to_owned();
+                                self.actions.push(Action::AutoFarm("browse".to_owned(),value));
+                            }
+                            "auto.done" => {
+                                self.ui.blur();
+                                self.ui.set_visible("auto.catalog",false);
+                                self.ui.set_visible("auto.panel",true);
+                                self.ui.raise("auto.panel");
+                            }
+                            "auto.find" => {
+                                let value=self.ui.text("auto.search").unwrap_or("").to_owned();
+                                self.ui.blur();
+                                self.actions.push(Action::AutoFarm("search".to_owned(),value));
+                            }
                             "auto.filter" => { self.ui.focus("auto.filter"); }
                             "auto.apply" => {
                                 let value = self.ui.text("auto.filter").unwrap_or("").to_owned();
@@ -423,11 +525,21 @@ patch(p,"                UiEvent::Clicked(id) => {\n                    if self.
                     } else if self.screen == Screen::Game''')
 patch(p,"    fn submitted(&mut self, id: &str, text: &str) {\n        match id {",'''    fn submitted(&mut self, id: &str, text: &str) {
         match id {
+            "auto.search" if self.screen == Screen::Game => {
+                self.ui.blur();
+                self.actions.push(Action::AutoFarm("search".to_owned(),text.to_owned()));
+            }
             "auto.filter" if self.screen == Screen::Game => {
                 self.ui.blur();
                 self.actions.push(Action::AutoFarm("filter".to_owned(),text.to_owned()));
             }''')
 patch(p,"            Key::Named(NamedKey::Escape) => {\n                if self.menu.cancel",'''            Key::Named(NamedKey::Escape) => {
+                if self.ui.is_visible("auto.catalog") {
+                    self.ui.set_visible("auto.catalog",false);
+                    self.ui.set_visible("auto.panel",true);
+                    self.ui.raise("auto.panel");
+                    return true;
+                }
                 if self.ui.is_visible("auto.panel") {
                     self.ui.set_visible("auto.panel",false);
                     return true;
@@ -452,6 +564,16 @@ patch("crates/m2-cli/src/screens.rs", "    #[test]\n    fn the_character_window_
         interface.ui.set_text("auto.filter","50, potion");
         assert!(matches!(click(&mut interface,"auto.apply").as_slice(),
             [Action::AutoFarm(id,value)] if id == "filter" && value == "50, potion"));
+        assert!(matches!(click(&mut interface,"auto.browse").as_slice(),
+            [Action::AutoFarm(id,_)] if id == "browse"));
+        assert!(interface.ui.is_visible("auto.catalog"));
+        interface.ui.set_text("auto.search","potion");
+        assert!(matches!(click(&mut interface,"auto.find").as_slice(),
+            [Action::AutoFarm(id,value)] if id == "search" && value=="potion"));
+        assert!(matches!(click(&mut interface,"auto.row0").as_slice(),
+            [Action::AutoFarm(id,_)] if id == "row0"));
+        assert!(click(&mut interface,"auto.done").is_empty());
+        assert!(interface.ui.is_visible("auto.panel"));
         assert!(matches!(click(&mut interface,"auto.priority").as_slice(),
             [Action::AutoFarm(id,_)] if id == "priority"));
         assert!(matches!(click(&mut interface,"auto.return").as_slice(),
@@ -488,6 +610,23 @@ patch(p,"    #[test]\n    fn kos_auto_farm_bounds_filters_and_ownership()",'''  
         std::fs::write(AutoPreferences::path(&path),"invalid [").unwrap();
         assert_eq!(AutoPreferences::load(&path),AutoPreferences::default());
         let _=std::fs::remove_dir_all(folder);
+        let items=Items::new(vec![
+            m2_formats::ItemRecord { vnum: 10, locale_name: RawStr::from("Sword+0"), ..Default::default() },
+            m2_formats::ItemRecord { vnum: 27001, locale_name: RawStr::from("Red Potion"), ..Default::default() },
+            m2_formats::ItemRecord { vnum: 27002, locale_name: RawStr::from("Blue Potion"), ..Default::default() },
+        ],&[]);
+        let mut auto=AutoFarm::default();
+        auto.search_catalog(Some(&items),"potion");
+        assert_eq!(auto.catalog_rows().iter().map(|r|r.0).collect::<Vec<_>>(),vec![27001,27002]);
+        auto.toggle_catalog_row(1);
+        auto.mode=LootMode::Include;
+        assert!(auto.accepts(27002,"Blue Potion") && !auto.accepts(27001,"Red Potion"));
+        auto.toggle_catalog_row(1);
+        assert!(auto.filters.is_empty());
+        auto.search_catalog(Some(&items),"10");
+        assert_eq!(auto.catalog_rows(),&[(10,"Sword+0".to_owned())]);
+        auto.search_catalog(None,"yang");
+        assert_eq!(auto.catalog_rows(),&[(1,"Yang".to_owned())]);
         println!("KOS_NATIVE_AUTO_FARM_PREFERENCES_PASS");
     }
 
