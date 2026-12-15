@@ -65,6 +65,7 @@ jobs:
           grep -F KOS_NATIVE_AUTO_FARM_POLICY_PASS "$dest/auto-farm-tests.log"
           grep -F KOS_NATIVE_AUTO_FARM_UI_PASS "$dest/auto-farm-tests.log"
           grep -F KOS_NATIVE_AUTO_FARM_PREFERENCES_PASS "$dest/auto-farm-tests.log"
+          grep -F KOS_AUTO_FARM_INDEPENDENT_ATTACK_INTENT_PASS "$dest/auto-farm-tests.log"
           cargo +1.99.1 test --locked -p m2-cli --bin openm2 kos_native_mobile_camera_math -- --nocapture 2>&1 | tee "$dest/mobile-camera-tests.log"
           grep -F KOS_NATIVE_MOBILE_CAMERA_MATH_PASS "$dest/mobile-camera-tests.log"
           grep -F KOS_NATIVE_QUANTITY_UI_PASS "$dest/quantity-ui-tests.log"

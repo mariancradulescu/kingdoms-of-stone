@@ -302,7 +302,7 @@ patch(p,"    /// A frame of picking up:",'''    /// Stop user automation; keep f
             self.gatherer.go_for(vid);
         } else if self.auto_farm.hunt && let Some(vid) = self.auto_farm.nearest_foe(world,here,now) {
             if self.auto_farm.returning { remote.send(Command::Stop); self.auto_farm.returning=false; }
-            self.fighter.press_on(vid);
+            self.fighter.press_auto(vid);
         } else if let Some(origin) = self.auto_farm.return_point(here,me.track.is_moving(now)) {
             let path = walls::path(self.walls(),here,origin);
             // Do not repeatedly request an unreachable route. Only reuse
@@ -330,6 +330,9 @@ patch(p,"                Action::Settings(settings) => self.change_settings(sett
                     let preferences = self.game.auto_farm.preferences();
                     self.game.configure_auto(&id,&value,&world,now);
                     let after = self.game.auto_farm.preferences();
+                    #[cfg(target_os = "android")]
+                    eprintln!("KOS_AUTO_ACTION {} hunt={} loot={} mode={:?} filters={}",
+                        id,self.game.auto_farm.hunt,self.game.auto_farm.loot,after.mode,after.filters.len());
                     if id.starts_with("row") {
                         self.interface.ui.set_text("auto.filter",&after.filters.join(", "));
                     }
@@ -645,3 +648,44 @@ patch("crates/m2-cli/src/play.rs", "                Action::UseSkill(skill) => {
                         self.game.cancel_auto_farm();
                         if let Some(connection)=&self.connection { connection.remote.send(Command::Stop); }
                     }''')
+
+# Auto Hunt must not depend on a held physical mouse/touch button. Opening
+# or closing a configuration panel emits button_up even while hunting.
+p="crates/m2-cli/src/fight.rs"
+patch(p,"    button: bool,\n    /// The attack key",
+        "    button: bool,\n    /// Automated PvE attack intent, independent of physical pointer release.\n    auto: bool,\n    /// The attack key")
+patch(p,"            || self.button\n            || self.key",
+        "            || self.button\n            || self.auto\n            || self.key")
+patch(p,"    /// The attack key went down:",'''    /// Automation selected a foe; ordinary attack timing still applies.
+    pub fn press_auto(&mut self, vid: u32) {
+        self.press_on(vid);
+        self.button = false;
+        self.auto = true;
+    }
+
+    /// The attack key went down:''')
+patch(p,"        self.foe = None;\n        self.button = false;\n        self.pressed = false;",
+        "        self.foe = None;\n        self.button = false;\n        self.auto = false;\n        self.pressed = false;")
+patch(p,"            self.foe = None;\n            self.button = false;\n            self.approach = None;",
+        "            self.foe = None;\n            self.button = false;\n            self.auto = false;\n            self.approach = None;")
+patch(p,"        let wanted = self.button || self.key || self.pressed;",
+        "        let wanted = self.button || self.auto || self.key || self.pressed;")
+patch(p,"    /// A warrior's four steps",'''    #[test]
+    fn kos_auto_farm_attack_survives_pointer_release() {
+        let motions=sword();
+        let mut f=Fighter::default();
+        f.press_auto(WOLF);
+        f.pressed=false; // initial swing request already consumed
+        f.button_up(); // closing a native UI panel
+        assert!(f.leads(&motions,Millis(0)));
+        assert_eq!(f.next_swing(&motions,Millis(0)),Some(1));
+        f.stop();
+        assert_eq!(f.next_swing(&motions,Millis(0)),None);
+        f.press_on(WOLF);
+        f.pressed=false;
+        f.button_up();
+        assert_eq!(f.next_swing(&motions,Millis(0)),None);
+        println!("KOS_AUTO_FARM_INDEPENDENT_ATTACK_INTENT_PASS");
+    }
+
+    /// A warrior's four steps''')
