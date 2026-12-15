@@ -114,9 +114,19 @@ jobs:
                       raw=adb("shell","cat","/sdcard/kos-observation.xml").stdout
                       try: return list(ET.fromstring(raw).iter("node"))
                       except ET.ParseError: return []
+                  def immersive_tutorial_nodes(nodes):
+                      # On this Android 35 image the actual accessibility owner
+                      # is "android", not com.android.systemui (run 49519213946).
+                      # Require the exact three labels from run 49517600285.
+                      for pkg in ("android","com.android.systemui"):
+                          system=[n for n in nodes if n.get("package")==pkg]
+                          labels={n.get("text","") for n in system}
+                          if {"Viewing full screen","To exit, swipe down from the top of your screen","Got it"}<=labels:
+                              return system
+                      return []
                   def dismiss_immersive_tutorial(nodes):
-                      system=[n for n in nodes if n.get("package")=="com.android.systemui"]
-                      if not any(n.get("text")=="Viewing full screen" for n in system):
+                      system=immersive_tutorial_nodes(nodes)
+                      if not system:
                           return False
                       buttons=[n for n in system if n.get("text")=="Got it"
                                and n.get("clickable")=="true" and n.get("enabled")=="true"]
@@ -134,12 +144,17 @@ jobs:
                       # Record only coarse UI classifications, no screenshots,
                       # account information or full device log in public receipts.
                       nodes=ui_nodes()
-                      tutorial_before=any(n.get("package")=="com.android.systemui" and n.get("text")=="Viewing full screen" for n in nodes)
+                      tutorial_before=bool(immersive_tutorial_nodes(nodes))
                       dismissed=dismiss_immersive_tutorial(nodes)
                       if dismissed:
                           time.sleep(2)
                           nodes=ui_nodes()
-                      tutorial_after=any(n.get("package")=="com.android.systemui" and n.get("text")=="Viewing full screen" for n in nodes)
+                      tutorial_after=bool(immersive_tutorial_nodes(nodes))
+                      focused=adb("shell","dumpsys","window","windows").stdout
+                      focus_lines=[l for l in focused.splitlines() if "mCurrentFocus=" in l or "mFocusedApp=" in l]
+                      focus_class={"app":any(r["package"] in l for l in focus_lines),
+                                   "system":any("com.android.systemui" in l or "ImmersiveModeConfirmation" in l for l in focus_lines),
+                                   "reported":bool(focus_lines)}
                       words=[]
                       controls=[]
                       try:
@@ -165,6 +180,9 @@ jobs:
                       }.items()}
                       return {"resumed_components":names,"visible_categories":category,
                               "ui_node_count":len(words),
+                              "focused_window_class":focus_class,
+                              "all_ui_node_count":len(nodes),
+                              "system_known_tutorial_labels":sorted({n.get("text") for n in nodes if n.get("package") in ("android","com.android.systemui") and n.get("text") in ("Viewing full screen","To exit, swipe down from the top of your screen","Got it")}),
                               "system_immersive_tutorial_before":tutorial_before,
                               "system_immersive_tutorial_tap_sent":dismissed,
                               "system_immersive_tutorial_after":tutorial_after,
