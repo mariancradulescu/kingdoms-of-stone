@@ -489,3 +489,81 @@ patch("crates/m2-cli/src/assets.rs",
         println!("KOS_ASSET_COVERAGE_REPORT_WRITTEN");
     }
     Ok(ExitCode::SUCCESS)''')
+
+# Armonia2 original nine player scripts declare 999 in both part lists,
+# while each contains a contiguous, shorter sequence of actual blocks.
+# Accept this observed sentinel only; reject gaps, duplicates, malformed
+# or out-of-range group names. Other declared counts retain strict parsing.
+patch("crates/m2-formats/src/script/race.rs",
+      '''        let mut entries = Vec::new();
+        for n in 0..count {
+            let name = format!("{kind}Data{n:02}");
+            let block = group.group(&name).ok_or_else(|| FormatError::Damaged {''',
+      '''        let count = if count == 999 {
+            let prefix = format!("{kind}Data").to_ascii_lowercase();
+            let count_key = format!("{prefix}count");
+            let mut numbers = std::collections::BTreeSet::new();
+            for entry in &group.entries {
+                let name = entry.name.as_bytes().to_ascii_lowercase();
+                let Some(suffix) = name.strip_prefix(prefix.as_bytes()) else { continue; };
+                if name == count_key.as_bytes() { continue; }
+                let index = std::str::from_utf8(suffix).ok()
+                    .and_then(|s| s.parse::<u32>().ok())
+                    .filter(|&n| n < count && suffix == format!("{n:02}").as_bytes());
+                let Some(index) = index else {
+                    return Err(FormatError::Damaged {
+                        what: WHAT, detail: format!("invalid {kind}Data sentinel block name"),
+                    });
+                };
+                if !matches!(&entry.body, script::Body::Group(_)) || !numbers.insert(index) {
+                    return Err(FormatError::Damaged {
+                        what: WHAT, detail: format!("duplicate or invalid {kind}Data sentinel block {index}"),
+                    });
+                }
+            }
+            let actual = numbers.len() as u32;
+            if actual == 0 || !numbers.iter().copied().eq(0..actual) {
+                return Err(FormatError::Damaged {
+                    what: WHAT, detail: format!("noncontiguous {kind}Data sentinel blocks"),
+                });
+            }
+            actual
+        } else { count };
+        let mut entries = Vec::new();
+        for n in 0..count {
+            let name = format!("{kind}Data{n:02}");
+            let block = group.group(&name).ok_or_else(|| FormatError::Damaged {''')
+with (root/"crates/m2-formats/src/script/race.rs").open("a") as out:
+    out.write(r'''
+#[cfg(test)]
+mod kos_modern_part_count_tests {
+    use super::*;
+    fn make(kind: &str, count: u32, ids: &[u32]) -> Vec<u8> {
+        let mut script = format!("ScriptType RaceDataScript\nGroup {kind}Data\n{{\n {kind}DataCount {count}\n PathName \"test/\"\n");
+        for (i, id) in ids.iter().enumerate() {
+            script.push_str(&format!(" Group {kind}Data{id:02}\n {{\n {kind}Index {}\n Model \"part.gr2\"\n }}\n", i+50));
+        }
+        script.push_str("}\n");
+        script.into_bytes()
+    }
+    #[test]
+    fn kos_modern_part_count_sentinel_preserves_all_entries() {
+        for (kind, actual) in [("Shape",260),("Shape",222),("Hair",165),("Hair",218),("Hair",144)] {
+            let ids:Vec<u32>=(0..actual).collect();
+            let race=RaceData::parse(&make(kind,999,&ids)).unwrap();
+            let entries=if kind=="Shape" { race.shapes.entries } else { race.hairs.entries };
+            assert_eq!(entries.len(),actual as usize);
+            assert_eq!(entries[0].index,50);
+            assert_eq!(entries.last().unwrap().index,49+actual);
+        }
+        for kind in ["Shape","Hair"] {
+            for ids in [&[0,2][..], &[0,0][..], &[999][..], &[][..]] {
+                assert!(RaceData::parse(&make(kind,999,ids)).is_err());
+            }
+            assert!(RaceData::parse(&make(kind,2,&[0])).is_err());
+            assert!(RaceData::parse(&make(kind,1,&[0])).is_ok());
+        }
+        println!("KOS_MODERN_RACE_PART_COUNT_SENTINEL_PASS");
+    }
+}
+''')
