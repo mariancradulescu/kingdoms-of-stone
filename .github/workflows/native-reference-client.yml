@@ -35,7 +35,8 @@ jobs:
           rustup toolchain install 1.99.1 --profile minimal
           cargo +1.99.1 test --locked -p m2-render gamma_surface_respects_downlevel_capabilities -- --nocapture | tee "$dest/surface-tests.log"
           grep -F KOS_GAMMA_SURFACE_CAPABILITY_PASS "$dest/surface-tests.log"
-          cargo +1.99.1 test --locked -p m2-render --test terrain kos_ -- --nocapture 2>&1 | tee "$dest/terrain-quality-tests.log"
+          # Serialize headless GPU contexts after native SIGSEGVs in runs 49495399066 and 49497530338. Keep every test and marker; no retry-to-green.
+          cargo +1.99.1 test --locked -p m2-render --test terrain kos_ -- --nocapture --test-threads=1 2>&1 | tee "$dest/terrain-quality-tests.log"
           grep -F KOS_TERRAIN_QUALITY_BUDGET_PASS "$dest/terrain-quality-tests.log"
           grep -F 'KOS_HIGH_RES_TERRAIN_GPU_PASS side=1024' "$dest/terrain-quality-tests.log"
           grep -F KOS_MODERN_WATER_GPU_ANIMATION_PASS "$dest/terrain-quality-tests.log"
@@ -43,7 +44,7 @@ jobs:
           grep -F KOS_HIGH_TERRAIN_LINEAR_MIPS_PASS "$dest/terrain-quality-tests.log"
           grep -F KOS_DYNAMIC_MODEL_SHADOW_GPU_PASS "$dest/terrain-quality-tests.log"
           grep -F KOS_DYNAMIC_MODEL_RECEIVER_GPU_PASS "$dest/terrain-quality-tests.log"
-          cargo +1.99.1 test --locked -p m2-render --test gpu -- --nocapture 2>&1 | tee "$dest/model-gpu-regression.log"
+          cargo +1.99.1 test --locked -p m2-render --test gpu -- --nocapture --test-threads=1 2>&1 | tee "$dest/model-gpu-regression.log"
 
           test "$(git rev-parse HEAD:crates/m2-cli/tests/play.rs)" = a4318578dd5f9d3f5f25c58de80e3e128c3223b0
           test "$(git rev-parse HEAD:crates/m2-cli/tests/own_server.rs)" = a4518425fb3b014fedabcd2a803630ce1e6a893e
