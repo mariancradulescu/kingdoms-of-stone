@@ -42,8 +42,11 @@ impl AutoPreferences {
         let mut p: Self = toml::from_str(text).ok()?;
         if p.format != 1 { return None; }
         p.radius = p.radius.clamp(5,60);
+        let mut length=0usize;
         p.filters = p.filters.iter().map(|s| s.trim().to_lowercase())
-            .filter(|s| !s.is_empty()).take(64).map(|s| s.chars().take(100).collect()).collect();
+            .filter(|s| !s.is_empty() && !s.contains(',')).take(64)
+            .map(|s| s.chars().take(100).collect::<String>())
+            .take_while(|s| { length+=s.chars().count()+2; length<=514 }).collect();
         Some(p)
     }
     fn path(settings: &Path) -> PathBuf { settings.with_extension("auto-farm.toml") }
@@ -165,8 +168,10 @@ impl AutoFarm {
             LootMode::Exclude => !matched }
     }
     fn set_filters(&mut self, text: &str) {
+        let mut length=0usize;
         self.filters = text.split(',').map(str::trim).filter(|s| !s.is_empty())
-            .take(64).map(str::to_lowercase).collect();
+            .take(64).map(str::to_lowercase)
+            .take_while(|s| { length+=s.chars().count()+2; length<=514 }).collect();
         self.attempted.clear();
     }
     fn foe_ok(&self, e: &Entity, now: Millis) -> bool {
@@ -256,6 +261,7 @@ patch(p,"    /// A frame of picking up:",'''    /// Stop user automation; keep f
         }
         if was_active && !self.auto_farm.hunt { self.fighter.stop(); }
         if was_active && !self.auto_farm.loot { self.gatherer.stop(); }
+        if matches!(id,"hunt" | "loot") { self.auto_farm.returning=false; }
     }
 
     /// The ordinary Fighter and Gatherer still emit all movement/hit/pickup commands.
@@ -632,3 +638,10 @@ patch(p,"    #[test]\n    fn kos_auto_farm_bounds_filters_and_ownership()",'''  
 
     #[test]
     fn kos_auto_farm_bounds_filters_and_ownership()''')
+
+# A manually triggered skill must take over cleanly from automated movement.
+patch("crates/m2-cli/src/play.rs", "                Action::UseSkill(skill) => {", '''                Action::UseSkill(skill) => {
+                    if self.game.auto_farm.active() {
+                        self.game.cancel_auto_farm();
+                        if let Some(connection)=&self.connection { connection.remote.send(Command::Stop); }
+                    }''')
