@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+"""Stage the exact publisher-supplied portable client, without touching inner packs."""
+import json
+import shutil
+import stat
+import subprocess
+import sys
+import zipfile
+from pathlib import Path, PurePosixPath
+import rarfile
+from tools.large_mirror_handoff import SOURCES, acquire, digest
+
+EXPECTED = {
+    "HARDCORE/Patcher - Start.exe": 136475449,
+    "HARDCORE/app/hardcoreapp.exe": 6522880,
+    "HARDCORE/app/config.exe": 460800,
+}
+def safe_name(name):
+    parts=PurePosixPath(name.replace("\\","/")).parts
+    if not parts or parts[0]!="HARDCORE" or any(
+        p in (".","..") or p.endswith((" ",".")) or
+        any(c in p for c in ':<>|?*"') or any(ord(c)<32 for c in p)
+        for p in parts):
+        raise ValueError("unqualified outer member path")
+    return "/".join(parts)
+
+def main(out):
+    out.mkdir(parents=True,exist_ok=False)
+    receipt={"source":"HARDCORE","stage":"acquisition","decoded_inner_packs":0,
+             "client_staged":False,"archive_verified":False}
+    result=out/"stage.json"
+    try:
+        original=out/SOURCES["HARDCORE"]["file"]
+        acquire("HARDCORE",original)
+        receipt["archive_verified"]=True
+        receipt["archive_sha256"]=digest(original)
+        receipt["stage"]="outer_inventory"
+        rows={}
+        if zipfile.is_zipfile(original):
+            with zipfile.ZipFile(original) as a:
+                for m in a.infolist():
+                    name=safe_name(m.filename)
+                    if m.is_dir(): continue
+                    if m.flag_bits&1 or stat.S_IFMT(m.external_attr>>16) not in (0,stat.S_IFREG):
+                        raise ValueError("unexpected encrypted or special outer member")
+                    if name.casefold() in rows: raise ValueError("duplicate path")
+                    rows[name.casefold()]=(name,m.file_size)
+        else:
+            with rarfile.RarFile(original,crc_check=True,errors="strict") as a:
+                if a.needs_password() or len(a.volumelist())!=1:
+                    raise ValueError("unexpected outer protection")
+                for m in a.infolist():
+                    name=safe_name(m.filename)
+                    if m.is_dir(): continue
+                    if not m.is_file() or m.is_symlink() or m.file_redir or m.needs_password():
+                        raise ValueError("unexpected special outer member")
+                    if name.casefold() in rows: raise ValueError("duplicate path")
+                    rows[name.casefold()]=(name,m.file_size)
+        for name,size in EXPECTED.items():
+            if rows.get(name.casefold())!=(name,size):
+                raise ValueError("original executable identity differs")
+        total=sum(v[1] for v in rows.values())
+        if total+512*1024**2>shutil.disk_usage(out).free:
+            raise ValueError("insufficient runner storage")
+        receipt.update({"regular_members":len(rows),"expanded_bytes":total,"stage":"ordinary_outer_extract"})
+        seven=shutil.which("7z.exe") or r"C:\Program Files\7-Zip\7z.exe"
+        stage=out/"client"
+        stage.mkdir()
+        proc=subprocess.run([seven,"x","-y","-bb0","-bd",f"-o{stage}",str(original)],
+                            stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=1200)
+        if proc.returncode:
+            raise ValueError("ordinary outer extraction failed")
+        actual={}
+        for p in stage.rglob("*"):
+            if p.is_symlink(): raise ValueError("unexpected staged link")
+            if p.is_file(): actual[p.relative_to(stage).as_posix().casefold()]=p.stat().st_size
+        if actual!={k:v[1] for k,v in rows.items()}:
+            raise ValueError("staged files differ from original outer archive")
+        receipt["executables"]=[{"path":name,"bytes":size,"sha256":digest(stage/name)}
+                                for name,size in EXPECTED.items()]
+        receipt["client_staged"]=True
+        receipt["stage"]="ready_for_normal_startup"
+        original.unlink()
+        print("KOS_ORIGINAL_PORTABLE_CLIENT_STAGED_PASS",flush=True)
+    finally:
+        result.write_text(json.dumps(receipt,indent=2)+"\n")
+if __name__=="__main__":
+    main(Path(sys.argv[1]))
