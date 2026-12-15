@@ -67,7 +67,7 @@ jobs:
           sed -i '/^disk\.dataPartition\.size[[:space:]]*=/d' "$config"
           printf '\ndisk.dataPartition.size=16G\n' >> "$config"
           df -h "$RUNNER_TEMP"
-          nohup emulator -avd goodtimes_original -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader > "$RUNNER_TEMP/goodtimes/emulator.log" 2>&1 &
+          nohup emulator -avd goodtimes_original -no-window -no-snapshot -no-boot-anim -gpu swiftshader > "$RUNNER_TEMP/goodtimes/emulator.log" 2>&1 &
           for i in $(seq 1 100); do
             if adb devices | grep -Eq '^emulator-[0-9]+[[:space:]]+device$' && [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; then break; fi
             sleep 2
@@ -90,7 +90,7 @@ jobs:
           try:
               r["emulator_abis"]=adb("shell","getprop","ro.product.cpu.abilist").stdout.strip()
               r["offline_mode_requested"]=False
-              r["startup_profile"]="clean_online_first_launch_swiftshader_with_normal_relaunch"
+              r["startup_profile"]="clean_online_first_launch_swiftshader_audio_normal_relaunch"
               r["gpu_mode_requested"]="swiftshader"
               r["guest_gles_version"]=adb("shell","getprop","ro.opengles.version").stdout.strip()
               r["guest_native_bridge"]=adb("shell","getprop","ro.dalvik.vm.native.bridge").stdout.strip()
@@ -224,12 +224,18 @@ jobs:
                           "graphics_error":["egl_bad","egl error","opengl es","could not create gl","could not create window","failed to create context","vulkan error"],
                           "audio_error":["audio device","audio driver","audiotrack","opensl"],
                           "resource_error":["no such file","file not found","could not open","failed to load"],
+                          "native_loader_error":["dlopen failed","cannot locate symbol","unsatisfiedlinkerror","library not found","couldn\'t find","wrong elf class","unexpected e_machine"],
+                          "sdl_version_error":["version mismatch","native library is older","native library is newer","java and native"],
+                          "sdl_standard_start_error":["an error occurred while trying to start the application","please try again and/or reinstall"],
                           "network_error":["connection","network","internet","conexiune","rețea"],
                           "update":["update","patch","download","actualizare","descarc"],
                           "login":["login","sign in","autentific","conectare"],
                           "play":["play","start game","joacă","pornește joc"],
                       }.items()}
-                      return {"resumed_components":names,"visible_categories":category,
+                      # SDL's ordinary visible error dialog may exceed the patcher label limit.
+                      # Preserve only fixed diagnostic tokens, not full user/device text.
+                      error_tokens=[token for token in ("dlopen failed","cannot locate symbol","unsatisfiedlinkerror","library not found","wrong elf class","unexpected e_machine","native bridge","version mismatch","no such file","permission denied","java.lang.","egl_bad","could not create window","audio device","an error occurred while trying to start the application","please try again and/or reinstall","posix_spawn_file_actions_addchdir_np") if token in joined] if category["sdl_error"] else []
+                      return {"resumed_components":names,"visible_categories":category,"sdl_dialog_diagnostic_tokens":error_tokens,
                               "ui_node_count":len(words),
                               "focused_window_class":focus_class,
                               "all_ui_node_count":len(nodes),
@@ -318,6 +324,9 @@ jobs:
                           if state["visible_categories"]["sdl_error"] or state["visible_categories"]["login"]:
                               r["normal_relaunch_stop_reason"]="visible_terminal_state";break
                       r.setdefault("normal_relaunch_stop_reason","observation_budget")
+                  # Recheck warning and error categories after the actual relaunch, too.
+                  final_log=adb("logcat","-d","-v","brief","*:W").stdout.lower()
+                  r["post_relaunch_loader_warning_counts"]={token:final_log.count(token) for token in ("dlopen failed","cannot locate symbol","unsatisfiedlinkerror","native bridge failed","wrong elf class","unexpected e_machine","version mismatch")}
                   r["online_observations"]=observations
                   r.setdefault("online_stop_reason","observation_budget")
                   adb("shell","am","force-stop",r["package"])
