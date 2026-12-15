@@ -1,0 +1,412 @@
+name: Official GoodTimes Android client installation and startup
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/original-goodtimes-android.yml']
+permissions:
+  contents: read
+jobs:
+  install-and-start:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Acquire official publicly offered Android package
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/goodtimes" "$RUNNER_TEMP/receipt"
+          python3 -m pip install --user gdown==5.2.0
+          "$HOME/.local/bin/gdown" '1rPcDp8NBDvRHeTX5XNAMTb5AMGDVPdkP' -O "$RUNNER_TEMP/goodtimes/original.apk"
+          test "$(stat -c %s "$RUNNER_TEMP/goodtimes/original.apk")" -eq 52436660
+          echo "b3422a69a152dc8086c981a01efc7933de49a1d7d6091deaa3a17b36a29ca802  $RUNNER_TEMP/goodtimes/original.apk" | sha256sum -c -
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;35.0.1"
+          "$ANDROID_HOME/build-tools/35.0.1/apksigner" verify --print-certs "$RUNNER_TEMP/goodtimes/original.apk" > "$RUNNER_TEMP/goodtimes/signature.txt"
+          "$ANDROID_HOME/build-tools/35.0.1/aapt" dump badging "$RUNNER_TEMP/goodtimes/original.apk" > "$RUNNER_TEMP/goodtimes/badging.txt"
+          python3 - <<'PY'
+          import hashlib,json,os,re,zipfile,subprocess,tempfile
+          from pathlib import Path
+          root=Path(os.environ["RUNNER_TEMP"])
+          apk=root/"goodtimes/original.apk"
+          text=(root/"goodtimes/badging.txt").read_text()
+          package=re.search(r"^package: name='([^']+)' versionCode='([^']*)' versionName='([^']*)'",text,re.M)
+          activity=re.search(r"^launchable-activity: name='([^']+)'",text,re.M)
+          assert package and activity, "No ordinary launchable app"
+          assert re.fullmatch(r"[a-zA-Z0-9_.]+",package[1])
+          assert re.fullmatch(r"[a-zA-Z0-9_.$]+",activity[1])
+          with zipfile.ZipFile(apk) as z:
+              abis=sorted({n.split("/")[1] for n in z.namelist() if re.fullmatch(r"lib/[^/]+/[^/]+\.so",n)})
+              native_inventory=[]
+              for n in sorted(z.namelist()):
+                  if not re.fullmatch(r"lib/[^/]+/[^/]+\.so",n): continue
+                  with tempfile.NamedTemporaryFile() as tmp:
+                      tmp.write(z.read(n));tmp.flush()
+                      proc=subprocess.run(["readelf","-d",tmp.name],capture_output=True,text=True,check=True)
+                  needed=re.findall(r"\(NEEDED\).*?\[([^\]]+)\]",proc.stdout)
+                  entry=z.getinfo(n)
+                  native_inventory.append({"abi":n.split("/")[1],"library":n.split("/")[-1],"needed":needed,"zip_compression":entry.compress_type,"bytes":entry.file_size})
+              native_names={row["library"] for row in native_inventory}
+              nonbundled=sorted({lib for row in native_inventory for lib in row["needed"] if lib not in native_names})
+          cert=re.findall(r"certificate SHA-256 digest: ([0-9a-fA-F]+)",(root/"goodtimes/signature.txt").read_text())
+          assert cert==["fe2b3ce7d3877269bb8d1785e19ca4ab1d9e61eab7dd39b81424828f3fad5537"], "original signer changed"
+          assert package[1]=="com.goodtimes.client" and package[2]=="8" and package[3]=="1.8"
+          report={"source":"https://www.metin2goodtimes.ro/descarca-metin2",
+                  "published_package_date":"2026-12-11","bytes":apk.stat().st_size,
+                  "sha256":hashlib.file_digest(apk.open("rb"),"sha256").hexdigest(),
+                  "signature_verified":True,"signer_certificate_sha256":cert,
+                  "package":package[1],"version_code":package[2],"version_name":package[3],
+                  "activity":activity[1],"native_abis":abis,"native_inventory":native_inventory,"nonbundled_needed":nonbundled,"installed":False,
+                  "launch_requested":False,"process_observed":False,"activity_resumed":False,
+                  "login_attempted":False,"inner_packs_decoded":0}
+          (root/"receipt/android-startup.json").write_text(json.dumps(report,indent=2))
+          print(json.dumps(report,indent=2))
+          PY
+      - name: Install original APK in disposable Android emulator and observe ordinary startup
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          test -e /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          sdkmanager --install "emulator" "system-images;android-35;google_apis;x86_64"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/goodtimes-user"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/goodtimes-avd"
+          mkdir -p "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME"
+          printf 'no\n' | avdmanager create avd --force --name goodtimes_original --package "system-images;android-35;google_apis;x86_64" --path "$ANDROID_AVD_HOME/goodtimes_original.avd"
+          # Publisher updater requires 9,121,849,075 bytes (49525509266).
+          # Provision the existing disposable AVD normally, not an APK change.
+          config="$ANDROID_AVD_HOME/goodtimes_original.avd/config.ini"
+          sed -i '/^disk\.dataPartition\.size[[:space:]]*=/d' "$config"
+          printf '\ndisk.dataPartition.size=16G\n' >> "$config"
+          df -h "$RUNNER_TEMP"
+          nohup emulator -avd goodtimes_original -no-window -no-snapshot -no-boot-anim -gpu swiftshader > "$RUNNER_TEMP/goodtimes/emulator.log" 2>&1 &
+          for i in $(seq 1 100); do
+            if adb devices | grep -Eq '^emulator-[0-9]+[[:space:]]+device$' && [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; then break; fi
+            sleep 2
+          done
+          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+          # Original package, no signature changes, no app account or credentials.
+          # Start from the stock connected emulator, rather than a failed
+          # offline patch session. Verify Android's normal network first.
+          adb shell cmd connectivity airplane-mode disable
+          adb shell svc wifi enable
+          adb shell svc data enable
+          python3 - <<'PY'
+          import json,os,subprocess as sp,time,re,hashlib,struct,xml.etree.ElementTree as ET
+          from pathlib import Path
+          root=Path(os.environ["RUNNER_TEMP"])
+          path=root/"receipt/android-startup.json"
+          r=json.loads(path.read_text())
+          def adb(*args):
+              return sp.run(["adb",*args],capture_output=True,text=True,timeout=60)
+          try:
+              r["emulator_abis"]=adb("shell","getprop","ro.product.cpu.abilist").stdout.strip()
+              r["offline_mode_requested"]=False
+              r["startup_profile"]="api35_explicit_arm64_nonstreaming_install_preflight"
+              r["gpu_mode_requested"]="swiftshader"
+              r["guest_gles_version"]=adb("shell","getprop","ro.opengles.version").stdout.strip()
+              r["guest_native_bridge"]=adb("shell","getprop","ro.dalvik.vm.native.bridge").stdout.strip()
+              r["guest_kernel_arch"]=adb("shell","uname","-m").stdout.strip()
+              r["guest_android_api"]=adb("shell","getprop","ro.build.version.sdk").stdout.strip()
+              r["guest_page_size"]=adb("shell","getconf","PAGE_SIZE").stdout.strip()
+              def network_state():
+                  output=adb("shell","dumpsys","connectivity").stdout
+                  active=re.search(r"Active default network:\s*(\d+)",output)
+                  if not active:
+                      return {"default_network_present":False,"validated":False,"internet_capability":False}
+                  net_id=active.group(1)
+                  lines=[line for line in output.splitlines()
+                         if "NetworkAgentInfo" in line and re.search(r"\bnetwork\{"+re.escape(net_id)+r"\}",line)]
+                  # Keep only capability flags, not device addresses or routes.
+                  validated=any(re.search(r"\bVALIDATED\b",line) for line in lines)
+                  internet=any(re.search(r"\bINTERNET\b",line) for line in lines)
+                  return {"default_network_present":True,"validated":bool(validated),"internet_capability":bool(internet)}
+              r["network_before_install"]=network_state()
+              def data_free():
+                  lines=adb("shell","df","-k","/data").stdout.strip().splitlines()
+                  if len(lines)<2: return None
+                  fields=lines[-1].split()
+                  try: return int(fields[3])*1024
+                  except (IndexError,ValueError): return None
+              r["publisher_reported_required_bytes"]=9121849075
+              r["guest_data_free_bytes_before_install"]=data_free()
+              r["host_temp_free_bytes_before_install"]=__import__("shutil").disk_usage(root).free
+              r["requested_avd_data_partition_bytes"]=16*1024**3
+              install=adb("install","--no-streaming","--abi","arm64-v8a",str(root/"goodtimes/original.apk"))
+              r["install_exit_code"]=install.returncode
+              r["install_result"]=install.stdout.strip()[-300:]
+              r["installed"]=install.returncode==0 and "Success" in install.stdout
+              if r["installed"]:
+                  # Package manager's public installation metadata only.
+                  package_info=adb("shell","dumpsys","package",r["package"]).stdout
+                  r["installed_native_metadata"]={}
+                  for name in ("primaryCpuAbi","secondaryCpuAbi","nativeLibraryDir","legacyNativeLibraryDir","nativeLibraryRootRequiresIsa"):
+                      match=re.search(r"^\s*"+name+r"=(.*)$",package_info,re.M)
+                      if match:
+                          value=match[1].strip()
+                          r["installed_native_metadata"][name]=value.rsplit("/",1)[-1] if "/" in value else value
+                  r["extract_native_libs_flag"]="EXTRACT_NATIVE_LIBS" in package_info
+                  # Inspect only installed package code directory (not app data).
+                  paths=adb("shell","pm","path",r["package"]).stdout.splitlines()
+                  base=next((x.removeprefix("package:") for x in paths if x.startswith("package:") and x.endswith("/base.apk")),None)
+                  r["installed_code_path_found"]=bool(base)
+                  r["installed_library_readback"]=[]
+                  if base and re.fullmatch(r"/data/app/[A-Za-z0-9_./~+=-]+/base\.apk",base):
+                      parent=base.rsplit("/",1)[0]
+                      for entry in r["native_inventory"]:
+                          for isa in ("arm64","arm64-v8a","x86_64"):
+                              lib=parent+"/lib/"+isa+"/"+entry["library"]
+                              st=adb("shell","stat","-c","%s",lib)
+                              row={"isa":isa,"library":entry["library"],"present":st.returncode==0,"bytes":None,"length_match":False}
+                              if st.returncode==0:
+                                  try: row["bytes"]=int(st.stdout.strip());row["length_match"]=row["bytes"]==entry["bytes"]
+                                  except ValueError: pass
+                              r["installed_library_readback"].append(row)
+                  manifest=sp.run([str(Path(os.environ["ANDROID_HOME"])/"build-tools/35.0.1/aapt"),"dump","xmltree",str(root/"goodtimes/original.apk"),"AndroidManifest.xml"],capture_output=True,text=True,check=True).stdout
+                  m=re.search(r"android:extractNativeLibs[^\n]*?\(type 0x12\)(0x[0-9a-fA-F]+)",manifest)
+                  r["manifest_extract_native_libs"]=None if m is None else int(m[1],16)!=0
+                  # Only proceed with full update if both native package files
+                  # were installed at the exact expected sizes.
+                  r["native_install_preflight_pass"]=all(any(x["library"]==entry["library"] and x["length_match"] for x in r["installed_library_readback"]) for entry in r["native_inventory"])
+                  if not r["native_install_preflight_pass"]:
+                      r["status"]="native_install_preflight_unconfirmed"
+                      print("KOS_NATIVE_INSTALL_PREFLIGHT_UNCONFIRMED")
+                      raise SystemExit(0)
+              if not r["installed"]:
+                  r["status"]="installation_failed"
+              else:
+                  # Wait for the operating system to validate its ordinary
+                  # internet connection before the first app start.
+                  for _ in range(20):
+                      r["network_before_first_launch"]=network_state()
+                      if r["network_before_first_launch"]["validated"] and r["network_before_first_launch"]["internet_capability"]:
+                          break
+                      time.sleep(3)
+                  if not (r["network_before_first_launch"]["validated"] and r["network_before_first_launch"]["internet_capability"]):
+                      r["status"]="android_default_network_not_validated"
+                      raise RuntimeError("Android did not report a validated default internet network")
+                  adb("logcat","-c")
+                  r["launch_requested"]=True
+                  launch=adb("shell","am","start","-W","-n",r["package"]+"/"+r["activity"])
+                  r["launch_exit_code"]=launch.returncode
+                  r["launch_status_ok"]="Status: ok" in launch.stdout
+                  for _ in range(10):
+                      time.sleep(2)
+                      pid=adb("shell","pidof",r["package"])
+                      if pid.returncode==0 and pid.stdout.strip(): r["process_observed"]=True
+                      activities=adb("shell","dumpsys","activity","activities").stdout
+                      if any(r["package"]+"/" in line for line in activities.splitlines() if "mResumedActivity" in line or "topResumedActivity" in line):
+                          r["activity_resumed"]=True
+                  r["status"]="activity_resumed" if r["activity_resumed"] else ("process_only" if r["process_observed"] else "no_process_observed")
+                  # Extend the previously successful install observation, rather than
+                  # mistaking the patcher Activity for the actual game. Observe only
+                  # publisher-provided UI, without login or access-control changes.
+                  # The prior receipt showed the Android system immersive-mode
+                  # tutorial covering every observation. Dismiss ONLY that exact
+                  # operating-system tutorial by its normal visible button.
+                  def ui_nodes():
+                      dump=adb("shell","uiautomator","dump","/sdcard/kos-observation.xml")
+                      if dump.returncode!=0: return []
+                      raw=adb("shell","cat","/sdcard/kos-observation.xml").stdout
+                      try: return list(ET.fromstring(raw).iter("node"))
+                      except ET.ParseError: return []
+                  def immersive_tutorial_nodes(nodes):
+                      # On this Android 35 image the actual accessibility owner
+                      # is "android", not com.android.systemui (run 49519213946).
+                      # Require the exact three labels from run 49517600285.
+                      for pkg in ("android","com.android.systemui"):
+                          system=[n for n in nodes if n.get("package")==pkg]
+                          labels={n.get("text","") for n in system}
+                          if {"Viewing full screen","To exit, swipe down from the top of your screen","Got it"}<=labels:
+                              return system
+                      return []
+                  def dismiss_immersive_tutorial(nodes):
+                      system=immersive_tutorial_nodes(nodes)
+                      if not system:
+                          return False
+                      buttons=[n for n in system if n.get("text")=="Got it"
+                               and n.get("clickable")=="true" and n.get("enabled")=="true"]
+                      if len(buttons)!=1: return False
+                      bounds=re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]",buttons[0].get("bounds",""))
+                      if not bounds: return False
+                      x1,y1,x2,y2=map(int,bounds.groups())
+                      if not (x2>x1 and y2>y1): return False
+                      tap=adb("shell","input","tap",str((x1+x2)//2),str((y1+y2)//2))
+                      return tap.returncode==0
+                  def ui_state():
+                      result=adb("shell","dumpsys","activity","activities").stdout
+                      names=sorted(set(re.findall(re.escape(r["package"])+r"/[A-Za-z0-9_.$]+",
+                          "\n".join(x for x in result.splitlines() if "ResumedActivity" in x))))
+                      # Record only coarse UI classifications, no screenshots,
+                      # account information or full device log in public receipts.
+                      nodes=ui_nodes()
+                      tutorial_before=bool(immersive_tutorial_nodes(nodes))
+                      dismissed=dismiss_immersive_tutorial(nodes)
+                      if dismissed:
+                          time.sleep(2)
+                          nodes=ui_nodes()
+                      tutorial_after=bool(immersive_tutorial_nodes(nodes))
+                      focused=adb("shell","dumpsys","window","windows").stdout
+                      focus_lines=[l for l in focused.splitlines() if "mCurrentFocus=" in l or "mFocusedApp=" in l]
+                      focus_class={"app":any(r["package"] in l for l in focus_lines),
+                                   "system":any("com.android.systemui" in l or "ImmersiveModeConfirmation" in l for l in focus_lines),
+                                   "reported":bool(focus_lines)}
+                      words=[]
+                      controls=[]
+                      try:
+                          for n in nodes:
+                              if n.get("package")!=r["package"]: continue
+                              words.append((n.get("text","")+" "+n.get("content-desc","")).lower())
+                              # Only nonpersonal, visible patcher status labels.
+                              # Never retain login fields, resource payloads or URLs.
+                              if n.get("password")=="true" or n.get("class","").endswith("EditText"):
+                                  continue
+                              for v in (n.get("text",""),n.get("content-desc","")):
+                                  if not v.strip(): continue
+                                  v=re.sub(r"https?://\S+|[\w.+-]+@[\w.-]+\.[A-Za-z]+|\b[0-9a-fA-F]{16,}\b","[redacted]",v.strip())
+                                  if len(v)<=120 and re.fullmatch(r"[\w\s.,:;!?%/()\[\]→+–—-]+",v):
+                                      controls.append(v)
+                      except ET.ParseError: pass
+                      joined=" ".join(words)
+                      category={k:any(w in joined for w in variants) for k,variants in {
+                          "sdl_error":["sdl error"],
+                          "graphics_error":["egl_bad","egl error","opengl es","could not create gl","could not create window","failed to create context","vulkan error"],
+                          "audio_error":["audio device","audio driver","audiotrack","opensl"],
+                          "resource_error":["no such file","file not found","could not open","failed to load"],
+                          "native_loader_error":["dlopen failed","cannot locate symbol","unsatisfiedlinkerror","library not found","couldn\'t find","wrong elf class","unexpected e_machine"],
+                          "sdl_version_error":["version mismatch","native library is older","native library is newer","java and native"],
+                          "sdl_standard_start_error":["an error occurred while trying to start the application","please try again and/or reinstall"],
+                          "network_error":["connection","network","internet","conexiune","rețea"],
+                          "update":["update","patch","download","actualizare","descarc"],
+                          "login":["login","sign in","autentific","conectare"],
+                          "play":["play","start game","joacă","pornește joc"],
+                      }.items()}
+                      # SDL's ordinary visible error dialog may exceed the patcher label limit.
+                      # Preserve only fixed diagnostic tokens, not full user/device text.
+                      error_tokens=[token for token in ("dlopen failed","cannot locate symbol","unsatisfiedlinkerror","library not found","wrong elf class","unexpected e_machine","native bridge","version mismatch","no such file","permission denied","java.lang.","egl_bad","could not create window","audio device","an error occurred while trying to start the application","please try again and/or reinstall","posix_spawn_file_actions_addchdir_np") if token in joined] if category["sdl_error"] else []
+                      # Report library basenames and exception names from the ordinary
+                      # error dialog only; never publish paths, credentials or raw dumps.
+                      lib_pattern=r"\b(lib[A-Za-z0-9_.+-]+\.so(?:\.[0-9]+)*)\b"
+                      error_libs=sorted(set(re.findall(lib_pattern,joined))) if category["sdl_error"] else []
+                      error_types=sorted(set(re.findall(r"\b(?:java\.lang\.)?(?:unsatisfiedlinkerror|classnotfoundexception|noclassdeffounderror|exceptionininitializererror|securityexception)\b",joined))) if category["sdl_error"] else []
+                      missing_libs=sorted(set(re.findall(r"(?:couldn.t find|cannot find|library not found|dlopen failed[^\n]{0,80}?library)[\s:\"']+(lib[A-Za-z0-9_.+-]+\.so(?:\.[0-9]+)*)",joined))) if category["sdl_error"] else []
+                      return {"resumed_components":names,"visible_categories":category,"sdl_dialog_diagnostic_tokens":error_tokens,"sdl_dialog_libraries":error_libs,"sdl_dialog_exception_types":error_types,"sdl_dialog_missing_libraries":missing_libs,
+                              "ui_node_count":len(words),
+                              "focused_window_class":focus_class,
+                              "all_ui_node_count":len(nodes),
+                              "system_known_tutorial_labels":sorted({n.get("text") for n in nodes if n.get("package") in ("android","com.android.systemui") and n.get("text") in ("Viewing full screen","To exit, swipe down from the top of your screen","Got it")}),
+                              "system_immersive_tutorial_before":tutorial_before,
+                              "system_immersive_tutorial_tap_sent":dismissed,
+                              "system_immersive_tutorial_after":tutorial_after,
+                              "ui_owner_packages":sorted({n.get("package","") for n in nodes if n.get("package")}),
+                              "status_labels":list(dict.fromkeys(controls))[:12],
+                              "foreground_patch_activity":any(c.endswith("PatchActivity") for c in names)}
+                  r["initial_online_ui"]=ui_state()
+                  r["normal_online_startup_requested"]=True
+                  r["online_launch_ok"]=r["launch_status_ok"]
+                  # Only stock interface counters and ordinary app UI are
+                  # observed. No relaunch of a failed offline session.
+                  def received():
+                      raw=adb("shell","cat","/proc/net/dev").stdout
+                      return sum(int(line.split(":")[1].split()[0]) for line in raw.splitlines()
+                          if ":" in line and line.split(":")[0].strip()!="lo")
+                  begin=received()
+                  r["guest_data_free_bytes_before_online_observation"]=data_free()
+                  observations=[]
+                  for _ in range(60):
+                      time.sleep(12)
+                      state=ui_state()
+                      delta=max(0,received()-begin)
+                      state["emulator_rx_delta_bytes"]=delta
+                      state["guest_data_free_bytes"]=data_free()
+                      state["android_network"]=network_state()
+                      observations.append(state)
+                      if len(observations)>=3 and all(x["visible_categories"]["network_error"] and any("retry"==label.lower() for label in x["status_labels"]) for x in observations[-3:]):
+                          r["online_stop_reason"]="publisher_network_error";break
+                      if delta>12*1024**3:
+                          r["online_stop_reason"]="traffic_budget";break
+                      if len(observations)>=3 and all(any("not enough disk space" in label.lower() for label in x["status_labels"]) for x in observations[-3:]):
+                          r["online_stop_reason"]="publisher_storage_refusal";break
+                      if any(not c.endswith("PatchActivity") for c in state["resumed_components"]):
+                          r["online_stop_reason"]="other_activity_observed";break
+                  # Observe the actual resumed game Activity rather than stopping at its first frame.
+                  # Do not interact with game or account controls.
+                  if r.get("online_stop_reason")=="other_activity_observed":
+                      r["post_transition_observations"]=[]
+                      for _ in range(6):
+                          time.sleep(5)
+                          state=ui_state()
+                          state["guest_data_free_bytes"]=data_free()
+                          state["android_network"]=network_state()
+                          r["post_transition_observations"].append(state)
+                          if state["visible_categories"]["sdl_error"] and len(r["post_transition_observations"])>=2:
+                              break
+                  # Diagnose process failure separately from the UI state.
+                  # Only counts, no unrestricted logcat output.
+                  logs=adb("logcat","-d","-s","AndroidRuntime:E","libc:F").stdout
+                  r["runtime_error_counts"]={"fatal_exception":logs.count("FATAL EXCEPTION"),
+                      "fatal_signal":logs.count("Fatal signal"),
+                      "native_link_error":logs.count("UnsatisfiedLinkError")}
+                  # Keep only diagnostic category counts from standard runtime logs, never raw lines.
+                  diagnostic=adb("logcat","-d","-v","brief","*:W").stdout.lower()
+                  r["runtime_diagnostic_counts"]={key:sum(1 for line in diagnostic.splitlines() if any(token in line for token in terms)) for key,terms in {
+                      "egl_context_failure":("egl_bad","failed to create context","eglcreatecontext failed","eglmakecurrent failed"),
+                      "window_failure":("could not create window","failed to create window","native window"),
+                      "graphics_api_failure":("unsupported opengl","failed to initialize egl","vulkan error","failed to initialize vulkan"),
+                      "audio_failure":("audio device","audio driver","audiotrack","opensl"),
+                      "resource_failure":("no such file","file not found","could not open","failed to load"),
+                      "sdl_error":("sdl error",),
+                      "linker_failure":("dlopen failed","cannot locate symbol","library not found","unsatisfiedlinkerror"),
+                      "native_bridge_failure":("native bridge failed","nativebridge failed","houdini error","ndk translation failed")
+                  }.items()}
+                  # A normal second launch can distinguish a one-time patch handoff error
+                  # from a persistent startup failure, without clearing updated data.
+                  r["normal_relaunch_attempted"]=False
+                  if r.get("post_transition_observations") and r["post_transition_observations"][-1]["visible_categories"]["sdl_error"]:
+                      r["normal_relaunch_attempted"]=True
+                      adb("shell","am","force-stop",r["package"])
+                      time.sleep(2)
+                      second_begin=received()
+                      launch2=adb("shell","am","start","-W","-n",r["package"]+"/"+r["activity"])
+                      r["normal_relaunch_status_ok"]="Status: ok" in launch2.stdout
+                      r["normal_relaunch_observations"]=[]
+                      for _ in range(12):
+                          time.sleep(5)
+                          state=ui_state()
+                          state["emulator_rx_delta_bytes"]=max(0,received()-second_begin)
+                          state["guest_data_free_bytes"]=data_free()
+                          r["normal_relaunch_observations"].append(state)
+                          if state["emulator_rx_delta_bytes"]>128*1024**2:
+                              r["normal_relaunch_stop_reason"]="repeat_download_budget";break
+                          if state["visible_categories"]["sdl_error"] or state["visible_categories"]["login"]:
+                              r["normal_relaunch_stop_reason"]="visible_terminal_state";break
+                      r.setdefault("normal_relaunch_stop_reason","observation_budget")
+                  # Recheck warning and error categories after the actual relaunch, too.
+                  final_log=adb("logcat","-d","-v","brief","*:W").stdout.lower()
+                  r["post_relaunch_loader_warning_counts"]={token:final_log.count(token) for token in ("dlopen failed","cannot locate symbol","unsatisfiedlinkerror","native bridge failed","wrong elf class","unexpected e_machine","version mismatch")}
+                  # Filter to linker/nativeloader messages naming a bundled library or package.
+                  # Only publish library basenames, not unrestricted logs.
+                  all_logs=adb("logcat","-d","-v","brief","*:V").stdout
+                  lib_pat=r"\b(lib[A-Za-z0-9_.+-]+\.so(?:\.[0-9]+)*)\b"
+                  own_libs={row["library"] for row in r["native_inventory"]}
+                  loader_lines=[line for line in all_logs.splitlines() if any(t in line.lower() for t in ("dlopen failed","cannot locate symbol","couldn't find","not accessible for the namespace","not found","unsatisfiedlinkerror")) and (r["package"] in line or own_libs.intersection(re.findall(lib_pat,line)))]
+                  r["app_loader_warning_library_names"]=sorted({lib for line in loader_lines for lib in re.findall(lib_pat,line)})
+                  r["app_loader_warning_count"]=len(loader_lines)
+                  # Distinguish missing file, namespace denial, invalid ELF, and
+                  # other standard loader failures without retaining raw paths.
+                  r["app_loader_failure_categories"]={token:sum(token in line.lower() for line in loader_lines) for token in ("not found","couldn't find","not accessible for the namespace","cannot locate symbol","wrong elf class","bad elf","invalid elf","failed to map","permission denied","page size","not page-aligned","dlopen failed")}
+                  r["online_observations"]=observations
+                  r.setdefault("online_stop_reason","observation_budget")
+                  adb("shell","am","force-stop",r["package"])
+                  r["gameplay_verified"]=False
+                  r["inner_packs_decoded"]=0
+          finally:
+              path.write_text(json.dumps(r,indent=2)+"\n")
+              print(json.dumps(r,indent=2))
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: original-goodtimes-android-receipt
+          path: ${{ runner.temp }}/receipt/
+          retention-days: 7
+          if-no-files-found: warn
