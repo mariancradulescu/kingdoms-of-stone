@@ -44,6 +44,8 @@ jobs:
           grep -F KOS_LYCAN_CLAW_SKILL_SOURCE_PASS "$RUNNER_TEMP/evidence/skill-tests.log"
           cargo +1.99.1 test --locked -p m2-assets --lib kos_passive_grade_source_paths -- --nocapture 2>&1 | tee "$RUNNER_TEMP/evidence/passive-grade-tests.log"
           grep -F KOS_MODERN_PASSIVE_GRADE_ICON_PATHS_PASS "$RUNNER_TEMP/evidence/passive-grade-tests.log"
+          cargo +1.99.1 test --locked -p m2-assets --lib kos_riding_icon_source_precedence -- --nocapture 2>&1 | tee "$RUNNER_TEMP/evidence/riding-grade-tests.log"
+          grep -F KOS_RIDING_GRADED_SOURCE_ICON_PASS "$RUNNER_TEMP/evidence/riding-grade-tests.log"
           export WGPU_BACKEND=gl LIBGL_ALWAYS_SOFTWARE=1
           xvfb-run -a cargo +1.99.1 test --locked -p m2-cli --test models -- --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/evidence/model-tests.log"
           grep -F KOS_LYCAN_ACTOR_SOURCE_IDENTITY_AND_MOTION_PASS "$RUNNER_TEMP/evidence/model-tests.log"
