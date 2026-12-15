@@ -224,6 +224,79 @@ try:
         "pitch_after":end_pitch,"deferred_ground_click_suppressed":True,
         "test_fixture_only":True},indent=2))
     print("KOS_ANDROID_NATIVE_CAMERA_ORBIT_PASS",flush=True)
+
+    # Real native client -> actual server -> durable character state.
+    # Upstream fixture starts with 100 Yang and 5 potions, and its single
+    # monster yields 50 XP, 20 Yang and 2 potions. No synthetic combat input
+    # or bot command after character creation; every action is a UI tap.
+    def tap_auto(id):
+        current=adb("logcat","-d").decode(errors="replace")
+        matches=re.findall(r"KOS_AUTO_UI_RECT "+re.escape(id)+
+                           r" ([-+0-9.eE]+) ([-+0-9.eE]+) ([-+0-9.eE]+) ([-+0-9.eE]+)",current)
+        assert matches,id
+        x,y,w,h=map(float,matches[-1])
+        assert w>0 and h>0 and 0<=x+w/2<width and 0<=y+h/2<height,(id,matches[-1])
+        shell("input","tap",str(round(x+w/2)),str(round(y+h/2)))
+        time.sleep(.35)
+    def action(marker):
+        result=wait_log("KOS_AUTO_ACTION "+marker,"graphical-auto-farm.log",20)
+        require_clean_gl(result)
+        return result
+    def character_state():
+        try:
+            world=json.loads((save/"world.json").read_text())
+        except FileNotFoundError:
+            return None
+        rows=[c for c in world["characters"] if c["name"]=="KOSNative"]
+        assert len(rows)==1
+        c=rows[0]
+        return {"exp":c["exp"],"gold":c["gold"],
+                "potions":sum(i["count"] for i in c["items"] if i["vnum"]==3004)}
+    def wait_state(expected, seconds=35):
+        end=time.monotonic()+seconds
+        observations=[]
+        while time.monotonic()<end:
+            state=character_state()
+            observations.append(state)
+            (evidence/"auto-farm-state-observations.json").write_text(json.dumps(observations,indent=2))
+            if state==expected:
+                return state
+            time.sleep(.5)
+        raise RuntimeError("native auto-farm durable state differs: "+str(observations[-1]))
+    initial=wait_state({"exp":0,"gold":100,"potions":5},10)
+    tap_auto("auto.open")
+    tap_auto("auto.mode")
+    action("mode hunt=false loot=false mode=Include filters=0")
+    tap_auto("auto.browse")
+    action("browse hunt=false loot=false mode=Include filters=0")
+    tap_auto("auto.row0")
+    action("row0 hunt=false loot=false mode=Include filters=1")
+    tap_auto("auto.done")
+    tap_auto("auto.loot")
+    action("loot hunt=false loot=true mode=Include filters=1")
+    tap_auto("auto.hunt")
+    action("hunt hunt=true loot=true mode=Include filters=1")
+    tap_auto("auto.close")
+    included=wait_state({"exp":50,"gold":120,"potions":5})
+    # While the potion remains excluded, disable only hunting and allow
+    # the complementary loot policy to collect it without another kill.
+    tap_auto("auto.open")
+    tap_auto("auto.hunt")
+    action("hunt hunt=false loot=true mode=Include filters=1")
+    tap_auto("auto.mode")
+    action("mode hunt=false loot=true mode=Exclude filters=1")
+    excluded=wait_state({"exp":50,"gold":120,"potions":7},20)
+    tap_auto("auto.stop")
+    action("stop hunt=false loot=false mode=Exclude filters=1")
+    tap_auto("auto.close")
+    check_frame("auto-farm")
+    assert shell("pidof",package)==pid_before
+    assert character_state()==excluded
+    (evidence/"auto-farm-result.json").write_text(json.dumps({
+        "initial":initial,"include_yang_only":included,"exclude_yang":excluded,
+        "native_ui_taps":True,"durable_character_readback":True,
+        "test_fixture_only":True},indent=2))
+    print("KOS_ANDROID_NATIVE_AUTO_FARM_FILTERED_REWARD_PASS",flush=True)
     shell("input","tap","800","400")
     require_clean_gl(wait_log("KOS_REFERENCE_TOUCH","graphical-device.log",30))
     # HOME on the tiny rotating emulator returned immediately to our task
@@ -249,7 +322,7 @@ try:
     time.sleep(2)
     require_clean_gl(adb("logcat","-d").decode(errors="replace"))
     check_frame("resumed")
-    for filename,label in [("desktop-reference.png","desktop-reference"),("before.png","before"),("orbit.png","orbit"),("resumed.png","resumed")]:
+    for filename,label in [("desktop-reference.png","desktop-reference"),("before.png","before"),("orbit.png","orbit"),("auto-farm.png","auto-farm"),("resumed.png","resumed")]:
         saved=frames/filename
         metadata=json.loads((evidence/(label+"-frame.json")).read_text())
         assert hashlib.sha256(saved.read_bytes()).hexdigest()==metadata["sha256"]
@@ -259,7 +332,7 @@ try:
     print("KOS_NATIVE_GRAPHICAL_REAL_SERVER_TOUCH_RESUME_PASS",flush=True)
     (evidence/"graphical-result.json").write_text(json.dumps({
         "native_activity":True,"same_patched_server":True,
-        "touch_event":True,"camera_orbit":True,"suspend_resume":True,"test_fixture_only":True},indent=2))
+        "touch_event":True,"camera_orbit":True,"auto_farm_filtered_rewards":True,"suspend_resume":True,"test_fixture_only":True},indent=2))
 finally:
     sp.run(["adb","shell","am","force-stop",package],check=False)
     for port in (11002,13001):
