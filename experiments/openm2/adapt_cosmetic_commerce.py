@@ -400,6 +400,11 @@ patch(pg,'''        include_str!("migrations/0013_level_growth.sql"),
         "cosmetic commerce",
         include_str!("migrations/0014_cosmetic_commerce.sql"),
     ),
+    (
+        15,
+        "cosmetic storefront availability",
+        include_str!("migrations/0015_cosmetic_storefront.sql"),
+    ),
 ];''')
 (workspace/"crates/m2-server/src/store/migrations/0014_cosmetic_commerce.sql").write_text(r'''
 -- Immutable product identity: a changed offer must receive a new SKU.
@@ -418,6 +423,10 @@ CREATE TABLE cosmetic_transactions (
     PRIMARY KEY(provider, transaction_id)
 );
 CREATE INDEX cosmetic_transactions_account ON cosmetic_transactions(account_id);
+''')
+(workspace/"crates/m2-server/src/store/migrations/0015_cosmetic_storefront.sql").write_text(r'''
+-- Registered SKU definitions remain immutable for historical transactions.
+ALTER TABLE cosmetic_offers ADD COLUMN visible boolean NOT NULL DEFAULT false;
 ''')
 with (workspace/pg).open("a") as out:
     out.write(r'''
@@ -454,6 +463,33 @@ impl PgStore {
             .execute(&mut *tx).await?;
         tx.commit().await?;
         Ok(())
+    }
+
+    /// Trusted operator action. Visibility does not invalidate historical
+    /// ownership, delayed provider events or refunds for a retired SKU.
+    pub async fn set_cosmetic_offer_visible(&self,sku:&str,visible:bool)->anyhow::Result<()> {
+        let changed=sqlx::query("UPDATE cosmetic_offers SET visible=$2 WHERE sku=$1")
+            .bind(sku).bind(visible).execute(&self.pool).await?;
+        anyhow::ensure!(changed.rows_affected()==1,"unknown cosmetic SKU");
+        Ok(())
+    }
+
+    /// Currently available offers, in deterministic SKU order.
+    /// No transaction tokens, account information or gameplay grants.
+    /// Prices and purchase availability must still come from the provider.
+    pub async fn cosmetic_storefront(&self)->anyhow::Result<Vec<Offer>> {
+        let rows=sqlx::query("SELECT sku,definition FROM cosmetic_offers WHERE visible ORDER BY sku")
+            .fetch_all(&self.pool).await?;
+        let mut offers=Vec::new();
+        for row in rows {
+            let sku:String=row.try_get("sku")?;
+            let definition:String=row.try_get("definition")?;
+            let offer:Offer=serde_json::from_str(&definition)?;
+            anyhow::ensure!(offer.sku==sku,"stored cosmetic catalogue key mismatch");
+            offers.push(offer);
+        }
+        CosmeticLedger::new(offers.iter().cloned()).map_err(commerce_error)?;
+        Ok(offers)
     }
 
     /// Atomically apply one already provider-verified event. The provider
@@ -538,8 +574,8 @@ impl PgStore {
 ''')
 tests="crates/m2-server/tests/storage.rs"
 patch(tests,"[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]",
-            "[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]")
-patch(tests,"[6, 7, 8, 9, 10, 11, 12, 13]","[6, 7, 8, 9, 10, 11, 12, 13, 14]")
+            "[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]")
+patch(tests,"[6, 7, 8, 9, 10, 11, 12, 13]","[6, 7, 8, 9, 10, 11, 12, 13, 14, 15]")
 with (workspace/tests).open("a") as out:
     out.write(r'''
 
@@ -572,7 +608,13 @@ fn kos_cosmetic_postgres_restart_and_concurrent_replay() {
         first.register_cosmetic_offer(offer.clone()).await.unwrap();
         let mut changed=offer.clone(); changed.grants[0].appearance="costume.blue".into();
         assert!(first.register_cosmetic_offer(changed).await.is_err());
-        first.register_cosmetic_offer(vip).await.unwrap();
+        first.register_cosmetic_offer(vip.clone()).await.unwrap();
+        assert!(first.cosmetic_storefront().await.unwrap().is_empty());
+        assert!(first.set_cosmetic_offer_visible("missing",true).await.is_err());
+        first.set_cosmetic_offer_visible(&vip.sku,true).await.unwrap();
+        first.set_cosmetic_offer_visible(&offer.sku,true).await.unwrap();
+        first.set_cosmetic_offer_visible(&offer.sku,true).await.unwrap();
+        assert_eq!(first.cosmetic_storefront().await.unwrap(),vec![offer.clone(),vip.clone()]);
         let event=VerifiedEvent::Purchase(purchase.clone());
         let second=PgStore::connect_with(schema.options()).await.unwrap();
         let (a,b)=tokio::join!(first.apply_verified_cosmetic_event(&event),
@@ -586,9 +628,11 @@ fn kos_cosmetic_postgres_restart_and_concurrent_replay() {
             transaction:sub.transaction.clone(),account:alice,sku:sub.sku.clone(),revision:1,
             access:SubscriptionAccess::Until(200)}).await.unwrap();
         first.apply_verified_cosmetic_event(&VerifiedEvent::Refund(tombstone.clone())).await.unwrap();
+        first.set_cosmetic_offer_visible(&offer.sku,false).await.unwrap();
         first.close().await;second.close().await;
 
         let reopened=PgStore::connect_with(schema.options()).await.unwrap();
+        assert_eq!(reopened.cosmetic_storefront().await.unwrap(),vec![vip.clone()]);
         assert_eq!(reopened.cosmetic_appearances(alice,150).await.unwrap().len(),2);
         assert!(reopened.cosmetic_appearances(bob,150).await.unwrap().is_empty());
         assert_eq!(reopened.apply_verified_cosmetic_event(&VerifiedEvent::Purchase(tombstone)).await.unwrap(),
@@ -609,5 +653,6 @@ fn kos_cosmetic_postgres_restart_and_concurrent_replay() {
     });
     schema.drop(&harness);
     println!("KOS_COSMETIC_POSTGRES_RESTART_CONCURRENT_PASS");
+    println!("KOS_COSMETIC_STOREFRONT_VISIBILITY_PASS");
 }
 ''')
