@@ -80,6 +80,10 @@ fn android_play(app: winit::platform::android::activity::AndroidApp) -> Result<(
     }
     let mut argv = vec!["openm2".to_owned(), "play".to_owned(), "--assets".to_owned(),
                         assets.to_string_lossy().into_owned()];
+    if !args.iter().any(|a| a == "--settings" || a.starts_with("--settings=")) {
+        argv.push("--settings".to_owned());
+        argv.push(root.join("settings.toml").to_string_lossy().into_owned());
+    }
     argv.extend(args);
     let parsed = Cli::try_parse_from(argv)?;
     match &parsed.command {
