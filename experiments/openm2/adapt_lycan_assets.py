@@ -636,3 +636,48 @@ mod kos_modern_passive_icons {
     }
 }
 ''')
+
+
+# Actual original riding skill has three grade crops, while older clients
+# use riding.sub. Never override an existing legacy resource or invent
+# a missing grade. The chosen source paths feed the existing asset importer.
+patch("crates/m2-assets/src/skills.rs",
+      '''    Ok(Skills::new(lines))
+}''',
+      '''    let mut icons = BTreeMap::new();
+    for line in &lines {
+        if line.vnum == 130 && line.job.as_bytes() == b"SUPPORT"
+            && line.icon.as_bytes() == b"riding" {
+            if let Some(paths) = kos_riding_icon_paths(|path| vfs.source(path).is_some()) {
+                icons.insert(line.vnum, paths);
+            }
+        }
+    }
+    Ok(Skills::with_icons(lines, icons))
+}
+
+fn kos_riding_icon_paths(exists: impl Fn(&[u8]) -> bool) -> Option<Vec<Vec<u8>>> {
+    const PREFIX: &str = "d:/ymir work/ui/skill/common/support/riding";
+    if exists(format!("{PREFIX}.sub").as_bytes()) { return None; }
+    let paths: Vec<Vec<u8>> = (1..=3)
+        .map(|grade| format!("{PREFIX}_{grade:02}.sub").into_bytes())
+        .collect();
+    paths.iter().all(|path| exists(path)).then_some(paths)
+}''')
+with (root/"crates/m2-assets/src/skills.rs").open("a") as out:
+    out.write(r'''
+#[cfg(test)]
+mod kos_riding_icon_tests {
+    use super::*;
+    #[test]
+    fn kos_riding_icon_source_precedence() {
+        let p = |n: u8| format!("d:/ymir work/ui/skill/common/support/riding_{n:02}.sub").into_bytes();
+        let paths = vec![p(1), p(2), p(3)];
+        assert_eq!(kos_riding_icon_paths(|x| paths.iter().any(|v| v.as_slice()==x)), Some(paths.clone()));
+        assert!(kos_riding_icon_paths(|x| paths[..2].iter().any(|v| v.as_slice()==x)).is_none());
+        assert!(kos_riding_icon_paths(|_| false).is_none());
+        assert!(kos_riding_icon_paths(|_| true).is_none());
+        println!("KOS_RIDING_GRADED_SOURCE_ICON_PASS");
+    }
+}
+''')
