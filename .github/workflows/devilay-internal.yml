@@ -1,0 +1,29 @@
+name: Actual DEVILAY internal format and clear frame verification
+on:
+  pull_request:
+    branches: [main]
+    paths: ['tools/devilay_internal.py','.github/workflows/devilay-internal.yml']
+permissions:
+  contents: read
+jobs:
+  internal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install ordinary codec readers
+        run: |
+          python3 -m pip install --user rarfile==4.5 python-snappy
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends unrar zstd lz4
+      - name: Read exact ten original internal packs and test clear frames
+        run: python3 -m tools.devilay_internal --out "$RUNNER_TEMP/devilay"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: devilay-internal-receipt
+          path: ${{ runner.temp }}/devilay/receipt.json
+          retention-days: 7
+          if-no-files-found: warn
