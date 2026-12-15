@@ -62,6 +62,7 @@ jobs:
           cargo +1.99.1 test --locked -p m2-cli --bin openm2 inventory::tests -- --nocapture 2>&1 | tee "$dest/quantity-ui-tests.log"
           cargo +1.99.1 test --locked -p m2-cli --bin openm2 kos_auto_farm -- --nocapture 2>&1 | tee "$dest/auto-farm-tests.log"
           grep -F KOS_NATIVE_AUTO_FARM_POLICY_PASS "$dest/auto-farm-tests.log"
+          grep -F KOS_NATIVE_AUTO_FARM_UI_PASS "$dest/auto-farm-tests.log"
           grep -F KOS_NATIVE_QUANTITY_UI_PASS "$dest/quantity-ui-tests.log"
           cargo +1.99.1 test --locked -p m2-cli --test bot_transcript 2>&1 | tee "$dest/wire-tests.log"
           cargo +1.99.1 test --locked -p m2-cli --test own_server -- --skip play_draws_an_import_of_the_players_client 2>&1 | tee -a "$dest/wire-tests.log"
