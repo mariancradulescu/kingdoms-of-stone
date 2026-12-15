@@ -42,7 +42,8 @@ jobs:
                       tmp.write(z.read(n));tmp.flush()
                       proc=subprocess.run(["readelf","-d",tmp.name],capture_output=True,text=True,check=True)
                   needed=re.findall(r"\(NEEDED\).*?\[([^\]]+)\]",proc.stdout)
-                  native_inventory.append({"abi":n.split("/")[1],"library":n.split("/")[-1],"needed":needed})
+                  entry=z.getinfo(n)
+                  native_inventory.append({"abi":n.split("/")[1],"library":n.split("/")[-1],"needed":needed,"zip_compression":entry.compress_type,"bytes":entry.file_size})
               native_names={row["library"] for row in native_inventory}
               nonbundled=sorted({lib for row in native_inventory for lib in row["needed"] if lib not in native_names})
           cert=re.findall(r"certificate SHA-256 digest: ([0-9a-fA-F]+)",(root/"goodtimes/signature.txt").read_text())
@@ -66,11 +67,11 @@ jobs:
           export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           test -e /dev/kvm
           sudo chmod a+rw /dev/kvm
-          sdkmanager --install "emulator" "system-images;android-35;google_apis;x86_64"
+          sdkmanager --install "emulator" "system-images;android-34;google_apis;x86_64"
           export ANDROID_USER_HOME="$RUNNER_TEMP/goodtimes-user"
           export ANDROID_AVD_HOME="$RUNNER_TEMP/goodtimes-avd"
           mkdir -p "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME"
-          printf 'no\n' | avdmanager create avd --force --name goodtimes_original --package "system-images;android-35;google_apis;x86_64" --path "$ANDROID_AVD_HOME/goodtimes_original.avd"
+          printf 'no\n' | avdmanager create avd --force --name goodtimes_original --package "system-images;android-34;google_apis;x86_64" --path "$ANDROID_AVD_HOME/goodtimes_original.avd"
           # Publisher updater requires 9,121,849,075 bytes (49525509266).
           # Provision the existing disposable AVD normally, not an APK change.
           config="$ANDROID_AVD_HOME/goodtimes_original.avd/config.ini"
@@ -100,12 +101,13 @@ jobs:
           try:
               r["emulator_abis"]=adb("shell","getprop","ro.product.cpu.abilist").stdout.strip()
               r["offline_mode_requested"]=False
-              r["startup_profile"]="clean_online_first_launch_api35_native_dependency_diagnostic"
+              r["startup_profile"]="clean_online_first_launch_api34_native_dependency_diagnostic"
               r["gpu_mode_requested"]="swiftshader"
               r["guest_gles_version"]=adb("shell","getprop","ro.opengles.version").stdout.strip()
               r["guest_native_bridge"]=adb("shell","getprop","ro.dalvik.vm.native.bridge").stdout.strip()
               r["guest_kernel_arch"]=adb("shell","uname","-m").stdout.strip()
               r["guest_android_api"]=adb("shell","getprop","ro.build.version.sdk").stdout.strip()
+              r["guest_page_size"]=adb("shell","getconf","PAGE_SIZE").stdout.strip()
               def network_state():
                   output=adb("shell","dumpsys","connectivity").stdout
                   active=re.search(r"Active default network:\s*(\d+)",output)
@@ -133,6 +135,16 @@ jobs:
               r["install_exit_code"]=install.returncode
               r["install_result"]=install.stdout.strip()[-300:]
               r["installed"]=install.returncode==0 and "Success" in install.stdout
+              if r["installed"]:
+                  # Package manager's public installation metadata only.
+                  package_info=adb("shell","dumpsys","package",r["package"]).stdout
+                  r["installed_native_metadata"]={}
+                  for name in ("primaryCpuAbi","secondaryCpuAbi","nativeLibraryDir","legacyNativeLibraryDir","nativeLibraryRootRequiresIsa"):
+                      match=re.search(r"^\s*"+name+r"=(.*)$",package_info,re.M)
+                      if match:
+                          value=match[1].strip()
+                          r["installed_native_metadata"][name]=value.rsplit("/",1)[-1] if "/" in value else value
+                  r["extract_native_libs_flag"]="EXTRACT_NATIVE_LIBS" in package_info
               if not r["installed"]:
                   r["status"]="installation_failed"
               else:
@@ -351,6 +363,9 @@ jobs:
                   loader_lines=[line for line in all_logs.splitlines() if any(t in line.lower() for t in ("dlopen failed","cannot locate symbol","couldn't find","not accessible for the namespace","not found","unsatisfiedlinkerror")) and (r["package"] in line or own_libs.intersection(re.findall(lib_pat,line)))]
                   r["app_loader_warning_library_names"]=sorted({lib for line in loader_lines for lib in re.findall(lib_pat,line)})
                   r["app_loader_warning_count"]=len(loader_lines)
+                  # Distinguish missing file, namespace denial, invalid ELF, and
+                  # other standard loader failures without retaining raw paths.
+                  r["app_loader_failure_categories"]={token:sum(token in line.lower() for line in loader_lines) for token in ("not found","couldn't find","not accessible for the namespace","cannot locate symbol","wrong elf class","bad elf","invalid elf","failed to map","permission denied","page size","not page-aligned","dlopen failed")}
                   r["online_observations"]=observations
                   r.setdefault("online_stop_reason","observation_budget")
                   adb("shell","am","force-stop",r["package"])
