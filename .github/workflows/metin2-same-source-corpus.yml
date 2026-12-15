@@ -10,7 +10,22 @@ jobs:
   corpus:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: kos_test
+          POSTGRES_PASSWORD: kos_test_only
+          POSTGRES_DB: kos_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U kos_test -d kos_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
     env:
+      OPENM2_TEST_DATABASE_URL: postgres://kos_test:kos_test_only@127.0.0.1:5432/kos_test
       CARGO_PROFILE_DEV_DEBUG: '0'
       CARGO_PROFILE_DEV_STRIP: symbols
     steps:
@@ -74,6 +89,9 @@ jobs:
           cargo +1.99.1 test --locked -p m2-server-core --lib kos_cosmetic_commerce -- --nocapture 2>&1 | tee "$RUNNER_TEMP/evidence/cosmetic-commerce.log"
           grep -F KOS_NATIVE_COSMETIC_COMMERCE_PASS "$RUNNER_TEMP/evidence/cosmetic-commerce.log"
           grep -F KOS_NATIVE_BUNDLE_SUBSCRIPTION_LIFECYCLE_PASS "$RUNNER_TEMP/evidence/cosmetic-commerce.log"
+          cargo +1.99.1 test --locked -p m2-server --test storage kos_cosmetic_postgres_restart_and_concurrent_replay -- --nocapture 2>&1 | tee "$RUNNER_TEMP/evidence/cosmetic-postgres.log"
+          grep -F KOS_COSMETIC_POSTGRES_RESTART_CONCURRENT_PASS "$RUNNER_TEMP/evidence/cosmetic-postgres.log"
+          grep -F KOS_COSMETIC_STOREFRONT_VISIBILITY_PASS "$RUNNER_TEMP/evidence/cosmetic-postgres.log"
           cat "$GITHUB_WORKSPACE/experiments/openm2/shop_consumption_shortcuts_tests.rs" >> crates/m2-server-core/tests/shops.rs
           cargo +1.99.1 test --locked -p m2-server-core --test shops -- --nocapture 2>&1 | tee "$RUNNER_TEMP/evidence/shop-gameplay.log"
           grep -F KOS_SHOP_DEPLETION_SHORTCUTS_PASS "$RUNNER_TEMP/evidence/shop-gameplay.log"
