@@ -1,0 +1,685 @@
+name: Actual Armonia2 standard EterPack export
+on:
+  pull_request:
+    branches: [main]
+    paths: ['tools/export_armonia_standard.py','.github/workflows/armonia-standard-export.yml']
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  actual-export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Existing verified acquisition and standard native compression
+        run: |
+          python3 -m pip install --user gdown==5.2.0 rarfile==4.5
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends unrar liblzo2-2 gcc
+      - name: Actual all 47 Armonia2 pairs, preserve every index occurrence
+        id: consume
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.local/bin:$PATH"
+          python3 -m tools.export_armonia_standard --out "$RUNNER_TEMP/kos-armonia-standard"
+      - name: Preserve aggregate receipt
+        if: always()
+        run: |
+          receipt="$RUNNER_TEMP/kos-armonia-standard/receipt.json"
+          if [[ -f "$receipt" ]]; then
+            { echo '### Actual Armonia2 standard profile'; echo '```json'; cat "$receipt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: kos-armonia-standard-receipt
+          path: ${{ runner.temp }}/kos-armonia-standard/receipt.json
+          retention-days: 7
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 0 }}
+        with:
+          name: kos-armonia-standard-000
+          path: ${{ runner.temp }}/kos-armonia-standard/part-000.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 1 }}
+        with:
+          name: kos-armonia-standard-001
+          path: ${{ runner.temp }}/kos-armonia-standard/part-001.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 2 }}
+        with:
+          name: kos-armonia-standard-002
+          path: ${{ runner.temp }}/kos-armonia-standard/part-002.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 3 }}
+        with:
+          name: kos-armonia-standard-003
+          path: ${{ runner.temp }}/kos-armonia-standard/part-003.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 4 }}
+        with:
+          name: kos-armonia-standard-004
+          path: ${{ runner.temp }}/kos-armonia-standard/part-004.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 5 }}
+        with:
+          name: kos-armonia-standard-005
+          path: ${{ runner.temp }}/kos-armonia-standard/part-005.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 6 }}
+        with:
+          name: kos-armonia-standard-006
+          path: ${{ runner.temp }}/kos-armonia-standard/part-006.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 7 }}
+        with:
+          name: kos-armonia-standard-007
+          path: ${{ runner.temp }}/kos-armonia-standard/part-007.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 8 }}
+        with:
+          name: kos-armonia-standard-008
+          path: ${{ runner.temp }}/kos-armonia-standard/part-008.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 9 }}
+        with:
+          name: kos-armonia-standard-009
+          path: ${{ runner.temp }}/kos-armonia-standard/part-009.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 10 }}
+        with:
+          name: kos-armonia-standard-010
+          path: ${{ runner.temp }}/kos-armonia-standard/part-010.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 11 }}
+        with:
+          name: kos-armonia-standard-011
+          path: ${{ runner.temp }}/kos-armonia-standard/part-011.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 12 }}
+        with:
+          name: kos-armonia-standard-012
+          path: ${{ runner.temp }}/kos-armonia-standard/part-012.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 13 }}
+        with:
+          name: kos-armonia-standard-013
+          path: ${{ runner.temp }}/kos-armonia-standard/part-013.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 14 }}
+        with:
+          name: kos-armonia-standard-014
+          path: ${{ runner.temp }}/kos-armonia-standard/part-014.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 15 }}
+        with:
+          name: kos-armonia-standard-015
+          path: ${{ runner.temp }}/kos-armonia-standard/part-015.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 16 }}
+        with:
+          name: kos-armonia-standard-016
+          path: ${{ runner.temp }}/kos-armonia-standard/part-016.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 17 }}
+        with:
+          name: kos-armonia-standard-017
+          path: ${{ runner.temp }}/kos-armonia-standard/part-017.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 18 }}
+        with:
+          name: kos-armonia-standard-018
+          path: ${{ runner.temp }}/kos-armonia-standard/part-018.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 19 }}
+        with:
+          name: kos-armonia-standard-019
+          path: ${{ runner.temp }}/kos-armonia-standard/part-019.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 20 }}
+        with:
+          name: kos-armonia-standard-020
+          path: ${{ runner.temp }}/kos-armonia-standard/part-020.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 21 }}
+        with:
+          name: kos-armonia-standard-021
+          path: ${{ runner.temp }}/kos-armonia-standard/part-021.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 22 }}
+        with:
+          name: kos-armonia-standard-022
+          path: ${{ runner.temp }}/kos-armonia-standard/part-022.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 23 }}
+        with:
+          name: kos-armonia-standard-023
+          path: ${{ runner.temp }}/kos-armonia-standard/part-023.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 24 }}
+        with:
+          name: kos-armonia-standard-024
+          path: ${{ runner.temp }}/kos-armonia-standard/part-024.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 25 }}
+        with:
+          name: kos-armonia-standard-025
+          path: ${{ runner.temp }}/kos-armonia-standard/part-025.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 26 }}
+        with:
+          name: kos-armonia-standard-026
+          path: ${{ runner.temp }}/kos-armonia-standard/part-026.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 27 }}
+        with:
+          name: kos-armonia-standard-027
+          path: ${{ runner.temp }}/kos-armonia-standard/part-027.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 28 }}
+        with:
+          name: kos-armonia-standard-028
+          path: ${{ runner.temp }}/kos-armonia-standard/part-028.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 29 }}
+        with:
+          name: kos-armonia-standard-029
+          path: ${{ runner.temp }}/kos-armonia-standard/part-029.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 30 }}
+        with:
+          name: kos-armonia-standard-030
+          path: ${{ runner.temp }}/kos-armonia-standard/part-030.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 31 }}
+        with:
+          name: kos-armonia-standard-031
+          path: ${{ runner.temp }}/kos-armonia-standard/part-031.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 32 }}
+        with:
+          name: kos-armonia-standard-032
+          path: ${{ runner.temp }}/kos-armonia-standard/part-032.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 33 }}
+        with:
+          name: kos-armonia-standard-033
+          path: ${{ runner.temp }}/kos-armonia-standard/part-033.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 34 }}
+        with:
+          name: kos-armonia-standard-034
+          path: ${{ runner.temp }}/kos-armonia-standard/part-034.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 35 }}
+        with:
+          name: kos-armonia-standard-035
+          path: ${{ runner.temp }}/kos-armonia-standard/part-035.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 36 }}
+        with:
+          name: kos-armonia-standard-036
+          path: ${{ runner.temp }}/kos-armonia-standard/part-036.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 37 }}
+        with:
+          name: kos-armonia-standard-037
+          path: ${{ runner.temp }}/kos-armonia-standard/part-037.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 38 }}
+        with:
+          name: kos-armonia-standard-038
+          path: ${{ runner.temp }}/kos-armonia-standard/part-038.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 39 }}
+        with:
+          name: kos-armonia-standard-039
+          path: ${{ runner.temp }}/kos-armonia-standard/part-039.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 40 }}
+        with:
+          name: kos-armonia-standard-040
+          path: ${{ runner.temp }}/kos-armonia-standard/part-040.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 41 }}
+        with:
+          name: kos-armonia-standard-041
+          path: ${{ runner.temp }}/kos-armonia-standard/part-041.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 42 }}
+        with:
+          name: kos-armonia-standard-042
+          path: ${{ runner.temp }}/kos-armonia-standard/part-042.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 43 }}
+        with:
+          name: kos-armonia-standard-043
+          path: ${{ runner.temp }}/kos-armonia-standard/part-043.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 44 }}
+        with:
+          name: kos-armonia-standard-044
+          path: ${{ runner.temp }}/kos-armonia-standard/part-044.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 45 }}
+        with:
+          name: kos-armonia-standard-045
+          path: ${{ runner.temp }}/kos-armonia-standard/part-045.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 46 }}
+        with:
+          name: kos-armonia-standard-046
+          path: ${{ runner.temp }}/kos-armonia-standard/part-046.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 47 }}
+        with:
+          name: kos-armonia-standard-047
+          path: ${{ runner.temp }}/kos-armonia-standard/part-047.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 48 }}
+        with:
+          name: kos-armonia-standard-048
+          path: ${{ runner.temp }}/kos-armonia-standard/part-048.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 49 }}
+        with:
+          name: kos-armonia-standard-049
+          path: ${{ runner.temp }}/kos-armonia-standard/part-049.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 50 }}
+        with:
+          name: kos-armonia-standard-050
+          path: ${{ runner.temp }}/kos-armonia-standard/part-050.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 51 }}
+        with:
+          name: kos-armonia-standard-051
+          path: ${{ runner.temp }}/kos-armonia-standard/part-051.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 52 }}
+        with:
+          name: kos-armonia-standard-052
+          path: ${{ runner.temp }}/kos-armonia-standard/part-052.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 53 }}
+        with:
+          name: kos-armonia-standard-053
+          path: ${{ runner.temp }}/kos-armonia-standard/part-053.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 54 }}
+        with:
+          name: kos-armonia-standard-054
+          path: ${{ runner.temp }}/kos-armonia-standard/part-054.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 55 }}
+        with:
+          name: kos-armonia-standard-055
+          path: ${{ runner.temp }}/kos-armonia-standard/part-055.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 56 }}
+        with:
+          name: kos-armonia-standard-056
+          path: ${{ runner.temp }}/kos-armonia-standard/part-056.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 57 }}
+        with:
+          name: kos-armonia-standard-057
+          path: ${{ runner.temp }}/kos-armonia-standard/part-057.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 58 }}
+        with:
+          name: kos-armonia-standard-058
+          path: ${{ runner.temp }}/kos-armonia-standard/part-058.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 59 }}
+        with:
+          name: kos-armonia-standard-059
+          path: ${{ runner.temp }}/kos-armonia-standard/part-059.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 60 }}
+        with:
+          name: kos-armonia-standard-060
+          path: ${{ runner.temp }}/kos-armonia-standard/part-060.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 61 }}
+        with:
+          name: kos-armonia-standard-061
+          path: ${{ runner.temp }}/kos-armonia-standard/part-061.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 62 }}
+        with:
+          name: kos-armonia-standard-062
+          path: ${{ runner.temp }}/kos-armonia-standard/part-062.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 63 }}
+        with:
+          name: kos-armonia-standard-063
+          path: ${{ runner.temp }}/kos-armonia-standard/part-063.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 64 }}
+        with:
+          name: kos-armonia-standard-064
+          path: ${{ runner.temp }}/kos-armonia-standard/part-064.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 65 }}
+        with:
+          name: kos-armonia-standard-065
+          path: ${{ runner.temp }}/kos-armonia-standard/part-065.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 66 }}
+        with:
+          name: kos-armonia-standard-066
+          path: ${{ runner.temp }}/kos-armonia-standard/part-066.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 67 }}
+        with:
+          name: kos-armonia-standard-067
+          path: ${{ runner.temp }}/kos-armonia-standard/part-067.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 68 }}
+        with:
+          name: kos-armonia-standard-068
+          path: ${{ runner.temp }}/kos-armonia-standard/part-068.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 69 }}
+        with:
+          name: kos-armonia-standard-069
+          path: ${{ runner.temp }}/kos-armonia-standard/part-069.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 70 }}
+        with:
+          name: kos-armonia-standard-070
+          path: ${{ runner.temp }}/kos-armonia-standard/part-070.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 71 }}
+        with:
+          name: kos-armonia-standard-071
+          path: ${{ runner.temp }}/kos-armonia-standard/part-071.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 72 }}
+        with:
+          name: kos-armonia-standard-072
+          path: ${{ runner.temp }}/kos-armonia-standard/part-072.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 73 }}
+        with:
+          name: kos-armonia-standard-073
+          path: ${{ runner.temp }}/kos-armonia-standard/part-073.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 74 }}
+        with:
+          name: kos-armonia-standard-074
+          path: ${{ runner.temp }}/kos-armonia-standard/part-074.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 75 }}
+        with:
+          name: kos-armonia-standard-075
+          path: ${{ runner.temp }}/kos-armonia-standard/part-075.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 76 }}
+        with:
+          name: kos-armonia-standard-076
+          path: ${{ runner.temp }}/kos-armonia-standard/part-076.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 77 }}
+        with:
+          name: kos-armonia-standard-077
+          path: ${{ runner.temp }}/kos-armonia-standard/part-077.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 78 }}
+        with:
+          name: kos-armonia-standard-078
+          path: ${{ runner.temp }}/kos-armonia-standard/part-078.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ steps.consume.outputs.parts > 79 }}
+        with:
+          name: kos-armonia-standard-079
+          path: ${{ runner.temp }}/kos-armonia-standard/part-079.cms
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
