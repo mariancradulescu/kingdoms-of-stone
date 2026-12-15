@@ -122,6 +122,28 @@ def run(out):
                                 receipt["clear_codec_streams_verified"]+=1
                             except (OSError,ValueError,zlib.error) as e:
                                 row["status"]="clear_codec_rejected";row["error_type"]=type(e).__name__
+                        # The previous actual ten-pack run established a
+                        # 24-byte shared prefix. Test the hypothesis of a clear
+                        # standard frame immediately following that prefix.
+                        # Only recognized codec signatures are accepted.
+                        post=codec_at_zero(head[24:])
+                        row["clear_frame_after_common_prefix"]=post
+                        if post:
+                            clear=work/"post-prefix.bin"
+                            try:
+                                with path.open("rb") as src,clear.open("xb") as dst:
+                                    src.seek(24)
+                                    while b:=src.read(CHUNK): dst.write(b)
+                                row["post_prefix_result"]=stream_clear(clear,post)
+                                row["post_prefix_status"]="clear_codec_stream_verified"
+                                receipt["clear_codec_streams_verified"]+=1
+                            except (OSError,ValueError,zlib.error) as e:
+                                row["post_prefix_status"]="clear_codec_rejected"
+                                row["post_prefix_error_type"]=type(e).__name__
+                            finally:
+                                clear.unlink(missing_ok=True)
+                        else:
+                            row["post_prefix_status"]="no_recognized_clear_frame"
                         receipt["packs"].append(row)
                     finally: path.unlink(missing_ok=True)
                 # Compare common framing without exposing raw proprietary bytes.
@@ -129,7 +151,9 @@ def run(out):
                 for column in zip(*heads):
                     if len(set(column))!=1: break
                     common+=1
+                if common!=24: raise ValueError("previous common prefix not reproduced")
                 receipt["common_prefix_bytes_all_packs"]=common
+                receipt["post_prefix_clear_streams_verified"]=sum(r.get("post_prefix_status")=="clear_codec_stream_verified" for r in receipt["packs"])
                 receipt["same_first_4_byte_signature_groups"]=len(set(h[:4] for h in heads))
                 receipt["same_first_16_byte_signature_groups"]=len(set(h[:16] for h in heads))
                 receipt["verified_pack_count"]=len(receipt["packs"])
