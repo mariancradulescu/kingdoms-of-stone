@@ -44,7 +44,7 @@ impl AutoFarm {
         let name = name.to_lowercase();
         let matched = self.filters.iter().any(|entry| {
             if let Ok(id) = entry.parse::<u32>() { id == vnum }
-            else { (vnum == 1 && entry == "yang") || name.contains(entry) }
+            else { (vnum == 1 && entry == "yang") || name.contains(entry.as_str()) }
         });
         match self.mode { LootMode::All => true, LootMode::Include => matched,
             LootMode::Exclude => !matched }
@@ -179,7 +179,7 @@ patch(p,"                Action::Settings(settings) => self.change_settings(sett
                 Action::AutoFarm(id, value) => {
                     let before = self.game.auto_farm.active();
                     self.game.configure_auto(&id,&value,&world,now);
-                    if before && !self.game.auto_farm.active()
+                    if before && (matches!(id.as_str(), "hunt" | "loot" | "stop") || !self.game.auto_farm.active())
                         && let Some(connection) = &self.connection {
                         connection.remote.send(Command::Stop);
                     }
@@ -201,7 +201,7 @@ patch(p,"        let game = &mut self.client.game;\n        game.fighter.stop();
 patch(p,"        game.charging = None;\n        match picked {","        game.cancel_auto_farm();\n        game.charging = None;\n        match picked {")
 patch(p,"        self.client.game.gatherer.stop();\n        self.client.game.talker.stop();\n        self.client.game.fighter.key_down(target);","        self.client.game.cancel_auto_farm();\n        self.client.game.gatherer.stop();\n        self.client.game.talker.stop();\n        self.client.game.fighter.key_down(target);")
 patch(p,"        if game.steering.press(way) {","        if game.steering.press(way) {\n            game.cancel_auto_farm();")
-patch(p,"            WindowEvent::Focused(false) => {","            WindowEvent::Focused(false) => {\n                self.client.game.cancel_auto_farm();\n                if let Some(connection) = &self.client.connection { connection.remote.send(Command::Stop); }")
+patch(p,"            WindowEvent::Focused(false) => {","            WindowEvent::Focused(false) => {\n                if self.client.game.auto_farm.active() {\n                    self.client.game.cancel_auto_farm();\n                    if let Some(connection) = &self.client.connection { connection.remote.send(Command::Stop); }\n                }")
 
 patch(p,"    #[test]\n    fn a_skill_aims_at_a_foe_a_friend_or_us_within_reach()",'''    #[test]
     fn kos_auto_farm_bounds_filters_and_ownership() {
@@ -264,9 +264,10 @@ patch(p,"    windows: [",'''    windows: [
                 (id: "auto.plus", pos: (232,108), size: (72,28), kind: Button(skin: "large_button", text: "+")),
                 (id: "auto.mode", pos: (16,142), size: (288,28), kind: Button(skin: "xlarge_button", text: "All loot")),
                 (pos: (16,174), size: (288,18), kind: Text(text: "Names or IDs, comma separated")),
-                (pos: (16,194), size: (288,22), kind: Panel(skin: "field"), children: [
+                (pos: (16,194), size: (210,22), kind: Panel(skin: "field"), children: [
                     (id: "auto.filter", pos: (4,2), size: (Fill(4),18), kind: Edit(max_chars: 100)),
                 ]),
+                (id: "auto.apply", pos: (230,194), size: (74,22), kind: Button(skin: "large_button", text: "Apply")),
                 (id: "auto.stop", pos: (16,218), size: (138,24), kind: Button(skin: "large_button", text: "Stop")),
                 (id: "auto.close", pos: (166,218), size: (138,24), kind: Button(skin: "large_button", text: "Close")),
             ],
@@ -285,6 +286,11 @@ patch(p,"                UiEvent::Clicked(id) => {\n                    if self.
                             }
                             "auto.close" => { self.ui.blur(); self.ui.set_visible("auto.panel",false); }
                             "auto.filter" => { self.ui.focus("auto.filter"); }
+                            "auto.apply" => {
+                                let value = self.ui.text("auto.filter").unwrap_or("").to_owned();
+                                self.ui.blur();
+                                self.actions.push(Action::AutoFarm("filter".to_owned(),value));
+                            }
                             _ => self.actions.push(Action::AutoFarm(id.trim_start_matches("auto.").to_owned(),String::new())),
                         }
                     } else if self.screen == Screen::Game''')
@@ -300,3 +306,33 @@ patch(p,"            Key::Named(NamedKey::Escape) => {\n                if self.
                     return true;
                 }
                 if self.menu.cancel''')
+
+# UI interaction uses actual pointer events, not a mock panel.
+patch("crates/m2-cli/src/screens.rs", "    #[test]\n    fn the_character_window_opens_by_key_and_from_the_taskbar()", '''    #[test]
+    fn kos_auto_farm_panel_actions() {
+        let mut interface = interface();
+        interface.follow(Progress::Playing, &World::default());
+        assert!(interface.ui.is_visible("auto.openbox"));
+        assert!(!interface.ui.is_visible("auto.panel"));
+        assert!(click(&mut interface,"auto.open").is_empty());
+        assert!(interface.ui.is_visible("auto.panel"));
+        assert!(matches!(click(&mut interface,"auto.hunt").as_slice(),
+            [Action::AutoFarm(id,value)] if id == "hunt" && value.is_empty()));
+        assert!(matches!(click(&mut interface,"auto.loot").as_slice(),
+            [Action::AutoFarm(id,_)] if id == "loot"));
+        assert!(matches!(click(&mut interface,"auto.mode").as_slice(),
+            [Action::AutoFarm(id,_)] if id == "mode"));
+        interface.ui.set_text("auto.filter","50, potion");
+        assert!(matches!(click(&mut interface,"auto.apply").as_slice(),
+            [Action::AutoFarm(id,value)] if id == "filter" && value == "50, potion"));
+        assert!(matches!(click(&mut interface,"auto.stop").as_slice(),
+            [Action::AutoFarm(id,_)] if id == "stop"));
+        assert!(click(&mut interface,"auto.close").is_empty());
+        assert!(!interface.ui.is_visible("auto.panel"));
+        interface.follow(Progress::Offline, &World::default());
+        assert!(!interface.ui.is_visible("auto.openbox"));
+        println!("KOS_NATIVE_AUTO_FARM_UI_PASS");
+    }
+
+    #[test]
+    fn the_character_window_opens_by_key_and_from_the_taskbar()''')
