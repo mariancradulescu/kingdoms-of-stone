@@ -1,4 +1,7 @@
-name: Original GoodTimes ARM64 Android Preview startup
+name: Original GoodTimes ARM64 Android TCG startup
+concurrency:
+  group: goodtimes-arm64-tcg-${{ github.ref }}
+  cancel-in-progress: false
 on:
   pull_request:
     branches: [main]
@@ -7,35 +10,38 @@ permissions:
   contents: read
 jobs:
   arm64-startup:
-    runs-on: macos-15
-    timeout-minutes: 50
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
     steps:
-      - name: Qualify stock ARM64 Preview emulator before downloading client
+      - name: Qualify stock ARM64 software emulator before downloading client
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/arm64-receipt" "$RUNNER_TEMP/kos-preview-sdk" "$RUNNER_TEMP/kos-preview-avd/kos_arm64.avd"
-          test "$(uname -m)" = arm64
+          test "$(uname -m)" = x86_64
           export OLD_SDK="$ANDROID_HOME"
           export NEW_SDK="$RUNNER_TEMP/kos-preview-sdk"
           export ANDROID_AVD_HOME="$RUNNER_TEMP/kos-preview-avd"
           cp -R "$OLD_SDK/licenses" "$NEW_SDK/"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libgl1 libgl1-mesa-dri libxkbcommon0 libpulse0
           ln -s "$OLD_SDK/platform-tools" "$NEW_SDK/platform-tools"
-          "$OLD_SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$NEW_SDK" --channel=3 --install "emulators;latest" "system-images;android-37.0;default;arm64-v8a"
-          test -x "$NEW_SDK/emulators/latest/emulator"
-          "$NEW_SDK/emulators/latest/bin/qemu-system-aarch64" --version | tee "$RUNNER_TEMP/arm64-receipt/qemu-version.txt"
+          "$OLD_SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$NEW_SDK" --channel=3 --install "emulator" "system-images;android-35;google_apis;arm64-v8a"
+          test -x "$NEW_SDK/emulator/emulator"
+          "$NEW_SDK/emulator/emulator" -version | tee "$RUNNER_TEMP/arm64-receipt/qemu-version.txt"
+          test -x "$NEW_SDK/emulator/qemu/linux-x86_64/qemu-system-aarch64"
           cat > "$ANDROID_AVD_HOME/kos_arm64.ini" <<EOF
           avd.ini.encoding=UTF-8
           path=$ANDROID_AVD_HOME/kos_arm64.avd
           path.rel=avd/kos_arm64.avd
-          target=android-37
+          target=android-35
           EOF
           cat > "$ANDROID_AVD_HOME/kos_arm64.avd/config.ini" <<'EOF'
           AvdId=kos_arm64
           avd.ini.displayname=kos_arm64
-          image.sysdir.1=system-images/android-37.0/default/arm64-v8a/
-          target=android-37
-          tag.id=default
+          image.sysdir.1=system-images/android-35/google_apis/arm64-v8a/
+          target=android-35
+          tag.id=google_apis
           abi.type=arm64-v8a
           hw.cpu.arch=arm64
           hw.ramSize=2048
@@ -47,18 +53,18 @@ jobs:
           export ANDROID_HOME="$NEW_SDK" ANDROID_SDK_ROOT="$NEW_SDK" ANDROID_I_WANT_MY_TCG=yes
           export PATH="$NEW_SDK/platform-tools:$PATH"
           df -h "$RUNNER_TEMP"
-          nohup "$NEW_SDK/emulators/latest/emulator" -avd kos_arm64 -accel off -gpu lavapipe -no-window -no-boot-anim -cores 4 -memory 2048 > "$RUNNER_TEMP/kos-preview-emulator.log" 2>&1 &
+          nohup "$NEW_SDK/emulator/emulator" -avd kos_arm64 -accel off -gpu software -no-snapshot -no-window -no-boot-anim -cores 4 -memory 4096 > "$RUNNER_TEMP/kos-preview-emulator.log" 2>&1 &
           pid=$!
           python3 - "$pid" <<'PY'
           import json,os,subprocess as sp,time,sys
           from pathlib import Path
           path=Path(os.environ["RUNNER_TEMP"])/"arm64-receipt/boot.json"
           pid=int(sys.argv[1])
-          result={"host_arch":"arm64","guest_boot":False,"client_started":False}
+          result={"host_arch":"x86_64","guest_boot":False,"client_started":False}
           def adb(*args):
               return sp.run(["adb",*args],capture_output=True,text=True,timeout=20).stdout.strip()
           try:
-              for _ in range(120):
+              for _ in range(180):
                   try:
                       if adb("shell","getprop","sys.boot_completed")=="1":
                           result["guest_boot"]=True
@@ -87,8 +93,8 @@ jobs:
           source "$RUNNER_TEMP/kos-arm64-venv/bin/activate"
           pip install gdown==5.2.0
           gdown '1rPcDp8NBDvRHeTX5XNAMTb5AMGDVPdkP' -O "$RUNNER_TEMP/kos-arm64-app/original.apk"
-          test "$(stat -f %z "$RUNNER_TEMP/kos-arm64-app/original.apk")" -eq 52436660
-          echo "b3422a69a152dc8086c981a01efc7933de49a1d7d6091deaa3a17b36a29ca802  $RUNNER_TEMP/kos-arm64-app/original.apk" | shasum -a 256 -c -
+          test "$(stat -c %s "$RUNNER_TEMP/kos-arm64-app/original.apk")" -eq 52436660
+          echo "b3422a69a152dc8086c981a01efc7933de49a1d7d6091deaa3a17b36a29ca802  $RUNNER_TEMP/kos-arm64-app/original.apk" | sha256sum -c -
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;35.0.1"
           "$ANDROID_HOME/build-tools/35.0.1/apksigner" verify --print-certs "$RUNNER_TEMP/kos-arm64-app/original.apk" > "$RUNNER_TEMP/kos-arm64-app/signature.txt"
           grep -q 'certificate SHA-256 digest: fe2b3ce7d3877269bb8d1785e19ca4ab1d9e61eab7dd39b81424828f3fad5537' "$RUNNER_TEMP/kos-arm64-app/signature.txt"
