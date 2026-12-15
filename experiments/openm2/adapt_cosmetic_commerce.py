@@ -389,3 +389,225 @@ end=content.index("\n[[package]]",start)
 block=content[start:end]
 assert block.count(' "secrecy",\n')==1 and '"serde"' not in block
 lock.write_text(content[:start]+block.replace(' "secrecy",\n',' "secrecy",\n "serde",\n')+content[end:])
+
+pg="crates/m2-server/src/store/postgres.rs"
+patch(pg,'''        include_str!("migrations/0013_level_growth.sql"),
+    ),
+];''','''        include_str!("migrations/0013_level_growth.sql"),
+    ),
+    (
+        14,
+        "cosmetic commerce",
+        include_str!("migrations/0014_cosmetic_commerce.sql"),
+    ),
+];''')
+(workspace/"crates/m2-server/src/store/migrations/0014_cosmetic_commerce.sql").write_text(r'''
+-- Immutable product identity: a changed offer must receive a new SKU.
+CREATE TABLE cosmetic_offers (
+    sku text PRIMARY KEY,
+    definition text NOT NULL
+);
+-- A provider transaction has one account globally. Reversal history is
+-- retained independently of character saves; account numbers are not reused.
+CREATE TABLE cosmetic_transactions (
+    provider text NOT NULL,
+    transaction_id text NOT NULL,
+    account_id bigint NOT NULL CHECK (account_id > 0),
+    sku text NOT NULL REFERENCES cosmetic_offers(sku),
+    state text NOT NULL,
+    PRIMARY KEY(provider, transaction_id)
+);
+CREATE INDEX cosmetic_transactions_account ON cosmetic_transactions(account_id);
+''')
+with (workspace/pg).open("a") as out:
+    out.write(r'''
+
+// Trusted backend storage API only: not a client request or payment verifier.
+use m2_server_core::cosmetics::{
+    CosmeticLedger, Grant, Offer, Outcome, TransactionSnapshot, VerifiedEvent,
+};
+
+fn commerce_error(error: m2_server_core::cosmetics::Refusal) -> anyhow::Error {
+    anyhow::anyhow!("cosmetic event refused: {error:?}")
+}
+
+impl PgStore {
+    /// Register immutable commercial grants. Serialize catalogue changes only;
+    /// purchases lock their own provider transaction, not the whole catalogue.
+    pub async fn register_cosmetic_offer(&self, offer: Offer) -> anyhow::Result<()> {
+        let mut tx=self.pool.begin().await?;
+        sqlx::query("SELECT pg_advisory_xact_lock($1)")
+            .bind(0x6f70_656e_6d32_6301_i64).execute(&mut *tx).await?;
+        let rows:Vec<String>=sqlx::query_scalar("SELECT definition FROM cosmetic_offers")
+            .fetch_all(&mut *tx).await?;
+        let mut offers=rows.iter().map(|s|serde_json::from_str::<Offer>(s))
+            .collect::<Result<Vec<_>,_>>()?;
+        if let Some(old)=offers.iter().find(|o|o.sku==offer.sku) {
+            anyhow::ensure!(*old==offer,"existing cosmetic SKU is immutable");
+            tx.commit().await?;
+            return Ok(());
+        }
+        offers.push(offer.clone());
+        CosmeticLedger::new(offers).map_err(commerce_error)?;
+        sqlx::query("INSERT INTO cosmetic_offers(sku,definition) VALUES ($1,$2)")
+            .bind(&offer.sku).bind(serde_json::to_string(&offer)?)
+            .execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Atomically apply one already provider-verified event. The provider
+    /// token must be normalized by the trusted edge before calling this API.
+    pub async fn apply_verified_cosmetic_event(&self,event:&VerifiedEvent)->anyhow::Result<Outcome> {
+        let (token,account,sku)=event.identity();
+        let account_id=i64::try_from(account.0)?;
+        let mut tx=self.pool.begin().await?;
+        let exists:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM accounts WHERE id=$1)")
+            .bind(account_id).fetch_one(&mut *tx).await?;
+        anyhow::ensure!(exists,"cosmetic account does not exist");
+        let definition:String=sqlx::query_scalar("SELECT definition FROM cosmetic_offers WHERE sku=$1")
+            .bind(sku).fetch_one(&mut *tx).await?;
+        let offer:Offer=serde_json::from_str(&definition)?;
+        anyhow::ensure!(offer.sku==sku,"stored cosmetic catalogue key mismatch");
+        if !matches!(event,VerifiedEvent::Subscription{..}) {
+            let mut initial=CosmeticLedger::new([offer.clone()]).map_err(commerce_error)?;
+            let result=event.apply(&mut initial).map_err(commerce_error)?;
+            let snapshot=initial.snapshot(token).ok_or_else(||anyhow::anyhow!("missing cosmetic state"))?;
+            let inserted=sqlx::query("INSERT INTO cosmetic_transactions(provider,transaction_id,account_id,sku,state)
+                VALUES($1,$2,$3,$4,$5) ON CONFLICT(provider,transaction_id) DO NOTHING")
+                .bind(&token.provider).bind(&token.id).bind(account_id).bind(sku)
+                .bind(serde_json::to_string(&snapshot)?).execute(&mut *tx).await?;
+            if inserted.rows_affected()==1 {
+                tx.commit().await?;
+                return Ok(result);
+            }
+        }
+        let row=sqlx::query("SELECT account_id,sku,state FROM cosmetic_transactions
+            WHERE provider=$1 AND transaction_id=$2 FOR UPDATE")
+            .bind(&token.provider).bind(&token.id).fetch_one(&mut *tx).await?;
+        let stored_account:i64=row.try_get("account_id")?;
+        let stored_sku:String=row.try_get("sku")?;
+        anyhow::ensure!(stored_account==account_id && stored_sku==sku,"conflicting cosmetic transaction");
+        let state:String=row.try_get("state")?;
+        let snapshot:TransactionSnapshot=serde_json::from_str(&state)?;
+        let purchase=snapshot.purchase();
+        anyhow::ensure!(&purchase.transaction==token && purchase.account==account && purchase.sku==sku,
+            "stored cosmetic transaction key mismatch");
+        let mut ledger=CosmeticLedger::new([offer]).map_err(commerce_error)?;
+        ledger.restore(snapshot).map_err(commerce_error)?;
+        let result=event.apply(&mut ledger).map_err(commerce_error)?;
+        let next=ledger.snapshot(token).ok_or_else(||anyhow::anyhow!("missing cosmetic state"))?;
+        let updated=serde_json::to_string(&next)?;
+        if updated!=state {
+            sqlx::query("UPDATE cosmetic_transactions SET state=$3 WHERE provider=$1 AND transaction_id=$2")
+                .bind(&token.provider).bind(&token.id).bind(updated).execute(&mut *tx).await?;
+        }
+        tx.commit().await?;
+        Ok(result)
+    }
+
+    /// Restore current grants from durable rows, scoped to one account.
+    /// No power, items, Yang or character stats are read or written here.
+    pub async fn cosmetic_appearances(&self,account:AccountId,now:u64)->anyhow::Result<Vec<Grant>> {
+        let rows=sqlx::query("SELECT t.provider,t.transaction_id,t.sku,t.state,o.definition
+            FROM cosmetic_transactions t JOIN cosmetic_offers o ON o.sku=t.sku
+            JOIN accounts a ON a.id=t.account_id WHERE t.account_id=$1")
+            .bind(i64::try_from(account.0)?).fetch_all(&self.pool).await?;
+        let mut offers=std::collections::BTreeMap::new();
+        let mut snapshots=Vec::new();
+        for row in rows {
+            let sku:String=row.try_get("sku")?;
+            let definition:String=row.try_get("definition")?;
+            let offer:Offer=serde_json::from_str(&definition)?;
+            anyhow::ensure!(offer.sku==sku,"stored cosmetic catalogue key mismatch");
+            offers.insert(sku.clone(),offer);
+            let state:String=row.try_get("state")?;
+            let snapshot:TransactionSnapshot=serde_json::from_str(&state)?;
+            let p=snapshot.purchase();
+            let provider:String=row.try_get("provider")?;
+            let id:String=row.try_get("transaction_id")?;
+            anyhow::ensure!(p.account==account && p.sku==sku &&
+                p.transaction.provider==provider && p.transaction.id==id,"stored cosmetic transaction key mismatch");
+            snapshots.push(snapshot);
+        }
+        let mut ledger=CosmeticLedger::new(offers.into_values()).map_err(commerce_error)?;
+        for snapshot in snapshots { ledger.restore(snapshot).map_err(commerce_error)?; }
+        Ok(ledger.appearances(account,now).into_iter().cloned().collect())
+    }
+}
+''')
+tests="crates/m2-server/tests/storage.rs"
+patch(tests,"[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]",
+            "[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]")
+patch(tests,"[6, 7, 8, 9, 10, 11, 12, 13]","[6, 7, 8, 9, 10, 11, 12, 13, 14]")
+with (workspace/tests).open("a") as out:
+    out.write(r'''
+
+#[test]
+fn kos_cosmetic_postgres_restart_and_concurrent_replay() {
+    use m2_server_core::cosmetics::*;
+    let harness=Harness::new();
+    let schema=Schema::create(&harness).expect("commerce qualification requires PostgreSQL");
+    let store=harness.postgres(&schema);
+    let account=|subject:&str|match harness.runtime.block_on(store.handle(StoreRequest::IdentityLogin{
+        provider:"example".into(),issuer:ISSUER.into(),subject:subject.into()
+    })) {
+        StoreAnswer::LoginChecked(result)=>result.unwrap().id,
+        other=>panic!("{other:?}"),
+    };
+    let alice=account("cosmetic-alice");
+    let bob=account("cosmetic-bob");
+    let offer=Offer{sku:"costume.a".into(),recurring:false,
+        grants:vec![Grant{appearance:"costume.red".into(),kind:Cosmetic::Costume}]};
+    let vip=Offer{sku:"vip.a".into(),recurring:true,
+        grants:vec![Grant{appearance:"vip.badge".into(),kind:Cosmetic::SocialVip}]};
+    let purchase=Purchase{transaction:Transaction{provider:"test".into(),id:"test-1".into()},
+        account:alice,sku:offer.sku.clone(),term:Term::Permanent};
+    let sub=Purchase{transaction:Transaction{provider:"test".into(),id:"test-2".into()},
+        account:alice,sku:vip.sku.clone(),term:Term::Until(100)};
+    let tombstone=Purchase{transaction:Transaction{provider:"test".into(),id:"test-3".into()},..purchase.clone()};
+    harness.runtime.block_on(async{
+        let first=PgStore::connect_with(schema.options()).await.unwrap();
+        first.register_cosmetic_offer(offer.clone()).await.unwrap();
+        first.register_cosmetic_offer(offer.clone()).await.unwrap();
+        let mut changed=offer.clone(); changed.grants[0].appearance="costume.blue".into();
+        assert!(first.register_cosmetic_offer(changed).await.is_err());
+        first.register_cosmetic_offer(vip).await.unwrap();
+        let event=VerifiedEvent::Purchase(purchase.clone());
+        let second=PgStore::connect_with(schema.options()).await.unwrap();
+        let (a,b)=tokio::join!(first.apply_verified_cosmetic_event(&event),
+            second.apply_verified_cosmetic_event(&event));
+        let (a,b)=(a.unwrap(),b.unwrap());
+        assert!(matches!((a,b),(Outcome::Applied,Outcome::AlreadyApplied)|(Outcome::AlreadyApplied,Outcome::Applied)));
+        let mut stolen=purchase.clone();stolen.account=bob;
+        assert!(second.apply_verified_cosmetic_event(&VerifiedEvent::Purchase(stolen)).await.is_err());
+        first.apply_verified_cosmetic_event(&VerifiedEvent::Purchase(sub.clone())).await.unwrap();
+        first.apply_verified_cosmetic_event(&VerifiedEvent::Subscription{
+            transaction:sub.transaction.clone(),account:alice,sku:sub.sku.clone(),revision:1,
+            access:SubscriptionAccess::Until(200)}).await.unwrap();
+        first.apply_verified_cosmetic_event(&VerifiedEvent::Refund(tombstone.clone())).await.unwrap();
+        first.close().await;second.close().await;
+
+        let reopened=PgStore::connect_with(schema.options()).await.unwrap();
+        assert_eq!(reopened.cosmetic_appearances(alice,150).await.unwrap().len(),2);
+        assert!(reopened.cosmetic_appearances(bob,150).await.unwrap().is_empty());
+        assert_eq!(reopened.apply_verified_cosmetic_event(&VerifiedEvent::Purchase(tombstone)).await.unwrap(),
+            Outcome::RefundedBeforeGrant);
+        reopened.apply_verified_cosmetic_event(&VerifiedEvent::Refund(purchase.clone())).await.unwrap();
+        reopened.apply_verified_cosmetic_event(&VerifiedEvent::Subscription{
+            transaction:sub.transaction.clone(),account:alice,sku:sub.sku.clone(),revision:2,
+            access:SubscriptionAccess::Suspended}).await.unwrap();
+        reopened.close().await;
+        let again=PgStore::connect_with(schema.options()).await.unwrap();
+        assert!(again.cosmetic_appearances(alice,150).await.unwrap().is_empty());
+        assert_eq!(again.apply_verified_cosmetic_event(&VerifiedEvent::Subscription{
+            transaction:sub.transaction.clone(),account:alice,sku:sub.sku.clone(),revision:1,
+            access:SubscriptionAccess::Until(300)}).await.unwrap(),Outcome::StaleRevision);
+        assert!(again.cosmetic_appearances(alice,150).await.unwrap().is_empty());
+        again.close().await;
+        store.close().await;
+    });
+    schema.drop(&harness);
+    println!("KOS_COSMETIC_POSTGRES_RESTART_CONCURRENT_PASS");
+}
+''')
