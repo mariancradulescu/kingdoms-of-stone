@@ -8,7 +8,7 @@ permissions:
 jobs:
   install-and-start:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - name: Acquire official publicly offered Android package
         shell: bash
@@ -61,6 +61,12 @@ jobs:
           export ANDROID_AVD_HOME="$RUNNER_TEMP/goodtimes-avd"
           mkdir -p "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME"
           printf 'no\n' | avdmanager create avd --force --name goodtimes_original --package "system-images;android-35;google_apis;x86_64" --path "$ANDROID_AVD_HOME/goodtimes_original.avd"
+          # Publisher updater requires 9,121,849,075 bytes (49525509266).
+          # Provision the existing disposable AVD normally, not an APK change.
+          config="$ANDROID_AVD_HOME/goodtimes_original.avd/config.ini"
+          sed -i '/^disk\.dataPartition\.size[[:space:]]*=/d' "$config"
+          printf '\ndisk.dataPartition.size=16G\n' >> "$config"
+          df -h "$RUNNER_TEMP"
           nohup emulator -avd goodtimes_original -no-window -no-audio -no-snapshot -no-boot-anim -gpu swangle > "$RUNNER_TEMP/goodtimes/emulator.log" 2>&1 &
           for i in $(seq 1 100); do
             if adb devices | grep -Eq '^emulator-[0-9]+[[:space:]]+device$' && [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; then break; fi
@@ -82,6 +88,16 @@ jobs:
           try:
               r["emulator_abis"]=adb("shell","getprop","ro.product.cpu.abilist").stdout.strip()
               r["offline_mode_requested"]=True
+              def data_free():
+                  lines=adb("shell","df","-k","/data").stdout.strip().splitlines()
+                  if len(lines)<2: return None
+                  fields=lines[-1].split()
+                  try: return int(fields[3])*1024
+                  except (IndexError,ValueError): return None
+              r["publisher_reported_required_bytes"]=9121849075
+              r["guest_data_free_bytes_before_install"]=data_free()
+              r["host_temp_free_bytes_before_install"]=__import__("shutil").disk_usage(root).free
+              r["requested_avd_data_partition_bytes"]=16*1024**3
               install=adb("install",str(root/"goodtimes/original.apk"))
               r["install_exit_code"]=install.returncode
               r["install_result"]=install.stdout.strip()[-300:]
@@ -226,15 +242,19 @@ jobs:
                   begin=received()
                   time.sleep(8)
                   r["online_retry"]=retry_visible_update()
+                  r["guest_data_free_bytes_before_online_observation"]=data_free()
                   observations=[]
-                  for _ in range(18):
+                  for _ in range(60):
                       time.sleep(12)
                       state=ui_state()
                       delta=max(0,received()-begin)
                       state["emulator_rx_delta_bytes"]=delta
+                      state["guest_data_free_bytes"]=data_free()
                       observations.append(state)
-                      if delta>1024*1024*1024:
+                      if delta>12*1024**3:
                           r["online_stop_reason"]="traffic_budget";break
+                      if len(observations)>=3 and all(any("not enough disk space" in label.lower() for label in x["status_labels"]) for x in observations[-3:]):
+                          r["online_stop_reason"]="publisher_storage_refusal";break
                       if any(not c.endswith("PatchActivity") for c in state["resumed_components"]):
                           r["online_stop_reason"]="other_activity_observed";break
                   # Diagnose process failure separately from the UI state.
