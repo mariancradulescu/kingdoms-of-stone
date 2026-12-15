@@ -40,7 +40,7 @@ def acquire_exact_hyperion(dest):
         except (ValueError,subprocess.CalledProcessError):
             dest.unlink(missing_ok=True)
             if attempt==0: time.sleep(8)
-    page="https://www.hyperion2.ro/download"
+    pages=("https://hyperion2.ro/download","https://www.hyperion2.ro/download")
     official={"hyperion2.ro","www.hyperion2.ro"}
     class Links(HTMLParser):
         def __init__(self):
@@ -50,27 +50,39 @@ def acquire_exact_hyperion(dest):
             if tag=="a":
                 a=dict(attrs)
                 if a.get("href"): self.links.append(a["href"])
-    with urlopen(Request(page,headers={"User-Agent":"KOS-source-verification/1.0"}),timeout=30) as response:
-        if urlsplit(response.geturl()).hostname not in official:
-            raise ValueError("publisher page redirected outside official domain")
-        html=response.read(2*1024**2+1)
-        if len(html)>2*1024**2:
-            raise ValueError("publisher page exceeds bounded read")
-    parser=Links(); parser.feed(html.decode("utf-8",errors="replace"))
     candidates=[]
-    for href in parser.links:
-        url=urljoin(page,href)
-        p=urlsplit(url)
-        if p.scheme!="https" or p.username or p.password: continue
-        if p.hostname in official and (p.path.lower().endswith((".rar",".zip",".7z")) or
-            (p.path.rstrip("/")!="/download" and p.path.lower().startswith(("/download/","/downloads/","/client/")))):
-            candidates.append(("direct",url))
-        elif p.hostname=="drive.google.com":
-            m=__import__("re").fullmatch(r"/file/d/([A-Za-z0-9_-]+)/view/?",p.path)
-            ids=parse_qs(p.query).get("id",[])
-            ident=m.group(1) if m else ids[0] if p.path in ("/uc","/open") and len(ids)==1 else ""
-            if __import__("re").fullmatch(r"[A-Za-z0-9_-]{20,100}",ident):
-                candidates.append(("drive",ident))
+    page_errors=[]
+    for page in pages:
+        try:
+            with urlopen(Request(page,headers={"User-Agent":"KOS-source-verification/1.0"}),timeout=30) as response:
+                if urlsplit(response.geturl()).hostname not in official:
+                    raise ValueError("publisher page redirected outside official domain")
+                base=response.geturl()
+                html=response.read(2*1024**2+1)
+                if len(html)>2*1024**2:
+                    raise ValueError("publisher page exceeds bounded read")
+        except (OSError,ValueError) as e:
+            page_errors.append(type(e).__name__)
+            continue
+        parser=Links(); parser.feed(html.decode("utf-8",errors="replace"))
+        for href in parser.links:
+            url=urljoin(base,href)
+            p=urlsplit(url)
+            if p.scheme!="https" or p.username or p.password: continue
+            if p.hostname in official and (p.path.lower().endswith((".rar",".zip",".7z")) or
+                (p.path.rstrip("/")!="/download" and p.path.lower().startswith(("/download/","/downloads/","/client/")))):
+                candidates.append(("direct",url))
+            elif p.hostname=="drive.google.com":
+                m=__import__("re").fullmatch(r"/file/d/([A-Za-z0-9_-]+)/view/?",p.path)
+                ids=parse_qs(p.query).get("id",[])
+                ident=m.group(1) if m else ids[0] if p.path in ("/uc","/open") and len(ids)==1 else ""
+                if __import__("re").fullmatch(r"[A-Za-z0-9_-]{20,100}",ident):
+                    candidates.append(("drive",ident))
+            elif p.path.lower().endswith((".rar",".zip",".7z")) and p.hostname and not p.port:
+                # The official page may advertise a direct CDN link.
+                # No credentials are sent; exact original size and SHA required.
+                candidates.append(("direct",url))
+    print("KOS_HYPERION_PUBLIC_SOURCE_ROUTES",len(candidates),"page_errors",",".join(page_errors),flush=True)
     candidates=list(dict.fromkeys(candidates))
     if not candidates or len(candidates)>6:
         raise ValueError("no unambiguous publisher download candidates")
