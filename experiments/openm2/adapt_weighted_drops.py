@@ -70,6 +70,17 @@ patch('crates/m2-content/src/validate.rs', '''    let chance = d.chance.is_finit
         ctx.error(loc, "invalid independent chance or kill pool fields".to_owned());
     }
     monster && item && chance''')
+# Persist successful pickup through the existing character-save path. Refusals
+# return before this point. Ground is removed before the save is requested.
+patch('crates/m2-server-core/src/server/ground.rs', '''        self.remove_ground(vid);
+    }
+
+    /// What monster''', '''        self.remove_ground(vid);
+        self.save(now, conn);
+    }
+
+    /// What monster''')
+
 patch('crates/m2-server-core/src/server/ground.rs', '''        for drop in content.drops(vnum) {
             if drop.min_killer_level > 0''', '''        for drop in content.drops(vnum) {
             // Pool members are never independent rolls.
@@ -149,12 +160,55 @@ kill_weight = 3
     let mut h = Harness::with_content(Config::default(), restored);
     h.quiet_ticks = true;
     let game = warrior(&mut h, "alice", "Alice");
+    let bob = warrior(&mut h, "bob", "Bob");
     h.walk(game, 1, HOPPER_AT.0, HOPPER_AT.1 - 300);
+    h.walk(bob, 1, HOPPER_AT.0 + 200, HOPPER_AT.1 - 300);
     h.wait(3_000);
     h.attack(game, HOPPER);
     let ground = h.ground_seen(game);
     assert!(ground.iter().any(|&(_, vnum)| vnum == PEBBLE));
     assert_eq!(ground.iter().filter(|&&(_, vnum)| vnum == RED_DROP || vnum == BLUE_DROP).count(), 1);
+    assert_eq!(ground, h.ground_seen(bob));
+    let (pool_vid, pool_item) = *ground.iter().find(|&&(_, vnum)| vnum == RED_DROP || vnum == BLUE_DROP).unwrap();
+    let pebble_vid = ground.iter().find(|&&(_, vnum)| vnum == PEBBLE).unwrap().0;
+    let gold_vid = ground.iter().find(|&&(_, vnum)| vnum == 1).unwrap().0;
+    let saved = |h: &Harness, name: &str| {
+        let c = &h.store.characters.values().find(|(_, c)| c.name == name).unwrap().1;
+        let mut rows = c.items.iter().map(|i| (i.slot, i.vnum, i.count)).collect::<Vec<_>>();
+        rows.sort_unstable();
+        (c.gold, rows)
+    };
+    let count = |state: &(u32, Vec<(u16, u32, u8)>), vnum| -> u32 {
+        state.1.iter().filter(|i| i.1 == vnum).map(|i| u32::from(i.2)).sum()
+    };
+    let before_alice = saved(&h, "Alice");
+    let before_bob = saved(&h, "Bob");
+    // All three rewards are owner protected, including the weighted draw.
+    for vid in [pool_vid, pebble_vid, gold_vid] { h.pick_up(bob, vid); }
+    assert_eq!(saved(&h, "Bob"), before_bob);
+    assert_eq!(h.ground_seen(bob), ground);
+    h.pick_up(game, pool_vid);
+    assert_eq!(count(&saved(&h, "Alice"), pool_item), count(&before_alice, pool_item) + 1);
+    h.pick_up(game, pebble_vid);
+    assert_eq!(count(&saved(&h, "Alice"), PEBBLE), count(&before_alice, PEBBLE) + 3);
+    h.pick_up(game, gold_vid);
+    let after = saved(&h, "Alice");
+    assert!((5..=10).contains(&(after.0 - before_alice.0)));
+    assert!(h.ground_seen(game).is_empty());
+    assert!(h.ground_seen(bob).is_empty());
+    // Replay the removed ground ids from both clients: no additional rewards.
+    for vid in [pool_vid, pebble_vid, gold_vid] {
+        h.pick_up(game, vid);
+        h.pick_up(bob, vid);
+    }
+    assert_eq!(saved(&h, "Alice"), after);
+    assert_eq!(saved(&h, "Bob"), before_bob);
+    h.close(game);
+    let game = h.join("alice");
+    enter(&mut h, game);
+    h.close(game);
+    assert_eq!(saved(&h, "Alice"), after);
+    println!("KOS_NATIVE_PERSISTENT_LOOT_RECONNECT_PASS");
     for invalid in [
         input.replacen("kill_per_drop = 1", "kill_per_drop = 2", 1),
         input.replacen("kill_weight = 2", "kill_weight = 0", 1),
@@ -170,3 +224,33 @@ kill_weight = 3
     println!("KOS_NATIVE_WEIGHTED_KILL_POOL_PASS");
 }
 ''')
+
+# Update the two existing item scenario snapshots only at the new, explicit
+# save effects. Retain all original movement, ownership and inventory evidence.
+snap = 'crates/m2-server-core/tests/snapshots/'
+patch(snap+'items__dropping_and_picking_up.snap', '''   -> send conn#4 GroundItemRemove vid=5
+-- bob walks''', '''   -> send conn#4 GroundItemRemove vid=5
+   -> store #11: save #2 at (475000, 966100) played 10s gold=500 items=[0:3004x8 1:3006x1 2:3002x1 3:3008x1 90:3003x1 94:3001x1]
+@11000 store answers #11: saved: Ok(())
+-- bob walks''')
+patch(snap+'items__dropping_and_picking_up.snap', '''   -> send conn#4 GroundItemRemove vid=4
+-- gone: nothing''', '''   -> send conn#4 GroundItemRemove vid=4
+   -> store #12: save #2 at (475000, 966100) played 140s gold=600 items=[0:3004x8 1:3006x1 2:3002x1 3:3008x1 90:3003x1 94:3001x1]
+@141000 store answers #12: saved: Ok(())
+-- gone: nothing''')
+patch(snap+'items__monster_drops_belong_to_the_killer_for_a_while.snap', '''   -> send conn#4 GroundItemRemove vid=5
+-- 5 min''', '''   -> send conn#4 GroundItemRemove vid=5
+   -> store #9: save #2 at (475200, 966700) played 33s gold=500 items=[0:3004x5 1:3006x1 2:3002x1 3:3008x1 4:3005x3 90:3003x1 94:3001x1]
+@34000 store answers #9: saved: Ok(())
+-- 5 min''')
+patch(snap+'items__monster_drops_belong_to_the_killer_for_a_while.snap', '''   -> store #9: save #1 at (475000, 966700) played 303s gold=500 items=[0:3004x5 1:3006x1 2:3002x1 3:3008x1 90:3003x1 94:3001x1]
+   -> store #10: save #2 at (475200, 966700) played 303s gold=500 items=[0:3004x5 1:3006x1 2:3002x1 3:3008x1 4:3005x3 90:3003x1 94:3001x1]
+   -> send conn#2 GroundItemRemove vid=4
+   -> send conn#4 GroundItemRemove vid=4
+@304000 store answers #9: saved: Ok(())
+@304000 store answers #10: saved: Ok(())''', '''   -> store #10: save #1 at (475000, 966700) played 303s gold=500 items=[0:3004x5 1:3006x1 2:3002x1 3:3008x1 90:3003x1 94:3001x1]
+   -> store #11: save #2 at (475200, 966700) played 303s gold=500 items=[0:3004x5 1:3006x1 2:3002x1 3:3008x1 4:3005x3 90:3003x1 94:3001x1]
+   -> send conn#2 GroundItemRemove vid=4
+   -> send conn#4 GroundItemRemove vid=4
+@304000 store answers #10: saved: Ok(())
+@304000 store answers #11: saved: Ok(())''')
