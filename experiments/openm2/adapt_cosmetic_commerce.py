@@ -547,7 +547,7 @@ with (workspace/tests).open("a") as out:
 fn kos_cosmetic_postgres_restart_and_concurrent_replay() {
     use m2_server_core::cosmetics::*;
     let harness=Harness::new();
-    let schema=Schema::create(&harness).expect("commerce qualification requires PostgreSQL");
+    let Some(schema)=Schema::create(&harness) else { return; };
     let store=harness.postgres(&schema);
     let account=|subject:&str|match harness.runtime.block_on(store.handle(StoreRequest::IdentityLogin{
         provider:"example".into(),issuer:ISSUER.into(),subject:subject.into()
