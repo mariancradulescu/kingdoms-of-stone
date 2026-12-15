@@ -2,7 +2,8 @@
 """Native, deterministic cosmetic commerce foundation; no live billing or gameplay items."""
 from pathlib import Path
 import sys
-root=Path(sys.argv[1])/"crates/m2-server-core/src"
+workspace=Path(sys.argv[1])
+root=workspace/"crates/m2-server-core/src"
 lib=root/"lib.rs"
 s=lib.read_text()
 anchor="pub mod config;"
@@ -17,7 +18,7 @@ lib.write_text(s.replace(anchor,anchor+"\npub mod cosmetics;",1))
 use std::collections::BTreeMap;
 use crate::AccountId;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub enum Cosmetic {
     Costume,
     WeaponAppearance,
@@ -34,16 +35,16 @@ pub enum Cosmetic {
     WardrobePreset,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Term { Permanent, Until(u64) }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Grant {
     pub appearance: String,
     pub kind: Cosmetic,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Offer {
     pub sku: String,
     pub grants: Vec<Grant>,
@@ -59,25 +60,26 @@ pub enum Refusal {
     ConflictingTransaction,
     UnknownTransaction,
     InvalidRevision,
+    InvalidStoredState,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome { Applied, AlreadyApplied, RefundedBeforeGrant, StaleRevision }
 
 /// Authoritative provider state, normalized by the trusted backend.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SubscriptionAccess { Until(u64), Suspended, Revoked }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct SubscriptionState { revision: u64, access: SubscriptionAccess }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub struct Transaction {
     pub provider: String,
     pub id: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Purchase {
     pub transaction: Transaction,
     pub account: AccountId,
@@ -85,11 +87,47 @@ pub struct Purchase {
     pub term: Term,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct Entry {
     purchase: Purchase,
     refunded: bool,
     subscription: Option<SubscriptionState>,
+}
+
+/// Versioned snapshot of one commercial transaction.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TransactionSnapshot {
+    format:u32,
+    entry:Entry,
+}
+impl TransactionSnapshot {
+    pub fn purchase(&self)->&Purchase { &self.entry.purchase }
+}
+
+/// Inputs accepted only after independent provider verification.
+#[derive(Debug, Clone)]
+pub enum VerifiedEvent {
+    Purchase(Purchase),
+    Refund(Purchase),
+    Subscription { transaction:Transaction, account:AccountId, sku:String,
+        revision:u64, access:SubscriptionAccess },
+}
+impl VerifiedEvent {
+    pub fn identity(&self)->(&Transaction,AccountId,&str) {
+        match self {
+            Self::Purchase(p)|Self::Refund(p)=>(&p.transaction,p.account,&p.sku),
+            Self::Subscription{transaction,account,sku,..}=>(transaction,*account,sku),
+        }
+    }
+    pub fn apply(&self,ledger:&mut CosmeticLedger)->Result<Outcome,Refusal> {
+        match self {
+            Self::Purchase(p)=>ledger.apply_verified_purchase(p.clone()),
+            Self::Refund(p)=>ledger.apply_verified_refund(p.clone()),
+            Self::Subscription{transaction,account,sku,revision,access}=>
+                ledger.reconcile_verified_subscription(transaction,*account,sku,*revision,*access),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -197,6 +235,28 @@ impl CosmeticLedger {
         }
         entry.subscription=Some(SubscriptionState{revision,access});
         Ok(Outcome::Applied)
+    }
+
+    /// Persist only the transaction's validated state, never a game inventory.
+    pub fn snapshot(&self,transaction:&Transaction)->Option<TransactionSnapshot> {
+        self.entries.get(transaction).map(|entry|TransactionSnapshot{format:1,entry:entry.clone()})
+    }
+    /// Restore a trusted stored row, reconciling its keys at the storage edge.
+    pub fn restore(&mut self,snapshot:TransactionSnapshot)->Result<(),Refusal> {
+        if snapshot.format!=1 { return Err(Refusal::InvalidStoredState); }
+        let entry=snapshot.entry;
+        let p=entry.purchase;
+        self.validate(&p)?;
+        if self.entries.contains_key(&p.transaction) { return Err(Refusal::ConflictingTransaction); }
+        if let Some(state)=entry.subscription {
+            if state.revision==0 || !matches!(p.term,Term::Until(_))
+                || matches!(state.access,SubscriptionAccess::Until(0)) {
+                return Err(Refusal::InvalidStoredState);
+            }
+        }
+        self.entries.insert(p.transaction.clone(),Entry{purchase:p,
+            refunded:entry.refunded,subscription:entry.subscription});
+        Ok(())
     }
 
     /// Account-bound cosmetic SKUs only, deduplicated and sorted. Renewals
@@ -308,3 +368,24 @@ mod tests {
     }
 }
 ''')
+
+# Reuse existing serde version and lockfile, without new third-party packages.
+def patch(path,old,new):
+    p=workspace/path
+    content=p.read_text()
+    if content.count(old)!=1:
+        raise ValueError(f"{path}: unexpected boundary {old[:100]}")
+    p.write_text(content.replace(old,new,1))
+
+patch("crates/m2-server-core/Cargo.toml","secrecy.workspace = true",
+      "secrecy.workspace = true\nserde.workspace = true")
+patch("crates/m2-server-core/src/store.rs",
+      "#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]\npub struct AccountId",
+      "#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]\npub struct AccountId")
+lock=workspace/"Cargo.lock"
+content=lock.read_text()
+start=content.index('name = "m2-server-core"\n')
+end=content.index("\n[[package]]",start)
+block=content[start:end]
+assert block.count(' "secrecy",\n')==1 and '"serde"' not in block
+lock.write_text(content[:start]+block.replace(' "secrecy",\n',' "secrecy",\n "serde",\n')+content[end:])
