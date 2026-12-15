@@ -2,14 +2,16 @@ name: Existing full play client NativeActivity
 on:
   pull_request:
     branches: [main]
-    paths: ['.github/workflows/native-reference-client.yml','experiments/openm2/adapt_native_play.py','experiments/openm2/adapt_mobile_camera.py','experiments/openm2/adapt_inventory_quantity_ui.py','experiments/openm2/adapt_auto_farm.py','experiments/openm2/adapt_gamma_surface.py','experiments/openm2/adapt_modern_terrain_quality.py','experiments/openm2/adapt_modern_water.py','experiments/openm2/adapt_high_linear_lighting.py','experiments/openm2/adapt_dynamic_model_shadows.py','experiments/openm2/adapt_dynamic_model_receivers.py','experiments/openm2/adapt_lycan_assets.py','experiments/openm2/adapt_level_growth.py','experiments/openm2/adapt_server_content.py','experiments/openm2/adapt_regen_flags.py','experiments/openm2/prepare_common_source.py','experiments/openm2/export_native_runtime_assets.py','experiments/openm2/native_graphical_session.py','experiments/openm2/android_gameplay.py','experiments/openm2/export_fixture.py','tools/install_reference_content.py','tools/render_reference_map.py','tools/stage_reference_zip.py','experiments/textures/**','experiments/renderer_portability/**','research/v16/native-reference-client.md']
+    paths: ['.github/workflows/native-reference-client.yml','experiments/openm2/adapt_native_play.py','experiments/openm2/adapt_mobile_camera.py','experiments/openm2/adapt_inventory_quantity_ui.py','experiments/openm2/adapt_auto_farm.py','experiments/openm2/adapt_gamma_surface.py','experiments/openm2/adapt_modern_terrain_quality.py','experiments/openm2/adapt_modern_water.py','experiments/openm2/adapt_high_linear_lighting.py','experiments/openm2/adapt_dynamic_model_shadows.py','experiments/openm2/adapt_dynamic_model_receivers.py','experiments/openm2/adapt_lycan_assets.py','experiments/openm2/adapt_level_growth.py','experiments/openm2/adapt_server_content.py','experiments/openm2/adapt_regen_flags.py','experiments/openm2/prepare_common_source.py','experiments/openm2/export_native_runtime_assets.py','experiments/openm2/assemble_selected_pack.rs','experiments/openm2/native_graphical_session.py','experiments/openm2/android_gameplay.py','experiments/openm2/export_fixture.py','tools/install_reference_content.py','tools/render_reference_map.py','tools/stage_reference_zip.py','experiments/textures/**','experiments/renderer_portability/**','research/v16/native-reference-client.md']
   workflow_dispatch:
 permissions:
   contents: read
   actions: read
 jobs:
   host:
-    runs-on: ubuntu-latest
+    # Keep the native host bundle usable in the local corpus environment.
+    # ubuntu-latest emitted a GLIBC_2.43 dependency, unavailable on Debian 13.
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
       CARGO_PROFILE_DEV_DEBUG: '0'
@@ -72,12 +74,18 @@ jobs:
           cargo +1.99.1 test --locked -p m2-cli --test bot_transcript 2>&1 | tee "$dest/wire-tests.log"
           cargo +1.99.1 test --locked -p m2-cli --test own_server -- --skip play_draws_an_import_of_the_players_client 2>&1 | tee -a "$dest/wire-tests.log"
           cargo +1.99.1 build --locked -p m2-server -p m2-cli --bin openm2-server --bin openm2
+          cp "$GITHUB_WORKSPACE/experiments/openm2/assemble_selected_pack.rs" crates/m2-cli/examples/kos_pack_selected.rs
+          cargo +1.99.1 build --locked -p m2-cli --example kos_pack_selected
+          cp target/debug/examples/kos_pack_selected "$dest/"
           cargo +1.99.1 run --locked -p m2-server --example kos_fixture -- "$dest/content"
           cp target/debug/openm2 target/debug/openm2-server "$dest/"
           "$dest/openm2-server" content check "$dest/content"
           "$dest/openm2" assets check "$dest/runtime-assets"
           cp LICENSE-MIT LICENSE-APACHE "$dest/"
-          (cd "$dest"; tar -cf host.tar openm2 openm2-server content runtime-assets LICENSE-MIT LICENSE-APACHE; sha256sum host.tar common-source.json > SHA256SUMS; rm openm2 openm2-server LICENSE-MIT LICENSE-APACHE; rm -r content runtime-assets)
+          # Record actual required GLIBC versions, including the existing pack writer.
+          (cd "$dest"; for binary in openm2 openm2-server kos_pack_selected; do echo "$binary"; readelf --version-info "$binary" | grep -oE "GLIBC_[0-9.]+" | sort -Vu; done > host-glibc.txt)
+          python3 -c 'from pathlib import Path; import re; p=Path(__import__("os").environ["RUNNER_TEMP"])/"host-bundle/host-glibc.txt"; v=re.findall(r"GLIBC_(\d+)\.(\d+)",p.read_text()); assert v and max(tuple(map(int,x)) for x in v)<=(2,41),v'
+          (cd "$dest"; tar -cf host.tar openm2 openm2-server kos_pack_selected content runtime-assets LICENSE-MIT LICENSE-APACHE; sha256sum host.tar common-source.json > SHA256SUMS; rm openm2 openm2-server kos_pack_selected LICENSE-MIT LICENSE-APACHE; rm -r content runtime-assets)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
