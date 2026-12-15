@@ -1,8 +1,6 @@
 name: Original client normal Windows startup observation
 on:
-  pull_request:
-    branches: [main]
-    paths: ['tools/stage_original_client_startup.py','.github/workflows/original-client-startup.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
