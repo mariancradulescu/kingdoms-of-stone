@@ -1,8 +1,8 @@
-name: Metin2 persistent level growth data
+name: Native persistent progression and cosmetic rights
 on:
   pull_request:
     branches: [main]
-    paths: ['.github/workflows/metin2-level-growth.yml','experiments/openm2/adapt_level_growth.py','experiments/openm2/adapt_lycan_assets.py','research/v16/level-growth-persistence.md']
+    paths: ['.github/workflows/metin2-level-growth.yml','experiments/openm2/adapt_level_growth.py','experiments/openm2/adapt_cosmetic_commerce.py','experiments/openm2/adapt_lycan_assets.py','research/v16/level-growth-persistence.md']
   workflow_dispatch:
 permissions:
   contents: read
@@ -47,11 +47,13 @@ jobs:
           cp LICENSE-MIT LICENSE-APACHE "$RUNNER_TEMP/evidence/"
           python3 "$GITHUB_WORKSPACE/experiments/openm2/adapt_lycan_assets.py" "$PWD"
           python3 "$GITHUB_WORKSPACE/experiments/openm2/adapt_level_growth.py" "$PWD"
-          git add -N crates/m2-protocol/src/profile/openm2/lycan_identity.rs crates/m2-server/src/store/migrations/0013_level_growth.sql
+          python3 "$GITHUB_WORKSPACE/experiments/openm2/adapt_cosmetic_commerce.py" "$PWD"
+          git add -N crates/m2-protocol/src/profile/openm2/lycan_identity.rs crates/m2-server/src/store/migrations/0013_level_growth.sql crates/m2-server/src/store/migrations/0014_cosmetic_commerce.sql crates/m2-server-core/src/cosmetics.rs
           git diff > "$RUNNER_TEMP/evidence/adaptation.patch"
           rustup toolchain install 1.99.1 --profile minimal
           cargo +1.99.1 test --locked -p m2-server-core -p m2-server -- --nocapture 2>&1 | tee "$RUNNER_TEMP/evidence/server-storage-tests.log"
           grep -F KOS_GROWTH_LEGACY_AND_PAIR_READBACK_PASS "$RUNNER_TEMP/evidence/server-storage-tests.log"
+          grep -F KOS_COSMETIC_POSTGRES_RESTART_CONCURRENT_PASS "$RUNNER_TEMP/evidence/server-storage-tests.log"
           for test in storage_in_memory_follows_the_rules storage_in_a_save_follows_the_rules a_save_comes_back_the_same_when_it_is_opened_again storage_in_postgres_follows_the_rules; do
             grep -E "test $test \.\.\. ok" "$RUNNER_TEMP/evidence/server-storage-tests.log"
           done
