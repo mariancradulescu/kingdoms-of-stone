@@ -382,3 +382,7 @@ fn format7_curve(data: Object<'_>, dimension: usize) -> Result<Curve, FormatErro
     Ok(Curve { degree, dimension, knots, controls })
 }
 ''')
+
+# Test uses native writer and reader, not a second renderer.
+with (root/"crates/m2-formats/tests/gr2.rs").open("a") as out:
+    out.write(Path(__file__).with_name("gr2_typed_curve_tests.rs").read_text())
