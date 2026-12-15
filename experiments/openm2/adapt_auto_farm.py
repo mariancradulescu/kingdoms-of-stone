@@ -1,0 +1,302 @@
+#!/usr/bin/env python3
+"""Extend the existing native Fighter/Gatherer with optional bounded PvE automation."""
+from pathlib import Path
+import sys
+root=Path(sys.argv[1])
+def patch(path,old,new):
+    p=root/path
+    s=p.read_text()
+    if s.count(old)!=1:
+        raise ValueError(f"{path}: expected unique auto-farm anchor {old[:100]}")
+    p.write_text(s.replace(old,new,1))
+
+p="crates/m2-cli/src/play.rs"
+patch(p,"struct Game {",'''#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LootMode { All, Include, Exclude }
+
+#[derive(Debug)]
+struct AutoFarm {
+    hunt: bool,
+    loot: bool,
+    monsters: bool,
+    stones: bool,
+    radius: u32,
+    mode: LootMode,
+    filters: Vec<String>,
+    origin: Option<Point>,
+    attempted: BTreeMap<u32, (u32, Millis)>,
+}
+
+impl Default for AutoFarm {
+    fn default() -> Self {
+        Self { hunt: false, loot: false, monsters: true, stones: true,
+            radius: 30, mode: LootMode::All, filters: Vec::new(),
+            origin: None, attempted: BTreeMap::new() }
+    }
+}
+
+impl AutoFarm {
+    fn active(&self) -> bool { self.hunt || self.loot }
+    fn inside(&self, point: Point) -> bool {
+        self.origin.is_some_and(|origin| origin.distance(point) <= f64::from(self.radius) * 100.0)
+    }
+    fn accepts(&self, vnum: u32, name: &str) -> bool {
+        let name = name.to_lowercase();
+        let matched = self.filters.iter().any(|entry| {
+            if let Ok(id) = entry.parse::<u32>() { id == vnum }
+            else { (vnum == 1 && entry == "yang") || name.contains(entry) }
+        });
+        match self.mode { LootMode::All => true, LootMode::Include => matched,
+            LootMode::Exclude => !matched }
+    }
+    fn set_filters(&mut self, text: &str) {
+        self.filters = text.split(',').map(str::trim).filter(|s| !s.is_empty())
+            .take(64).map(str::to_lowercase).collect();
+        self.attempted.clear();
+    }
+    fn foe_ok(&self, e: &Entity, now: Millis) -> bool {
+        can_fight(e) && self.inside(e.track.point(now)) &&
+            match e.kind { EntityKind::Monster => self.monsters,
+                EntityKind::MetinStone => self.stones, _ => false }
+    }
+    fn nearest_foe(&self, world: &World, here: Point, now: Millis) -> Option<u32> {
+        world.entities.values().filter(|e| self.foe_ok(e, now))
+            .map(|e| (here.distance(e.track.point(now)), e.vid))
+            .min_by(|a,b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1))).map(|(_,vid)|vid)
+    }
+    fn nearest_loot(&self, world: &World, here: Point, now: Millis, items: Option<&Items>) -> Option<u32> {
+        world.ground.iter().filter(|(vid,item)| {
+            self.inside(item.at) && !ground::others(item,world)
+                && self.accepts(item.vnum, &ground::item_name(items,item.vnum))
+                && !self.attempted.get(vid).is_some_and(|(vnum,at)| *vnum == item.vnum && now.since(*at) < 3_000)
+        }).map(|(vid,item)|(here.distance(item.at),*vid))
+            .min_by(|a,b|a.0.total_cmp(&b.0).then(a.1.cmp(&b.1))).map(|(_,vid)|vid)
+    }
+}
+
+struct Game {''')
+patch(p,"    fight_script: bool,","    fight_script: bool,\n    auto_farm: AutoFarm,")
+patch(p,"            fight_script: args.fight,","            fight_script: args.fight,\n            auto_farm: AutoFarm::default(),")
+patch(p,"        self.fighter = Fighter::default();","        self.cancel_auto_farm();\n        self.fighter = Fighter::default();")
+patch(p,"    /// A frame of picking up:",'''    /// Stop user automation; keep filter preferences for explicit reactivation.
+    fn cancel_auto_farm(&mut self) {
+        if self.auto_farm.active() {
+            self.fighter.stop();
+            self.fighter.key_up();
+            self.gatherer.stop();
+        }
+        self.auto_farm.hunt = false;
+        self.auto_farm.loot = false;
+        self.auto_farm.origin = None;
+        self.auto_farm.attempted.clear();
+    }
+
+    fn configure_auto(&mut self, id: &str, value: &str, world: &World, now: Millis) {
+        let was_active = self.auto_farm.active();
+        match id {
+            "hunt" => self.auto_farm.hunt = !self.auto_farm.hunt,
+            "loot" => self.auto_farm.loot = !self.auto_farm.loot,
+            "monsters" => self.auto_farm.monsters = !self.auto_farm.monsters,
+            "stones" => self.auto_farm.stones = !self.auto_farm.stones,
+            "minus" => self.auto_farm.radius = self.auto_farm.radius.saturating_sub(5).max(5),
+            "plus" => self.auto_farm.radius = (self.auto_farm.radius + 5).min(60),
+            "mode" => self.auto_farm.mode = match self.auto_farm.mode {
+                LootMode::All => LootMode::Include, LootMode::Include => LootMode::Exclude,
+                LootMode::Exclude => LootMode::All },
+            "filter" => self.auto_farm.set_filters(value),
+            "stop" => { self.cancel_auto_farm(); return; }
+            _ => return,
+        }
+        if !self.auto_farm.active() {
+            if was_active { self.fighter.stop(); self.gatherer.stop(); }
+            self.auto_farm.origin = None;
+        } else if !was_active {
+            if let Some(me) = world.my_entity().filter(|me| !me.dead) {
+                self.auto_farm.origin = Some(me.track.point(now));
+                self.fighter.stop();
+                self.fighter.key_up();
+                self.gatherer.stop();
+                self.talker.stop();
+                self.steering.release_all();
+                self.charging = None;
+            } else { self.cancel_auto_farm(); }
+        }
+        if was_active && !self.auto_farm.hunt { self.fighter.stop(); }
+        if was_active && !self.auto_farm.loot { self.gatherer.stop(); }
+    }
+
+    /// The ordinary Fighter and Gatherer still emit all movement/hit/pickup commands.
+    fn auto_frame(&mut self, world: &World, now: Millis, remote: &Remote) {
+        if !self.auto_farm.active() { return; }
+        let Some(me) = world.my_entity().filter(|me| !me.dead) else {
+            self.cancel_auto_farm(); return;
+        };
+        let here = me.track.point(now);
+        // No unattended pursuit outside the selected zone.
+        if !self.auto_farm.inside(here) || world.shop.is_some() || self.talker.npc().is_some() {
+            self.cancel_auto_farm();
+            remote.send(Command::Stop);
+            return;
+        }
+        self.auto_farm.attempted.retain(|vid,(vnum,at)| {
+            now.since(*at) < 3_000 && world.ground.get(vid).is_some_and(|item| item.vnum == *vnum)
+        });
+        if let Some(vid) = self.fighter.foe() {
+            if self.auto_farm.hunt && world.entities.get(&vid).is_some_and(|e|self.auto_farm.foe_ok(e,now)) {
+                return;
+            }
+            self.fighter.stop();
+            remote.send(Command::Stop);
+        }
+        if let Some(vid) = self.gatherer.item() {
+            if self.auto_farm.loot && world.ground.get(&vid).is_some_and(|item|
+                self.auto_farm.inside(item.at) && !ground::others(item,world)
+                    && self.auto_farm.accepts(item.vnum,&ground::item_name(self.items.as_ref(),item.vnum))) {
+                return;
+            }
+            self.gatherer.stop();
+            remote.send(Command::Stop);
+        }
+        // Collect eligible nearby loot before selecting another foe.
+        if self.auto_farm.loot && let Some(vid) = self.auto_farm.nearest_loot(world,here,now,self.items.as_ref()) {
+            self.gatherer.go_for(vid);
+        } else if self.auto_farm.hunt && let Some(vid) = self.auto_farm.nearest_foe(world,here,now) {
+            self.fighter.press_on(vid);
+        }
+    }
+
+    /// A frame of picking up:''')
+patch(p,"        for command in self.gatherer.frame(world, now, walls) {\n            remote.send(command);\n        }",'''        let attempted = self.gatherer.item();
+        let commands = self.gatherer.frame(world, now, walls);
+        if self.auto_farm.active() && self.gatherer.item().is_none()
+            && let Some(vid) = attempted && let Some(item) = world.ground.get(&vid) {
+            self.auto_farm.attempted.insert(vid,(item.vnum,now));
+        }
+        for command in commands { remote.send(command); }''')
+patch(p,"                self.game.fight(&world, now, &connection.remote);","                self.game.auto_frame(&world, now, &connection.remote);\n                self.game.fight(&world, now, &connection.remote);")
+patch(p,"        if stage == Some(Stage::InGame) && self.game.left_map(&world, now) {","        if stage == Some(Stage::InGame) && self.game.left_map(&world, now) {\n            self.game.cancel_auto_farm();")
+patch(p,"                Action::Settings(settings) => self.change_settings(settings),",'''                Action::Settings(settings) => self.change_settings(settings),
+                Action::AutoFarm(id, value) => {
+                    let before = self.game.auto_farm.active();
+                    self.game.configure_auto(&id,&value,&world,now);
+                    if before && !self.game.auto_farm.active()
+                        && let Some(connection) = &self.connection {
+                        connection.remote.send(Command::Stop);
+                    }
+                }''')
+patch(p,"        let screen = self.interface.screen();\n        let music",'''        let auto = &self.game.auto_farm;
+        let ui = &mut self.interface.ui;
+        ui.set_text("auto.hunt", if auto.hunt { "Hunt ON" } else { "Hunt OFF" });
+        ui.set_text("auto.loot", if auto.loot { "Loot ON" } else { "Loot OFF" });
+        ui.set_text("auto.monsters", if auto.monsters { "Mobs ON" } else { "Mobs OFF" });
+        ui.set_text("auto.stones", if auto.stones { "Metin ON" } else { "Metin OFF" });
+        ui.set_text("auto.radius", &format!("{} m", auto.radius));
+        ui.set_text("auto.mode", match auto.mode { LootMode::All => "All loot",
+            LootMode::Include => "Include only", LootMode::Exclude => "Exclude list" });
+        ui.set_text("auto.open", if auto.active() { "Auto ON" } else { "Auto" });
+        let screen = self.interface.screen();
+        let music''')
+# Existing manual action paths take over from automation.
+patch(p,"        let game = &mut self.client.game;\n        game.fighter.stop();\n        game.gatherer.stop();\n        game.talker.stop();\n        game.charging = None;\n        let path", "        let game = &mut self.client.game;\n        game.cancel_auto_farm();\n        game.fighter.stop();\n        game.gatherer.stop();\n        game.talker.stop();\n        game.charging = None;\n        let path")
+patch(p,"        game.charging = None;\n        match picked {","        game.cancel_auto_farm();\n        game.charging = None;\n        match picked {")
+patch(p,"        self.client.game.gatherer.stop();\n        self.client.game.talker.stop();\n        self.client.game.fighter.key_down(target);","        self.client.game.cancel_auto_farm();\n        self.client.game.gatherer.stop();\n        self.client.game.talker.stop();\n        self.client.game.fighter.key_down(target);")
+patch(p,"        if game.steering.press(way) {","        if game.steering.press(way) {\n            game.cancel_auto_farm();")
+patch(p,"            WindowEvent::Focused(false) => {","            WindowEvent::Focused(false) => {\n                self.client.game.cancel_auto_farm();\n                if let Some(connection) = &self.client.connection { connection.remote.send(Command::Stop); }")
+
+patch(p,"    #[test]\n    fn a_skill_aims_at_a_foe_a_friend_or_us_within_reach()",'''    #[test]
+    fn kos_auto_farm_bounds_filters_and_ownership() {
+        let mut world = around();
+        let here = Point::new(0,0);
+        let now = Millis(0);
+        let mut auto = AutoFarm { origin: Some(here), radius: 5, ..AutoFarm::default() };
+        assert_eq!(auto.nearest_foe(&world,here,now),Some(2));
+        auto.monsters = false;
+        assert_eq!(auto.nearest_foe(&world,here,now),None);
+        world.entities.get_mut(&2).unwrap().kind = EntityKind::MetinStone;
+        assert_eq!(auto.nearest_foe(&world,here,now),Some(2));
+        world.entities.get_mut(&2).unwrap().dead = true;
+        assert_eq!(auto.nearest_foe(&world,here,now),None);
+        for (vid,vnum,x,owner) in [(10,1,100,None),(11,50,200,None),
+            (12,50,50,Some("Bob".to_owned())),(13,50,900,None)] {
+            world.ground.insert(vid,m2_core::GroundItem { vnum, at: Point::new(x,0), owner });
+        }
+        assert_eq!(auto.nearest_loot(&world,here,now,None),Some(10));
+        auto.mode=LootMode::Include;
+        auto.set_filters("50, potion");
+        assert!(auto.accepts(99,"Red Potion"));
+        assert!(!auto.accepts(1,"Yang"));
+        assert_eq!(auto.nearest_loot(&world,here,now,None),Some(11));
+        auto.attempted.insert(11,(50,now));
+        assert_eq!(auto.nearest_loot(&world,here,Millis(100),None),None);
+        assert_eq!(auto.nearest_loot(&world,here,Millis(3_001),None),Some(11));
+        auto.mode=LootMode::Exclude;
+        assert_eq!(auto.nearest_loot(&world,here,now,None),Some(10));
+        auto.set_filters("yang");
+        assert!(!auto.accepts(1,"Item 1"));
+        auto.mode=LootMode::Include;
+        auto.set_filters("");
+        assert_eq!(auto.nearest_loot(&world,here,now,None),None);
+        println!("KOS_NATIVE_AUTO_FARM_POLICY_PASS");
+    }
+
+    #[test]
+    fn a_skill_aims_at_a_foe_a_friend_or_us_within_reach()''')
+
+# Native, touch-compatible controls using the existing UI layout and action queue.
+p="crates/m2-cli/ui/game.ron"
+patch(p,"    windows: [",'''    windows: [
+        (
+            id: "auto.openbox", anchor: TopRight, pos: (8, 151),
+            size: (104, 30), kind: Group,
+            children: [(id: "auto.open", size: (104,30), kind: Button(skin: "large_button", text: "Auto"))],
+        ),
+        (
+            id: "auto.panel", anchor: Center, pos: (0, -20), size: (320, 244),
+            hidden: true, kind: Panel(skin: "board"),
+            children: [
+                (pos: (10,8), size: (300,22), kind: Text(text: "Auto Hunt / Auto Loot", align: Center)),
+                (id: "auto.hunt", pos: (16,36), size: (138,30), kind: Button(skin: "large_button", text: "Hunt OFF")),
+                (id: "auto.loot", pos: (166,36), size: (138,30), kind: Button(skin: "large_button", text: "Loot OFF")),
+                (id: "auto.monsters", pos: (16,72), size: (138,30), kind: Button(skin: "large_button", text: "Mobs ON")),
+                (id: "auto.stones", pos: (166,72), size: (138,30), kind: Button(skin: "large_button", text: "Metin ON")),
+                (id: "auto.minus", pos: (16,108), size: (72,28), kind: Button(skin: "large_button", text: "-")),
+                (id: "auto.radius", pos: (94,112), size: (132,22), kind: Text(text: "30 m", align: Center)),
+                (id: "auto.plus", pos: (232,108), size: (72,28), kind: Button(skin: "large_button", text: "+")),
+                (id: "auto.mode", pos: (16,142), size: (288,28), kind: Button(skin: "xlarge_button", text: "All loot")),
+                (pos: (16,174), size: (288,18), kind: Text(text: "Names or IDs, comma separated")),
+                (pos: (16,194), size: (288,22), kind: Panel(skin: "field"), children: [
+                    (id: "auto.filter", pos: (4,2), size: (Fill(4),18), kind: Edit(max_chars: 100)),
+                ]),
+                (id: "auto.stop", pos: (16,218), size: (138,24), kind: Button(skin: "large_button", text: "Stop")),
+                (id: "auto.close", pos: (166,218), size: (138,24), kind: Button(skin: "large_button", text: "Close")),
+            ],
+        ),''')
+p="crates/m2-cli/src/screens.rs"
+patch(p,"                ids::AFFECTS,\n            ],","                ids::AFFECTS,\n                \"auto.openbox\",\n            ],")
+patch(p,"        ids::TARGET,\n        ids::RESTART,","        ids::TARGET,\n        \"auto.panel\",\n        ids::RESTART,")
+patch(p,"    Settings(Settings),\n}","    Settings(Settings),\n    AutoFarm(String, String),\n}")
+patch(p,"                UiEvent::Clicked(id) => {\n                    if self.screen == Screen::Game","""                UiEvent::Clicked(id) => {
+                    if self.screen == Screen::Game && id.starts_with("auto.") {
+                        match id.as_str() {
+                            "auto.open" => {
+                                let show = !self.ui.is_visible("auto.panel");
+                                self.ui.set_visible("auto.panel",show);
+                                if show { self.ui.raise("auto.panel"); }
+                            }
+                            "auto.close" => { self.ui.blur(); self.ui.set_visible("auto.panel",false); }
+                            "auto.filter" => { self.ui.focus("auto.filter"); }
+                            _ => self.actions.push(Action::AutoFarm(id.trim_start_matches("auto.").to_owned(),String::new())),
+                        }
+                    } else if self.screen == Screen::Game""")
+patch(p,"    fn submitted(&mut self, id: &str, text: &str) {\n        match id {",'''    fn submitted(&mut self, id: &str, text: &str) {
+        match id {
+            "auto.filter" if self.screen == Screen::Game => {
+                self.ui.blur();
+                self.actions.push(Action::AutoFarm("filter".to_owned(),text.to_owned()));
+            }''')
+patch(p,"            Key::Named(NamedKey::Escape) => {\n                if self.menu.cancel",'''            Key::Named(NamedKey::Escape) => {
+                if self.ui.is_visible("auto.panel") {
+                    self.ui.set_visible("auto.panel",false);
+                    return true;
+                }
+                if self.menu.cancel''')
