@@ -17,7 +17,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/goodtimes" "$RUNNER_TEMP/receipt"
           python3 -m pip install --user gdown==5.2.0
           "$HOME/.local/bin/gdown" '1rPcDp8NBDvRHeTX5XNAMTb5AMGDVPdkP' -O "$RUNNER_TEMP/goodtimes/original.apk"
-          test "$(stat -c %s "$RUNNER_TEMP/goodtimes/original.apk")" -le 209715200
+          test "$(stat -c %s "$RUNNER_TEMP/goodtimes/original.apk")" -eq 52436660
+          echo "b3422a69a152dc8086c981a01efc7933de49a1d7d6091deaa3a17b36a29ca802  $RUNNER_TEMP/goodtimes/original.apk" | sha256sum -c -
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;35.0.1"
           "$ANDROID_HOME/build-tools/35.0.1/apksigner" verify --print-certs "$RUNNER_TEMP/goodtimes/original.apk" > "$RUNNER_TEMP/goodtimes/signature.txt"
           "$ANDROID_HOME/build-tools/35.0.1/aapt" dump badging "$RUNNER_TEMP/goodtimes/original.apk" > "$RUNNER_TEMP/goodtimes/badging.txt"
@@ -35,7 +36,8 @@ jobs:
           with zipfile.ZipFile(apk) as z:
               abis=sorted({n.split("/")[1] for n in z.namelist() if re.fullmatch(r"lib/[^/]+/[^/]+\.so",n)})
           cert=re.findall(r"certificate SHA-256 digest: ([0-9a-fA-F]+)",(root/"goodtimes/signature.txt").read_text())
-          assert cert, "APK signature digest missing"
+          assert cert==["fe2b3ce7d3877269bb8d1785e19ca4ab1d9e61eab7dd39b81424828f3fad5537"], "original signer changed"
+          assert package[1]=="com.goodtimes.client" and package[2]=="8" and package[3]=="1.8"
           report={"source":"https://www.metin2goodtimes.ro/descarca-metin2",
                   "published_package_date":"2026-12-11","bytes":apk.stat().st_size,
                   "sha256":hashlib.file_digest(apk.open("rb"),"sha256").hexdigest(),
@@ -70,7 +72,7 @@ jobs:
           adb shell svc wifi disable
           adb shell svc data disable
           python3 - <<'PY'
-          import json,os,subprocess as sp,time
+          import json,os,subprocess as sp,time,re,hashlib,struct,xml.etree.ElementTree as ET
           from pathlib import Path
           root=Path(os.environ["RUNNER_TEMP"])
           path=root/"receipt/android-startup.json"
@@ -100,7 +102,68 @@ jobs:
                       if any(r["package"]+"/" in line for line in activities.splitlines() if "mResumedActivity" in line or "topResumedActivity" in line):
                           r["activity_resumed"]=True
                   r["status"]="activity_resumed" if r["activity_resumed"] else ("process_only" if r["process_observed"] else "no_process_observed")
+                  # Extend the previously successful install observation, rather than
+                  # mistaking the patcher Activity for the actual game. Observe only
+                  # publisher-provided UI, without login or access-control changes.
+                  def ui_state():
+                      result=adb("shell","dumpsys","activity","activities").stdout
+                      names=sorted(set(re.findall(re.escape(r["package"])+r"/[A-Za-z0-9_.$]+",
+                          "\n".join(x for x in result.splitlines() if "ResumedActivity" in x))))
+                      # Record only coarse UI classifications, no screenshots,
+                      # account information or full device log in public receipts.
+                      adb("shell","uiautomator","dump","/sdcard/kos-observation.xml")
+                      raw=adb("shell","cat","/sdcard/kos-observation.xml").stdout
+                      words=[]
+                      try:
+                          words=[(n.get("text","")+" "+n.get("content-desc","")).lower()
+                                 for n in ET.fromstring(raw).iter("node")]
+                      except ET.ParseError: pass
+                      joined=" ".join(words)
+                      category={k:any(w in joined for w in variants) for k,variants in {
+                          "network_error":["connection","network","internet","conexiune","rețea"],
+                          "update":["update","patch","download","actualizare","descarc"],
+                          "login":["login","sign in","autentific","conectare"],
+                          "play":["play","start game","joacă","pornește joc"],
+                      }.items()}
+                      return {"resumed_components":names,"visible_categories":category,
+                              "ui_node_count":len(words)}
+                  r["offline_ui"]=ui_state()
+                  # The ordinary publisher updater may use its public service.
+                  # No credentials, account creation, purchases or clicks on
+                  # unknown controls. Enable the standard network only inside
+                  # this disposable emulator. Bound observation and traffic.
+                  adb("shell","cmd","connectivity","airplane-mode","disable")
+                  adb("shell","svc","wifi","enable")
+                  r["normal_online_startup_requested"]=True
                   adb("shell","am","force-stop",r["package"])
+                  start=adb("shell","am","start","-W","-n",r["package"]+"/"+r["activity"])
+                  r["online_launch_ok"]="Status: ok" in start.stdout
+                  # Interface counters are intentionally whole-emulator totals;
+                  # conservative limit, not a per-application measurement.
+                  def received():
+                      raw=adb("shell","cat","/proc/net/dev").stdout
+                      return sum(int(line.split(":")[1].split()[0]) for line in raw.splitlines()
+                          if ":" in line and line.split(":")[0].strip()!="lo")
+                  begin=received()
+                  observations=[]
+                  for _ in range(6):
+                      time.sleep(10)
+                      state=ui_state()
+                      delta=max(0,received()-begin)
+                      state["emulator_rx_delta_bytes"]=delta
+                      observations.append(state)
+                      if delta>256*1024*1024:
+                          r["online_stop_reason"]="traffic_budget";break
+                      if any(not c.endswith("PatchActivity") for c in state["resumed_components"]):
+                          r["online_stop_reason"]="other_activity_observed";break
+                  r["online_observations"]=observations
+                  r.setdefault("online_stop_reason","observation_budget")
+                  adb("shell","am","force-stop",r["package"])
+                  adb("shell","cmd","connectivity","airplane-mode","enable")
+                  adb("shell","svc","wifi","disable")
+                  adb("shell","svc","data","disable")
+                  r["gameplay_verified"]=False
+                  r["inner_packs_decoded"]=0
           finally:
               path.write_text(json.dumps(r,indent=2)+"\n")
               print(json.dumps(r,indent=2))
