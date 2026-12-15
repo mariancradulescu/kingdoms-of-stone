@@ -1,0 +1,32 @@
+name: Actual GoodTimes clear MCSP decoding
+on:
+  pull_request:
+    branches: [main]
+    paths: ['tools/goodtimes_clear_mcsp.py','.github/workflows/goodtimes-clear-mcsp.yml']
+permissions:
+  contents: read
+jobs:
+  decode:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          python3 -m pip install --user gdown==5.2.0 rarfile==4.5
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends unrar libsnappy1v5
+      - name: Decode actual clear MCSP records
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          python3 -m tools.goodtimes_clear_mcsp --out "$RUNNER_TEMP/goodtimes-mcsp"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: goodtimes-mcsp-receipt-and-encrypted-result
+          path: |
+            ${{ runner.temp }}/goodtimes-mcsp/receipt.json
+            ${{ runner.temp }}/goodtimes-mcsp/result.cms
+          retention-days: 7
+          if-no-files-found: warn
