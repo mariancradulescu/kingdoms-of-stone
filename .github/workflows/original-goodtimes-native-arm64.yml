@@ -38,11 +38,11 @@ jobs:
           mkdir -p "$RUNNER_TEMP/redroid-data"
           # Maintainer-published ARM64 Android container; disposable job only.
           # ADB is local-loopback only; do not expose device publicly.
-          image=redroid/redroid:13.0.0_64only-latest
+          image=redroid/redroid@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa
           docker pull --platform linux/arm64 "$image"
           docker image inspect --format '{{.Architecture}} {{json .RepoDigests}}' "$image" | tee "$RUNNER_TEMP/arm64-receipt/android-image.txt"
           test "$(docker image inspect --format '{{.Architecture}}' "$image")" = arm64
-          docker run -d --rm --privileged --name kos-arm64 -p 127.0.0.1:5555:5555 -v "$RUNNER_TEMP/redroid-data:/data" "$image" androidboot.use_memfd=true androidboot.redroid_gpu_mode=guest
+          docker run -d --rm --privileged --name kos-arm64 -p 127.0.0.1:5555:5555 -v "$RUNNER_TEMP/redroid-data:/data" "$image" androidboot.use_memfd=true androidboot.redroid_gpu_mode=guest androidboot.redroid_fps=30 androidboot.redroid_width=1080 androidboot.redroid_height=1920 androidboot.redroid_dpi=320
           python3 - <<'PY'
           import json,os,subprocess as sp,time
           from pathlib import Path
@@ -152,11 +152,14 @@ jobs:
               result["ordinary_startup_actions"]=[]
               result["android_api"]=adb("shell","getprop","ro.build.version.sdk").stdout.strip()
               result["permission_observations"]=[]
+              result["runtime_health"]=[]
+              result["startup_log_tags"]=[]
+              result["display_config"]={"width_height":adb("shell","wm","size").stdout.strip(),"density":adb("shell","wm","density").stdout.strip(),"egl_backend":adb("shell","getprop","ro.hardware.egl").stdout.strip(),"vulkan_backend":adb("shell","getprop","ro.hardware.vulkan").stdout.strip(),"gles_version":adb("shell","getprop","ro.opengles.version").stdout.strip()}
               result["process_diagnostic_counts"]=[]
               result["launch_requested"]=True
               launch=adb("shell","am","start","-W","-n","com.goodtimes.client/com.goodtimes.client.PatchActivity")
               result["launch_status_ok"]="Status: ok" in launch.stdout
-              for _ in range(60):
+              for _ in range(36):
                   time.sleep(15)
                   act=adb("shell","dumpsys","activity","activities").stdout
                   comps=sorted(set(re.findall(r"com\.goodtimes\.client/[A-Za-z0-9_.$]+","\n".join(x for x in act.splitlines() if "ResumedActivity" in x))))
@@ -185,35 +188,56 @@ jobs:
                           frame["observation_index"]=len(result["observations"])
                           result["visual_observations"].append(frame)
                           if frame.get("screen_login_form_candidate") and frame.get("screen_login_text_candidate"): break
-                      # One ordinary touch on the same known logo-like, nearly static surface;
-                      # no credentials, no purchases, no permission changes, no arbitrary taps.
-                      if game_observations==9 and not input_sent and not obs["login_visible"] and not obs["play_visible"] and obs["accessible_text_count"]==0 and result["visual_observations"] and result["visual_observations"][-1].get("nonuniform_frame"):
-                          frame=result["visual_observations"][-1]
-                          same_logo=(frame.get("width")==1280 and frame.get("height")==720 and abs(frame.get("dark_fraction",1)-0.08833)<0.02 and abs(frame.get("light_fraction",1)-0.00667)<0.01 and frame.get("mean_frame_delta",255)<0.5 and len(frame.get("rgb_stddev",[]))==3 and all(abs(x-y)<5 for x,y in zip(frame["rgb_stddev"],(37.49,41.65,62.65))))
-                          if same_logo:
-                              p=adb("shell","input","tap","640","360")
-                              input_sent=True
-                              result["ordinary_startup_actions"].append({"action":"touch_center_of_known_logo_like_surface","observation":len(result["observations"]),"exit_code":p.returncode})
-                      if game_observations in (9,18,30,54):
+                      if game_observations in (3,9,18,30):
                           pid=adb("shell","pidof",result["package"]).stdout.strip().split()
                           if pid and pid[0].isdigit():
                               logs=adb("logcat","-d","--pid="+pid[0],"-v","brief").stdout.lower()
                               terms=("traceback","importerror","modulenotfounderror","python exception","file not found","no such file","connection refused","connection timed out","unknownhostexception","sslhandshakeexception","egl_bad","fatal exception","fatal signal","unable to load","failed to load","loading","connect")
                               result["process_diagnostic_counts"].append({"observation":len(result["observations"]),"log_lines":len(logs.splitlines()),"categories":{t:logs.count(t) for t in terms}})
+                              # Only aggregate own-process Android log tags and bounded
+                              # known runtime categories. No memory, files, raw messages,
+                              # addresses, credentials or other application data.
+                              from collections import Counter
+                              full=adb("logcat","-d","--pid="+pid[0],"-v","brief").stdout
+                              tags=Counter()
+                              for line in full.splitlines():
+                                  m=re.match(r"^([VDIWEF])/([A-Za-z0-9_.:-]{1,48})\s*\(",line)
+                                  if m: tags[m[1]+"/"+m[2]]+=1
+                              result["startup_log_tags"].append({"observation":len(result["observations"]),"counts":dict(tags.most_common(35))})
+                              categories=("audio","opensles","audiotrack","audiorecord","audiopolicy","audiomanager","failed","error","denied","unsupported","not supported","timeout","timed out","egl","gles","vulkan","angle","swiftshader","surface","bufferqueue","sensor","choreographer","skipped","network","socket","ssl","dns","http","asset","storage","init","sdl")
+                              result["runtime_health"].append({"observation":len(result["observations"]),"app_message_categories":{t:logs.count(t) for t in categories}})
+                              # Standard process statistics only; no ptrace, root,
+                              # stack inspection, or private app directories.
+                              ps=adb("shell","ps","-A","-T","-o","PID,TID,STAT").stdout.splitlines()
+                              states=Counter()
+                              for line in ps:
+                                  pfields=line.split()
+                                  if len(pfields)==3 and pfields[0]==pid[0] and pfields[1].isdigit():
+                                      states[pfields[2][:1]]+=1
+                              result["runtime_health"][-1]["thread_state_counts"]=dict(states)
+                              cpu=adb("shell","dumpsys","cpuinfo").stdout
+                              match=re.search(r"(?m)^\s*([0-9.]+)%\s+"+re.escape(pid[0])+r"/"+re.escape(result["package"])+r"\b",cpu)
+                              result["runtime_health"][-1]["app_cpu_percent"]=float(match[1]) if match else None
+                              sf=adb("shell","dumpsys","SurfaceFlinger","--list").stdout
+                              layers=[x for x in sf.splitlines() if result["package"] in x and "SurfaceView" in x]
+                              samples=[]
+                              for layer in layers[:3]:
+                                  # Android command arguments must remain one quoted string.
+                                  import shlex
+                                  raw=adb("shell","dumpsys SurfaceFlinger --latency "+shlex.quote(layer)).stdout
+                                  vals=[]
+                                  for line in raw.splitlines()[1:]:
+                                      parts=line.split()
+                                      if len(parts)==3 and all(x.isdigit() for x in parts):
+                                          stamp=int(parts[1])
+                                          if 0<stamp<2**63-1: vals.append(stamp)
+                                  samples.append({"valid_present_timestamps":len(set(vals)),"present_span_ns":max(vals)-min(vals) if len(vals)>1 else 0})
+                              result["runtime_health"][-1]["surface_present_samples"]=samples
                           package=adb("shell","dumpsys","package",result["package"]).stdout
                           perms=re.findall(r"(android\.permission\.[A-Z0-9_]+): granted=(true|false)",package)
                           win=adb("shell","dumpsys","window","windows").stdout
                           focused=[x for x in win.splitlines() if "mCurrentFocus" in x or "mFocusedApp" in x]
                           result["permission_observations"].append({"observation":len(result["observations"]),"permission_states":dict(perms),"app_focus_observed":any(result["package"] in x for x in focused),"permission_controller_focus":any("permissioncontroller" in x.lower() for x in focused)})
-                      # Ordinary post-update restart on this different Android version only.
-                      # Preserve downloaded data; do not clear or inspect private data.
-                      if game_observations==18 and not relaunch_sent and not obs["login_visible"] and not obs["play_visible"] and obs["accessible_text_count"]==0:
-                          frames=result["visual_observations"][-3:]
-                          if len(frames)==3 and all(x.get("mean_frame_delta") is not None and x["mean_frame_delta"]<0.5 for x in frames):
-                              adb("shell","am","force-stop",result["package"])
-                              p=adb("shell","am","start","-W","-n","com.goodtimes.client/com.goodtimes.client.PatchActivity")
-                              relaunch_sent=True
-                              result["ordinary_startup_actions"].append({"action":"normal_post_update_relaunch","observation":len(result["observations"]),"launch_ok":"Status: ok" in p.stdout,"rx_before":rx()-baseline})
                   if obs["sdl_error"] or obs["login_visible"] or obs["play_visible"] or obs["rx_delta_bytes"]>12*1024**3: break
               result["game_activity_observed"]=any(any(x.endswith("GoodTimesActivity") for x in o["components"]) for o in result["observations"])
               result["login_or_play_visible"]=any((o["login_visible"] or o["play_visible"]) and not o["sdl_error"] for o in result["observations"])
@@ -224,7 +248,7 @@ jobs:
               result["app_warning_categories"]={t:sum(t in line.lower() for line in relevant) for t in ("fatal exception","fatal signal","libmain.so","dlopen failed","egl_bad","anr in","permission denied")}
               result["graphics_and_login_evaluated_separately"]=True
               result["frame_progress_candidate"]=any((x.get("mean_frame_delta") or 0)>2 for x in result["visual_observations"])
-              result["configuration"]="native_arm64_android13_compatibility_and_touch"
+              result["configuration"]="native_arm64_android14_full_hd_30fps_runtime_health"
           finally:
               adb("shell","am","force-stop",result["package"])
               path.write_text(json.dumps(result,indent=2)+"\n")
