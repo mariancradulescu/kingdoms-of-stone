@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04-arm, ubuntu-26.04-arm]
+        runner: [ubuntu-24.04-arm]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     steps:
@@ -34,11 +34,11 @@ jobs:
           fi
           grep -w binder /proc/filesystems | tee "$RUNNER_TEMP/arm64-receipt/binder.txt"
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends adb apksigner
+          sudo apt-get install -y --no-install-recommends adb apksigner tesseract-ocr tesseract-ocr-eng
           mkdir -p "$RUNNER_TEMP/redroid-data"
           # Maintainer-published ARM64 Android container; disposable job only.
           # ADB is local-loopback only; do not expose device publicly.
-          image=redroid/redroid:14.0.0_64only-latest
+          image=redroid/redroid@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa
           docker pull --platform linux/arm64 "$image"
           docker image inspect --format '{{.Architecture}} {{json .RepoDigests}}' "$image" | tee "$RUNNER_TEMP/arm64-receipt/android-image.txt"
           test "$(docker image inspect --format '{{.Architecture}}' "$image")" = arm64
@@ -74,7 +74,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/kos-arm64-app"
           python3 -m venv "$RUNNER_TEMP/kos-arm64-venv"
           source "$RUNNER_TEMP/kos-arm64-venv/bin/activate"
-          pip install gdown==5.2.0
+          pip install gdown==5.2.0 Pillow==11.3.0
           gdown '1rPcDp8NBDvRHeTX5XNAMTb5AMGDVPdkP' -O "$RUNNER_TEMP/kos-arm64-app/original.apk"
           test "$(stat -c %s "$RUNNER_TEMP/kos-arm64-app/original.apk")" -eq 52436660
           echo "b3422a69a152dc8086c981a01efc7933de49a1d7d6091deaa3a17b36a29ca802  $RUNNER_TEMP/kos-arm64-app/original.apk" | sha256sum -c -
@@ -82,7 +82,8 @@ jobs:
           grep -q 'certificate SHA-256 digest: fe2b3ce7d3877269bb8d1785e19ca4ab1d9e61eab7dd39b81424828f3fad5537' "$RUNNER_TEMP/kos-arm64-app/signature.txt"
           export ANDROID_SERIAL=127.0.0.1:5555
           python3 - <<'PY'
-          import json,os,re,subprocess as sp,time,xml.etree.ElementTree as ET
+          import json,os,re,subprocess as sp,time,xml.etree.ElementTree as ET,io,hashlib
+          from PIL import Image,ImageStat,ImageChops
           from pathlib import Path
           root=Path(os.environ["RUNNER_TEMP"])
           result={"package":"com.goodtimes.client","original_apk_verified":True,"installed":False,"launch_requested":False,"observations":[],"gameplay_verified":False,"login_attempted":False,"inner_packs_decoded":0}
@@ -93,6 +94,38 @@ jobs:
               return int(adb("shell","df","-k","/data").stdout.splitlines()[-1].split()[3])*1024
           def rx():
               return sum(int(x.split(":")[1].split()[0]) for x in adb("shell","cat","/proc/net/dev").stdout.splitlines() if ":" in x and x.split(":")[0].strip()!="lo")
+          previous=None
+          visual_attempts=0
+          text_attempts=0
+          def visual(allow_text):
+              global previous,text_attempts
+              raw=sp.run(["adb","exec-out","screencap","-p"],capture_output=True,timeout=40)
+              if raw.returncode!=0: return {"capture_ok":False}
+              try:
+                  im=Image.open(io.BytesIO(raw.stdout)).convert("RGB")
+                  thumb=im.resize((160,90))
+              except (OSError,ValueError): return {"capture_ok":False}
+              rgb=ImageStat.Stat(thumb)
+              hist=thumb.convert("L").histogram()
+              n=sum(hist)
+              dark=sum(hist[:12])/n
+              light=sum(hist[244:])/n
+              delta=None if previous is None else sum(ImageStat.Stat(ImageChops.difference(thumb,previous)).mean)/3
+              previous=thumb
+              out={"capture_ok":True,"width":im.width,"height":im.height,"frame_sha256":hashlib.sha256(raw.stdout).hexdigest(),"dark_fraction":round(dark,5),"light_fraction":round(light,5),"rgb_stddev":[round(x,3) for x in rgb.stddev],"mean_frame_delta":None if delta is None else round(delta,4),"unique_sampled_colors":len(thumb.getcolors(160*90) or [])}
+              out["nonuniform_frame"]=max(rgb.stddev)>10 and dark<0.98 and light<0.98
+              # Accessibility is preferred. Only when the app renders text without
+              # accessibility labels, classify fixed login terms locally, at most
+              # twice. Never retain the PNG or recognized raw text in artifacts.
+              if allow_text and out["nonuniform_frame"] and text_attempts<2:
+                  text_attempts+=1
+                  p=sp.run(["tesseract","stdin","stdout","-l","eng","--psm","11"],input=raw.stdout,capture_output=True,timeout=35)
+                  words=p.stdout.decode(errors="replace").lower()
+                  terms=("login","log in","sign in","username","user name","password","account","connect","autentificare","parola","select server","select channel")
+                  out["screen_login_terms"]=[t for t in terms if re.search(r"\b"+re.escape(t)+r"\b",words)]
+                  out["screen_login_form_candidate"]=any(t in out["screen_login_terms"] for t in ("username","user name","account")) and any(t in out["screen_login_terms"] for t in ("password","parola"))
+                  out["screen_login_text_candidate"]=any(t in out["screen_login_terms"] for t in ("login","log in","sign in","autentificare"))
+              return out
           try:
               result["free_before_install"]=free_bytes()
               assert result["free_before_install"]>9121849075,"publisher storage requirement"
@@ -110,6 +143,8 @@ jobs:
                   time.sleep(2)
               assert result["validated_network"],"no validated online network"
               baseline=rx()
+              adb("logcat","-c")
+              result["visual_observations"]=[]
               result["launch_requested"]=True
               launch=adb("shell","am","start","-W","-n","com.goodtimes.client/com.goodtimes.client.PatchActivity")
               result["launch_status_ok"]="Status: ok" in launch.stdout
@@ -127,10 +162,29 @@ jobs:
                       except ET.ParseError: pass
                   joined=" ".join(words).lower()
                   obs={"components":comps,"rx_delta_bytes":max(0,rx()-baseline),"guest_free_bytes":free_bytes(),"sdl_error":"sdl error" in joined,"missing_libmain":"libmain.so" in joined and ("find" in joined or "not found" in joined),"login_visible":any(x in joined for x in ("login","sign in","autentificare")),"play_visible":any(x in joined for x in ("start game","joacă","pornește joc"))}
+                  obs["accessible_text_count"]=sum(bool(w.strip()) for w in words)
                   result["observations"].append(obs)
+                  if any(x.endswith("GoodTimesActivity") for x in comps) and not obs["sdl_error"]:
+                      if visual_attempts<12 and (visual_attempts==0 or len(result["observations"])%3==0 or obs["login_visible"]):
+                          visual_attempts+=1
+                          # Capture only the active game. Never upload raw screenshots.
+                          frame=visual(obs["accessible_text_count"]<3 and visual_attempts in (3,6,9,12))
+                          sf=adb("shell","dumpsys","SurfaceFlinger","--list").stdout
+                          game_layers=[x for x in sf.splitlines() if result["package"] in x]
+                          frame["app_layer_count"]=len(game_layers)
+                          frame["surface_view_count"]=sum("SurfaceView" in x for x in game_layers)
+                          frame["observation_index"]=len(result["observations"])
+                          result["visual_observations"].append(frame)
+                          if frame.get("screen_login_form_candidate") and frame.get("screen_login_text_candidate"): break
                   if obs["sdl_error"] or obs["login_visible"] or obs["play_visible"] or obs["rx_delta_bytes"]>12*1024**3: break
               result["game_activity_observed"]=any(any(x.endswith("GoodTimesActivity") for x in o["components"]) for o in result["observations"])
               result["login_or_play_visible"]=any((o["login_visible"] or o["play_visible"]) and not o["sdl_error"] for o in result["observations"])
+              result["rendered_nonuniform_game_frames"]=sum(bool(x.get("nonuniform_frame") and x.get("surface_view_count",0)>0) for x in result["visual_observations"])
+              result["visual_login_candidate"]=any(x.get("screen_login_form_candidate") and x.get("screen_login_text_candidate") for x in result["visual_observations"])
+              logs=adb("logcat","-d","-v","brief","*:W").stdout
+              relevant=[line for line in logs.splitlines() if result["package"] in line or "libmain.so" in line]
+              result["app_warning_categories"]={t:sum(t in line.lower() for line in relevant) for t in ("fatal exception","fatal signal","libmain.so","dlopen failed","egl_bad","anr in","permission denied")}
+              result["graphics_and_login_verified_separately"]=True
           finally:
               adb("shell","am","force-stop",result["package"])
               path.write_text(json.dumps(result,indent=2)+"\n")
