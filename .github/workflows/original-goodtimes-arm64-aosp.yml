@@ -90,8 +90,9 @@ jobs:
           export ANDROID_HOME="$NEW_SDK" ANDROID_SDK_ROOT="$NEW_SDK" ANDROID_I_WANT_MY_TCG=yes
           export PATH="$NEW_SDK/platform-tools:$PATH"
           df -h "$RUNNER_TEMP"
-          nohup "$EMU_DIR/emulator" -avd kos_arm64 -accel off -gpu software -no-snapshot -no-window -no-boot-anim -cores 2 -memory 4096 > "$RUNNER_TEMP/kos-preview-emulator.log" 2>&1 &
+          nohup "$EMU_DIR/emulator" -avd kos_arm64 -accel off -gpu swiftshader_indirect -no-snapshot -no-window -no-boot-anim -cores 1 -memory 4096 -verbose > "$RUNNER_TEMP/kos-preview-emulator.log" 2>&1 &
           pid=$!
+          sleep 3
           python3 - "$pid" <<'PY'
           import json,os,subprocess as sp,time,sys
           from pathlib import Path
@@ -117,6 +118,13 @@ jobs:
                   log=(Path(os.environ["RUNNER_TEMP"])/"kos-preview-emulator.log").read_text(errors="replace").lower()
                   result["boot_error_categories"]={x:x in log for x in ("hvf error","failed to initialize","no space left","panic","broken avd","trampolining to legacy emulator","unknown option","vulkan")}
           finally:
+              # This is the emulator boot log before any third-party APK is installed.
+              # Keep bounded output so the exact startup error is recoverable.
+              bootlog=Path(os.environ["RUNNER_TEMP"])/"kos-preview-emulator.log"
+              if bootlog.exists():
+                  excerpt=bootlog.read_text(errors="replace")[-16000:]
+                  (path.parent/"emulator-boot-tail.txt").write_text(excerpt)
+                  if not result["guest_boot"]: print(excerpt)
               path.write_text(json.dumps(result,indent=2)+"\n")
               print(json.dumps(result,indent=2))
           assert result.get("arm64_guest_qualified"),"ARM64 guest not qualified"
