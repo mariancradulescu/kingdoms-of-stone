@@ -1,0 +1,344 @@
+name: GoodTimes protected archive and extracted-client scan only
+on:
+  push:
+    branches: [ops/goodtimes-arm64-aosp]
+    paths: ['.github/workflows/goodtimes-protected-source-scan.yml']
+permissions: {}
+jobs:
+  qualify:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 50
+    steps:
+      - name: Qualify standard Defender administration and normal elevated KOS test process
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $out=Join-Path $env:RUNNER_TEMP 'protected-compatibility.json'
+          $fixture=Join-Path $env:RUNNER_TEMP ('kos-owned-fixture-'+[guid]::NewGuid().ToString('N'))
+          $r=[ordered]@{
+            schema=1
+            purpose='KOS owned compatibility test; no original client executed'
+            image_os=$env:ImageOS
+            image_version=$env:ImageVersion
+            supplied_secrets=$false
+            checkout=$false
+            remote_desktop=$false
+            protection_weakened=$false
+            managed_policy_changed=$false
+            third_party_executed=$false
+            qualification_pass=$false
+            actions=@()
+          }
+          function Read-Baseline {
+            $s=Get-MpComputerStatus -ErrorAction Stop
+            $p=Get-MpPreference -ErrorAction Stop
+            [ordered]@{
+              antivirus=[bool]$s.AntivirusEnabled
+              realtime=[bool]$s.RealTimeProtectionEnabled
+              behavior=[bool]$s.BehaviorMonitorEnabled
+              service=[bool]$s.AMServiceEnabled
+              ioav=[bool]$s.IoavProtectionEnabled
+              mode=[string]$s.AMRunningMode
+              signature_age=$s.AntivirusSignatureAge
+              uac=(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -Name EnableLUA).EnableLUA
+              disable_archive=$p.DisableArchiveScanning
+              disable_behavior=$p.DisableBehaviorMonitoring
+              disable_ioav=$p.DisableIOAVProtection
+              disable_script=$p.DisableScriptScanning
+              disable_realtime=$p.DisableRealtimeMonitoring
+              path_exclusions=@($p.ExclusionPath | Where-Object {$_})
+              process_exclusion_count=@($p.ExclusionProcess | Where-Object {$_}).Count
+              extension_exclusion_count=@($p.ExclusionExtension | Where-Object {$_}).Count
+            }
+          }
+          function Is-Qualified($s) {
+            return ($s.antivirus -and $s.realtime -and $s.behavior -and $s.service -and $s.ioav -and
+              $s.mode -eq 'Normal' -and $s.uac -eq 1 -and $s.signature_age -le 3 -and
+              $s.disable_archive -eq $false -and $s.disable_behavior -eq $false -and
+              $s.disable_ioav -eq $false -and $s.disable_script -eq $false -and
+              $s.disable_realtime -eq $false -and $s.path_exclusions.Count -eq 0 -and
+              $s.process_exclusion_count -eq 0 -and $s.extension_exclusion_count -eq 0)
+          }
+          try {
+            $r.before=Read-Baseline
+            # This job only strengthens local Defender preferences in its own
+            # disposable VM. Never alter GPO, registry policy, tamper protection,
+            # runner/network configuration, or try an alternate mechanism if denied.
+            $r.stage='local_preference_qualification'
+            $r.managed_defender_policy_present=Test-Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender'
+            if (-not (Is-Qualified $r.before)) {
+              if ($r.managed_defender_policy_present) {throw 'Managed Defender policy present; no preference changes attempted'}
+              if (-not ($r.before.antivirus -and $r.before.service -and $r.before.mode -eq 'Normal' -and $r.before.uac -eq 1)) {
+                throw 'Required existing service/UAC baseline unavailable'
+              }
+              $p=Get-MpPreference -ErrorAction Stop
+              $paths=@($p.ExclusionPath | Where-Object {$_})
+              # Only remove the two documented broad local drive exclusions.
+              # Unknown local exclusions or other exclusions require review.
+              if (@($paths | Where-Object {$_ -notmatch '^[CD]:[\\/]?$'}).Count -ne 0 -or
+                  $r.before.process_exclusion_count -ne 0 -or $r.before.extension_exclusion_count -ne 0) {
+                throw 'Unexpected exclusion scope; no modification attempted'
+              }
+              foreach ($path in $paths) {
+                Remove-MpPreference -ExclusionPath $path -ErrorAction Stop
+                $r.actions+= 'remove broad local drive exclusion'
+              }
+              Set-MpPreference -DisableRealtimeMonitoring $false -DisableBehaviorMonitoring $false -DisableIOAVProtection $false -DisableScriptScanning $false -DisableArchiveScanning $false -ErrorAction Stop
+              $r.actions+= 'enable local Defender monitoring and scanning'
+              if ($r.before.signature_age -gt 3) {
+                Update-MpSignature -ErrorAction Stop
+                $r.actions+= 'normal signature update'
+              }
+            }
+            # Preferences may propagate asynchronously. Observe only, without
+            # further commands, service restarts, policy changes or reboot.
+            $r.convergence=@()
+            $watch=[Diagnostics.Stopwatch]::StartNew()
+            do {
+              $r.after=Read-Baseline
+              $r.convergence+= [ordered]@{
+                elapsed_seconds=[math]::Round($watch.Elapsed.TotalSeconds,2)
+                realtime=$r.after.realtime
+                behavior=$r.after.behavior
+                ioav=$r.after.ioav
+                qualified=(Is-Qualified $r.after)
+              }
+              if (Is-Qualified $r.after) {break}
+              if ($watch.Elapsed.TotalSeconds -ge 90) {break}
+              Start-Sleep -Seconds 10
+            } while ($true)
+            if (-not (Is-Qualified $r.after)) {throw 'Effective protection did not qualify within observation window; no executable launch'}
+            $r.stage='owned_fixture_scan'
+            New-Item -ItemType Directory -Path $fixture -ErrorAction Stop | Out-Null
+            $file=Join-Path $fixture 'fixture.txt'
+            'KOS authored compatibility fixture only' | Set-Content -LiteralPath $file
+            $r.fixture_sha256=(Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+            Start-MpScan -ScanType CustomScan -ScanPath $fixture -ErrorAction Stop
+            $r.scan_command_returned=$true
+            $active=@(Get-MpThreat -ErrorAction Stop | Where-Object {$_.IsActive})
+            $r.active_threat_count=$active.Count
+            if ($active.Count -ne 0) {throw 'Active threat reported; stop'}
+            $r.stage='signed_process_control'
+            $exe=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+            $signature=Get-AuthenticodeSignature -LiteralPath $exe
+            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Microsoft') {
+              throw 'Signed Microsoft process control not qualified'
+            }
+            $child=Start-Process -FilePath $exe -Verb RunAs -ArgumentList @('-NoProfile','-NonInteractive','-Command','exit 37') -Wait -PassThru
+            $r.child_exit=$child.ExitCode
+            if ($child.ExitCode -ne 37) {throw 'RunAs control failed'}
+            $r.final=Read-Baseline
+            if (-not (Is-Qualified $r.final)) {throw 'Final protection readback not qualified'}
+            $r.qualification_pass=$true
+            $r.stage='complete'
+          } catch {
+            $r.error_type=$_.Exception.GetType().Name
+            $r.error_message=$_.Exception.Message
+          } finally {
+            if (-not $r.Contains('after')) {
+              try {$r.after=Read-Baseline} catch {$r.after_readback_failed=$true}
+            }
+            if (Test-Path -LiteralPath $fixture) {Remove-Item -LiteralPath $fixture -Recurse -Force}
+            $r | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $out -Encoding utf8
+            $r | ConvertTo-Json -Depth 6
+          }
+          if (-not $r.qualification_pass) {throw 'KOS_WINDOWS_PROTECTED_COMPATIBILITY_NOT_QUALIFIED'}
+          Write-Host 'KOS_WINDOWS_PROTECTED_COMPATIBILITY_PASS'
+      - name: Acquire and extract exact conserved original Windows archive
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'kos-windows'
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $stageReceipt=Join-Path $root 'stage.json'
+          $pre=[ordered]@{source='GOODTIMES';acquisition='publisher_megacmd';archive_verified=$false;client_staged=$false;quota_override=$false;status='mirror_preflight'}
+          try {
+            python -m pip install rarfile==4.5
+            if ($LASTEXITCODE -ne 0) {throw 'Dependency installation failed'}
+            $url='https://mega.nz/file/PLpxUCoI#vjXsE3uhN3WDgmPZwXIDr8IMCPXQSRQUgs5FYv9jZnY'
+            if ($url -notmatch '^https://mega\.nz/file/[A-Za-z0-9_-]+#[A-Za-z0-9_-]+$') {throw 'Official Windows MEGA link not uniquely verified'}
+            $pre.publisher_windows_link_verified=$true
+            $installer=Join-Path $root 'MEGAcmdSetup64.exe'
+            $pre.status='megacmd_install'
+            curl.exe --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 180 --output $installer 'https://mega.nz/MEGAcmdSetup64.exe'
+            if ($LASTEXITCODE -ne 0) {throw 'Official MEGAcmd installer acquisition failed'}
+            $sig=Get-AuthenticodeSignature -LiteralPath $installer
+            $pre.installer_signature=$sig.Status.ToString()
+            if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch '(?i)\bMEGA\b') {throw 'MEGAcmd installer signer not verified'}
+            $pre.installer_sha256=(Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($pre.installer_sha256 -ne '00fa8bba3078b85933f1be79f26a35b4273ad8aea71fb1cbf48a7b392b6e6895') {throw 'Transfer installer identity differs from qualified version'}
+            $install=Start-Process -FilePath $installer -ArgumentList '/S' -Wait -PassThru
+            if ($install.ExitCode -ne 0) {throw 'Official MEGAcmd installation failed'}
+            $gets=@((Join-Path $env:LOCALAPPDATA 'MEGAcmd\mega-get.bat'),(Join-Path $env:ProgramFiles 'MEGAcmd\mega-get.bat')) | Where-Object {Test-Path -LiteralPath $_ -PathType Leaf}
+            if (@($gets).Count -ne 1) {throw 'Installed MEGAcmd command not unique'}
+            $get=@($gets)[0]
+            $download=Join-Path $root 'download'
+            New-Item -ItemType Directory -Path $download | Out-Null
+            $empty=Join-Path $root 'empty-input.txt'
+            New-Item -ItemType File -Path $empty | Out-Null
+            $pre.status='mega_public_download'
+            # Official public download, no login, no quota-warning overrides.
+            $args='/d /s /c ""'+$get+'" "'+$url+'" "'+$download+'""'
+            $transfer=Start-Process -FilePath $env:ComSpec -ArgumentList $args -RedirectStandardInput $empty -PassThru
+            if (-not $transfer.WaitForExit(1200000)) {throw 'Official MEGA download exceeded bound; no retry'}
+            $pre.transfer_exit=$transfer.ExitCode
+            if ($transfer.ExitCode -ne 0) {throw 'Official MEGA transfer failed or quota denied'}
+            $files=@(Get-ChildItem -LiteralPath $download -File)
+            if ($files.Count -ne 1 -or $files[0].Length -ne 4082932083) {throw 'MEGA original archive size mismatch'}
+            $archive=Join-Path $root 'GoodTimes-Evolution.rar'
+            Move-Item -LiteralPath $files[0].FullName -Destination $archive
+            $pre.actual_archive_sha256=(Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($pre.actual_archive_sha256 -ne '011b848d640b873c87404c6b8168e28238b7627312076f02a5d0f6e4a23709f3') {throw 'MEGA archive differs from conserved source'}
+            $pre.archive_verified=$true
+            $pre.status='archive_identity_verified'
+            # Stop the official transfer app before launching any third-party game.
+            $quit=Join-Path (Split-Path $get -Parent) 'mega-quit.bat'
+            if (Test-Path -LiteralPath $quit) {& $quit}
+          } catch {
+            $pre.error_type=$_.Exception.GetType().Name
+            throw
+          } finally {
+            $pre | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $stageReceipt -Encoding utf8
+          }
+          @'
+          import json,os,shutil,subprocess,re,hashlib
+          from pathlib import Path,PurePosixPath
+          import rarfile
+          root=Path(os.environ["RUNNER_TEMP"])/"kos-windows"
+          archive=root/"GoodTimes-Evolution.rar"
+          stage=root/"client"
+          receipt={"source":"GOODTIMES","archive_sha256":"011b848d640b873c87404c6b8168e28238b7627312076f02a5d0f6e4a23709f3","archive_verified":True,"client_staged":False,"inner_packs_decoded":0}
+          try:
+              rows={}
+              with rarfile.RarFile(archive,crc_check=True,errors="strict") as a:
+                  assert not a.needs_password() and len(a.volumelist())==1
+                  for m in a.infolist():
+                      raw=m.filename.replace("\\","/")
+                      parts=PurePosixPath(raw).parts
+                      if not parts or raw.startswith("/") or any(p in (".","..") or p.endswith((" ",".")) or re.search(r'[:<>|?*"\x00-\x1f]',p) or re.match(r"(?i)^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)",p) for p in parts):
+                          raise ValueError("unsafe outer member")
+                      if m.is_symlink() or m.file_redir or m.needs_password(): raise ValueError("special or protected outer member")
+                      if m.is_dir(): continue
+                      assert m.is_file()
+                      name="/".join(parts)
+                      if name.casefold() in rows: raise ValueError("duplicate outer member")
+                      rows[name.casefold()]=(name,m.file_size)
+              total=sum(v[1] for v in rows.values())
+              assert total+512*1024**2<shutil.disk_usage(root).free
+              receipt.update(regular_members=len(rows),expanded_bytes=total)
+              stage.mkdir()
+              seven=shutil.which("7z.exe") or r"C:\Program Files\7-Zip\7z.exe"
+              subprocess.run([seven,"x","-y","-bb0","-bd",f"-o{stage}",str(archive)],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=1200,check=True)
+              actual={}
+              for p in stage.rglob("*"):
+                  if p.is_symlink(): raise ValueError("unexpected staged link")
+                  if p.is_file(): actual[p.relative_to(stage).as_posix().casefold()]=p.stat().st_size
+              assert actual=={k:v[1] for k,v in rows.items()},"extraction mismatch"
+              exes=[]
+              for name,size in rows.values():
+                  if name.lower().endswith(".exe"):
+                      with (stage/name).open("rb") as f: digest=hashlib.file_digest(f,"sha256").hexdigest()
+                      exes.append({"path":name,"bytes":size,"sha256":digest})
+              receipt.update(client_staged=True,executables=exes)
+              # Retain exact outer archive until the protected scan completes.
+          finally:
+              (root/"stage.json").write_text(json.dumps(receipt,indent=2))
+              print(json.dumps(receipt,indent=2))
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Scan exact archive and staged files with effective Defender protection
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $root=Join-Path $env:RUNNER_TEMP 'kos-windows'
+          $receipt=Join-Path $env:RUNNER_TEMP 'goodtimes-protected-scan.json'
+          $r=[ordered]@{
+            schema=1
+            archive_and_extracted_files_scan=$false
+            original_client_executed=$false
+            login_attempted=$false
+            inner_packs_decoded=0
+            scan_events=@()
+          }
+          function Assert-Protected {
+            $s=Get-MpComputerStatus -ErrorAction Stop
+            $p=Get-MpPreference -ErrorAction Stop
+            if (-not ($s.AntivirusEnabled -and $s.RealTimeProtectionEnabled -and $s.BehaviorMonitorEnabled -and $s.IoavProtectionEnabled -and $s.AMServiceEnabled -and $s.AMRunningMode -eq 'Normal' -and
+              -not $p.DisableArchiveScanning -and -not $p.DisableBehaviorMonitoring -and -not $p.DisableIOAVProtection -and -not $p.DisableScriptScanning -and -not $p.DisableRealtimeMonitoring -and
+              @($p.ExclusionPath | Where-Object {$_}).Count -eq 0 -and @($p.ExclusionProcess | Where-Object {$_}).Count -eq 0 -and @($p.ExclusionExtension | Where-Object {$_}).Count -eq 0)) {throw 'Effective protection no longer qualified'}
+          }
+          try {
+            Assert-Protected
+            $r.stage='verify_source'
+            $stage=Get-Content -LiteralPath (Join-Path $root 'stage.json') -Raw | ConvertFrom-Json
+            if (-not $stage.archive_verified -or -not $stage.client_staged -or $stage.regular_members -ne 1880 -or $stage.expanded_bytes -ne 4622454518) {throw 'Staged source identity differs'}
+            $archive=Join-Path $root 'GoodTimes-Evolution.rar'
+            $r.archive_sha256=(Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($r.archive_sha256 -ne '011b848d640b873c87404c6b8168e28238b7627312076f02a5d0f6e4a23709f3') {throw 'Archive identity differs'}
+            $r.executable_signatures=@(foreach($exe in $stage.executables) {
+              $path=Join-Path (Join-Path $root 'client') $exe.path
+              $sig=Get-AuthenticodeSignature -LiteralPath $path
+              [ordered]@{name=[IO.Path]::GetFileName($path);sha256=$exe.sha256;signature=$sig.Status.ToString()}
+            })
+            $r.stage='scan'
+            $log='Microsoft-Windows-Windows Defender/Operational'
+            $last=Get-WinEvent -LogName $log -MaxEvents 1 -ErrorAction Stop
+            $r.before_record_id=$last.RecordId
+            $prior=@(Get-MpThreatDetection -ErrorAction Stop | ForEach-Object {[string]$_.DetectionID})
+            $active=@(Get-MpThreat -ErrorAction Stop | Where-Object {$_.IsActive})
+            if ($active.Count -ne 0) {throw 'Active detection before scan'}
+            $started=Get-Date
+            Start-MpScan -ScanType CustomScan -ScanPath $root -ErrorAction Stop
+            $r.scan_command_returned=$true
+            $watch=[Diagnostics.Stopwatch]::StartNew()
+            do {
+              $rows=@(Get-WinEvent -FilterHashtable @{LogName=$log;Id=1000,1001,1002,1005;StartTime=$started.AddSeconds(-1)} -ErrorAction SilentlyContinue | Where-Object {$_.RecordId -gt $r.before_record_id})
+              $r.scan_events=@(foreach($e in $rows) {
+                $x=[xml]$e.ToXml()
+                $d=@{}
+                foreach($node in $x.Event.EventData.Data) {
+                  if($node -is [System.Xml.XmlElement]) {$d[$node.GetAttribute('Name')]=$node.InnerText}
+                }
+                $scanId=$d['Scan ID']
+                [ordered]@{id=$e.Id;record=$e.RecordId;scan_id=$scanId;target_matches=($e.Message.IndexOf($root,[StringComparison]::OrdinalIgnoreCase) -ge 0)}
+              })
+              $starts=@($r.scan_events | Where-Object {$_.id -eq 1000 -and $_.target_matches -and $_.scan_id})
+              $ends=@($r.scan_events | Where-Object {$_.id -eq 1001 -and $_.scan_id -in $starts.scan_id})
+              if($ends.Count -eq 1){break}
+              if($watch.Elapsed.TotalSeconds -ge 180){break}
+              Start-Sleep -Seconds 5
+            } while($true)
+            $r.matching_scan_start_count=$starts.Count
+            $r.matching_scan_end_count=$ends.Count
+            if($starts.Count -ne 1 -or $ends.Count -ne 1){throw 'Scan completion event not uniquely correlated with source path'}
+            if(@($r.scan_events | Where-Object {$_.id -in 1002,1005 -and $_.scan_id -in $starts.scan_id}).Count -gt 0){throw 'Scan interrupted or failed'}
+            $r.new_detection_count=@(Get-MpThreatDetection -ErrorAction Stop | Where-Object {([string]$_.DetectionID -notin $prior) -or ($_.InitialDetectionTime -and $_.InitialDetectionTime -ge $started)}).Count
+            $r.active_threat_count=@(Get-MpThreat -ErrorAction Stop | Where-Object {$_.IsActive}).Count
+            if($r.new_detection_count -or $r.active_threat_count){throw 'Threat reported; no launch'}
+            Assert-Protected
+            # Recheck executable identities in case protection removed or altered a file.
+            foreach($exe in $stage.executables) {
+              $path=Join-Path (Join-Path $root 'client') $exe.path
+              if((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() -ne $exe.sha256){throw 'Staged executable changed'}
+            }
+            $r.archive_and_extracted_files_scan=$true
+            $r.stage='complete'
+          } catch {
+            $r.error_type=$_.Exception.GetType().Name
+            $r.error_message=$_.Exception.Message
+          } finally {
+            $r | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $receipt -Encoding utf8
+            $r | ConvertTo-Json -Depth 6
+          }
+          if(-not $r.archive_and_extracted_files_scan){throw 'KOS_GOODTIMES_PROTECTED_SCAN_NOT_QUALIFIED'}
+          Write-Host 'KOS_GOODTIMES_PROTECTED_SCAN_PASS'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: goodtimes-protected-scan-receipts-only
+          path: |
+            ${{ runner.temp }}/protected-compatibility.json
+            ${{ runner.temp }}/kos-windows/stage.json
+            ${{ runner.temp }}/goodtimes-protected-scan.json
+          retention-days: 7
+          if-no-files-found: warn
