@@ -1,0 +1,55 @@
+name: GoodTimes official mirror discovery
+on:
+  push:
+    branches: [ops/goodtimes-arm64-aosp]
+    paths: ['.github/workflows/goodtimes-official-mirror-discovery.yml']
+permissions: {}
+jobs:
+  discover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Read public publisher download pages only
+        run: |
+          python3 - <<'PY'
+          import hashlib,json,os,urllib.request,urllib.parse
+          from html.parser import HTMLParser
+          from pathlib import Path
+          class Links(HTMLParser):
+              def __init__(self): super().__init__();self.urls=[]
+              def handle_starttag(self,tag,attrs):
+                  if tag=='a':
+                      for k,v in attrs:
+                          if k=='href' and v:self.urls.append(v)
+          urls=['https://www.metin2goodtimes.com/en/download-metin2-new-privateserver','https://www.metin2goodtimes.ro/descarca-metin2']
+          rows=[]
+          for url in urls:
+              row={'page':url,'links':[]}
+              try:
+                  with urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'KOS public download page verification'}),timeout=15) as f:
+                      if urllib.parse.urlsplit(f.geturl()).hostname not in {'www.metin2goodtimes.com','metin2goodtimes.com','www.metin2goodtimes.ro','metin2goodtimes.ro'}:raise ValueError('unexpected redirect')
+                      raw=f.read(2*1024*1024+1)
+                  if len(raw)>2*1024*1024:raise ValueError('page too large')
+                  row['page_sha256']=hashlib.sha256(raw).hexdigest()
+                  p=Links();p.feed(raw.decode('utf-8','replace'))
+                  for href in p.urls:
+                      absolute=urllib.parse.urljoin(url,href)
+                      v=urllib.parse.urlsplit(absolute)
+                      if v.scheme=='https' and v.hostname in {'mega.nz','mega.io','www.mega.nz','www.mega.io'} and (v.path.startswith('/file/') or v.fragment.startswith('!')):
+                          # These are publisher-published public file links, not private Drive identifiers.
+                          row['links'].append(absolute)
+                  row['links']=sorted(set(row['links']))
+                  row['ok']=True
+              except Exception as e:row.update(ok=False,error=type(e).__name__)
+              rows.append(row)
+          report={'pages':rows,'downloads_attempted':0,'quota_override':False}
+          print(json.dumps(report,indent=2))
+          Path(os.environ['RUNNER_TEMP'],'mirror-discovery.json').write_text(json.dumps(report,indent=2))
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: goodtimes-official-mirror-discovery-receipt
+          path: ${{ runner.temp }}/mirror-discovery.json
+          retention-days: 7
+          if-no-files-found: warn
