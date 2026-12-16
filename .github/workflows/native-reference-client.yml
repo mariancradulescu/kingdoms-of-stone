@@ -37,6 +37,8 @@ jobs:
           rustup toolchain install 1.99.1 --profile minimal
           cargo +1.99.1 test --locked -p m2-server-core --lib kos_bag_grant -- --nocapture 2>&1 | tee "$dest/bag-grant-tests.log"
           grep -F '5 passed; 0 failed' "$dest/bag-grant-tests.log"
+          cargo +1.99.1 test --locked -p m2-server-core --lib kos_socketed_grant -- --nocapture 2>&1 | tee "$dest/socketed-grant-tests.log"
+          grep -F '6 passed; 0 failed' "$dest/socketed-grant-tests.log"
           cargo +1.99.1 test --locked -p m2-formats --test gr2 -- --nocapture 2>&1 | tee "$dest/gr2-tests.log"
           grep -F KOS_NATIVE_GR2_STATIC_FORMAT7_READBACK_PASS "$dest/gr2-tests.log"
           grep -F KOS_NATIVE_GR2_TYPED_FORMAT7_CURVES_PASS "$dest/gr2-tests.log"
