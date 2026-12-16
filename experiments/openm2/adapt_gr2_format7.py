@@ -372,6 +372,13 @@ fn format7_curve(data: Object<'_>, dimension: usize) -> Result<Curve, FormatErro
         3..=5 => (vec![0.0],format7_values(data, "Controls", MemberKind::Real32)?),
         _ => format7_quantized(data,format)?,
     };
+    // Older exporter data can explicitly store an unanimated component as
+    // two empty float arrays. Preserve the existing native empty-curve
+    // semantics (no sample; pose keeps its rest component), not identity keys.
+    // Only the exact format-1, degree-zero, two-empty-array case is qualified.
+    if format == 1 && degree == 0 && knots.is_empty() && controls.is_empty() {
+        return Ok(Curve { degree, dimension, knots, controls });
+    }
     if knots.is_empty() || knots.len() > MAX_ELEMENTS ||
         knots.len().checked_mul(dimension) != Some(controls.len()) ||
         knots.iter().any(|t| !t.is_finite() || *t < 0.0) ||
