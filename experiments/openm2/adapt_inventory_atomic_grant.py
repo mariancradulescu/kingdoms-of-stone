@@ -101,4 +101,93 @@ patch("""    #[test]
 
     #[test]
     fn stored_items_out_of_place_move_or_are_left_out() {""")
+# Preserve the existing no-merge rule for socketed grants. An oversized
+# stack with metadata is ambiguous: do not clone, truncate or redistribute
+# sockets across items. Refuse it before changing the bag or ground loot.
+patch("""        if held.sockets == [0; 3] {
+            return self.give(content, held.vnum, held.count);
+        }
+        let slot = self.free_place(content, size_of(content, held.vnum), None)?;""",
+"""        if held.count == 0 {
+            return None;
+        }
+        if held.sockets == [0; 3] {
+            return self.give(content, held.vnum, held.count);
+        }
+        let cap = content.item(held.vnum).map_or(1, Item::stack);
+        if held.count > cap {
+            return None;
+        }
+        let slot = self.free_place(content, size_of(content, held.vnum), None)?;""")
+
+patch("""    #[test]
+    fn stored_items_out_of_place_move_or_are_left_out() {""",
+"""    #[test]
+    fn kos_socketed_grant_preserves_exact_metadata() {
+        let content = content();
+        let mut bag = Bag::default();
+        let held = Held { vnum: 20, count: 1, sockets: [17, 0, u32::MAX] };
+        assert_eq!(bag.give_held(&content, held), Some(vec![(0, held)]));
+        assert_eq!(bag.get(0), Some(held));
+        assert_eq!(bag.taken(&content, None).len(), 3);
+    }
+
+    #[test]
+    fn kos_socketed_grant_does_not_merge_even_matching_metadata() {
+        let content = content();
+        let mut bag = Bag::default();
+        let held = Held { vnum: 30, count: 100, sockets: [7, 9, 0] };
+        bag.set(0, Some(held));
+        assert_eq!(bag.give_held(&content, held), Some(vec![(1, held)]));
+        assert_eq!(bag.get(0), Some(held));
+        assert_eq!(bag.get(1), Some(held));
+        assert_eq!(bag.count_of(30), 200);
+    }
+
+    #[test]
+    fn kos_socketed_grant_refuses_oversized_stack_without_mutation() {
+        let content = content();
+        let mut bag = Bag::default();
+        bag.set(3, Some(Held::new(30, 190)));
+        let before: Vec<_> = bag.items().collect();
+        let held = Held { vnum: 30, count: 201, sockets: [7, 9, 0] };
+        assert_eq!(bag.give_held(&content, held), None);
+        assert_eq!(bag.items().collect::<Vec<_>>(), before);
+    }
+
+    #[test]
+    fn kos_socketed_grant_refuses_multiple_nonstackable_items() {
+        let content = content();
+        let mut bag = Bag::default();
+        let held = Held { vnum: 20, count: 2, sockets: [17, 0, 9] };
+        assert_eq!(bag.give_held(&content, held), None);
+        assert_eq!(bag.items().count(), 0);
+    }
+
+    #[test]
+    fn kos_socketed_grant_refuses_empty_quantity() {
+        let content = content();
+        let mut bag = Bag::default();
+        for sockets in [[7, 9, 0], [0; 3]] {
+            let held = Held { vnum: 30, count: 0, sockets };
+            assert_eq!(bag.give_held(&content, held), None);
+        }
+        assert_eq!(bag.items().count(), 0);
+    }
+
+    #[test]
+    fn kos_socketed_grant_full_bag_preserves_all_existing_items() {
+        let content = content();
+        let mut bag = Bag::default();
+        for slot in 0..BAG {
+            bag.set(slot, Some(Held::new(10, 1)));
+        }
+        let held = Held { vnum: 30, count: 20, sockets: [7, 9, 0] };
+        let before: Vec<_> = bag.items().collect();
+        assert_eq!(bag.give_held(&content, held), None);
+        assert_eq!(bag.items().collect::<Vec<_>>(), before);
+    }
+
+    #[test]
+    fn stored_items_out_of_place_move_or_are_left_out() {""")
 p.write_text(s)
