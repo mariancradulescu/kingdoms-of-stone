@@ -6,7 +6,11 @@ on:
 permissions: {}
 jobs:
   qualify:
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [windows-2025-vs2026, windows-2022]
+    runs-on: ${{ matrix.image }}
     timeout-minutes: 12
     steps:
       - name: Qualify standard Defender administration and normal elevated KOS test process
@@ -90,8 +94,24 @@ jobs:
                 $r.actions+= 'normal signature update'
               }
             }
-            $r.after=Read-Baseline
-            if (-not (Is-Qualified $r.after)) {throw 'Effective protection did not qualify; no alternative changes or executable launch'}
+            # Preferences may propagate asynchronously. Observe only, without
+            # further commands, service restarts, policy changes or reboot.
+            $r.convergence=@()
+            $watch=[Diagnostics.Stopwatch]::StartNew()
+            do {
+              $r.after=Read-Baseline
+              $r.convergence+= [ordered]@{
+                elapsed_seconds=[math]::Round($watch.Elapsed.TotalSeconds,2)
+                realtime=$r.after.realtime
+                behavior=$r.after.behavior
+                ioav=$r.after.ioav
+                qualified=(Is-Qualified $r.after)
+              }
+              if (Is-Qualified $r.after) {break}
+              if ($watch.Elapsed.TotalSeconds -ge 90) {break}
+              Start-Sleep -Seconds 10
+            } while ($true)
+            if (-not (Is-Qualified $r.after)) {throw 'Effective protection did not qualify within observation window; no executable launch'}
             $r.stage='owned_fixture_scan'
             New-Item -ItemType Directory -Path $fixture -ErrorAction Stop | Out-Null
             $file=Join-Path $fixture 'fixture.txt'
@@ -131,7 +151,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: kos-windows-protected-compatibility-receipt
+          name: kos-windows-protected-compatibility-${{ matrix.image }}-receipt
           path: ${{ runner.temp }}/protected-compatibility.json
           retention-days: 7
           if-no-files-found: warn
