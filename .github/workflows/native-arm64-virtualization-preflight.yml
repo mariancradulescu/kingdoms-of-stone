@@ -1,0 +1,50 @@
+name: Native ARM64 Android virtualization preflight
+on:
+  push:
+    branches: [ops/goodtimes-arm64-aosp]
+    paths: ['.github/workflows/native-arm64-virtualization-preflight.yml']
+permissions:
+  contents: read
+jobs:
+  qualify:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04-arm, ubuntu-26.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+    steps:
+      - name: Check real virtualization and render device support
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/receipt"
+          python3 - <<'PY'
+          import json,os,platform,glob,fcntl
+          from pathlib import Path
+          r={"architecture":platform.machine(),"kernel":platform.release(),"kvm_device_exists":os.path.exists("/dev/kvm"),"kvm_open":False,"kvm_api_version":None,"kvm_vm_create":False,"render_nodes":[]}
+          try:
+              fd=os.open("/dev/kvm",os.O_RDWR|os.O_CLOEXEC)
+              try:
+                  r["kvm_open"]=True
+                  r["kvm_api_version"]=fcntl.ioctl(fd,0xAE00,0)
+                  if r["kvm_api_version"]==12:
+                      vm=fcntl.ioctl(fd,0xAE01,0)
+                      r["kvm_vm_create"]=True
+                      os.close(vm)
+              finally: os.close(fd)
+          except OSError as e: r["kvm_errno"]=e.errno
+          for n in glob.glob("/dev/dri/renderD*"):
+              driver=Path("/sys/class/drm")/Path(n).name/"device/driver"
+              r["render_nodes"].append({"node":Path(n).name,"driver":driver.resolve().name if driver.exists() else None})
+          r["qualified_native_vm"]=r["architecture"]=="aarch64" and r["kvm_vm_create"]
+          path=Path(os.environ["RUNNER_TEMP"])/"receipt/preflight.json"
+          path.write_text(json.dumps(r,indent=2)+"\n")
+          print(path.read_text())
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: arm64-preflight-${{ matrix.runner }}
+          path: ${{ runner.temp }}/receipt/
+          retention-days: 7
