@@ -1,0 +1,88 @@
+name: Original client publisher mirror metadata
+on:
+  push:
+    branches: [ops/goodtimes-arm64-aosp]
+    paths: ['.github/workflows/original-client-publisher-mirrors.yml']
+permissions: {}
+jobs:
+  discover:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Read public publisher download pages once, without archive acquisition
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, re, urllib.request, urllib.parse
+          from html.parser import HTMLParser
+          from pathlib import Path
+          PAGES={
+              "HYPERION2":("https://www.hyperion2.ro/download",{"hyperion2.ro","www.hyperion2.ro"},"1Q073i16lxhzMO9dm9OnbLQHEC52To4cy"),
+              "ARMONIA2":("https://armonia2.ro/installation",{"armonia2.ro","www.armonia2.ro"},"18kez_Rh-vI1EWuCztWd0A6-CMyl2yQHl"),
+          }
+          providers={"mega.nz","mega.co.nz","drive.google.com","www.mediafire.com","mediafire.com","www.dropbox.com","dropbox.com"}
+          class Links(HTMLParser):
+              def __init__(self):
+                  super().__init__(convert_charrefs=True)
+                  self.links=[]
+                  self.current=None
+              def handle_starttag(self,tag,attrs):
+                  if tag=="a":
+                      self.current=[dict(attrs).get("href",""),[]]
+              def handle_data(self,data):
+                  if self.current is not None:
+                      self.current[1].append(data)
+              def handle_endtag(self,tag):
+                  if tag=="a" and self.current is not None:
+                      self.links.append((self.current[0]," ".join(" ".join(self.current[1]).split())[:160]))
+                      self.current=None
+          result={"schema":1,"archive_downloaded":False,"client_executed":False,"pages":[]}
+          for client,(url,hosts,old_id) in PAGES.items():
+              row={"client":client,"page":url,"status":"not_read","candidates":[]}
+              try:
+                  req=urllib.request.Request(url,headers={"User-Agent":"KOS compatibility source inventory/1.0"})
+                  with urllib.request.urlopen(req,timeout=25) as response:
+                      final=urllib.parse.urlsplit(response.geturl())
+                      if final.scheme!="https" or final.hostname not in hosts:
+                          raise ValueError("unexpected publisher redirect")
+                      data=response.read(2*1024*1024+1)
+                  if len(data)>2*1024*1024:
+                      raise ValueError("page size limit")
+                  row["page_sha256"]=hashlib.sha256(data).hexdigest()
+                  p=Links()
+                  p.feed(data.decode("utf-8",errors="replace"))
+                  seen=set()
+                  for href,label in p.links:
+                      full=urllib.parse.urljoin(url,href)
+                      u=urllib.parse.urlsplit(full)
+                      if u.scheme!="https" or u.username or u.password:
+                          continue
+                      direct=bool(re.search(r'\.(rar|zip|7z|exe|msi)$',u.path,re.I))
+                      if u.hostname not in providers and not (direct and u.hostname in hosts):
+                          continue
+                      # Keep public link identity evidence without copying query
+                      # strings, MEGA keys, session tokens or arbitrary fragments.
+                      path=u.path
+                      safe_path=path if re.fullmatch(r"[A-Za-z0-9._~/%+\-]+",path or "/") else "[unusual-path]"
+                      key=(u.hostname,safe_path,label)
+                      if key in seen: continue
+                      seen.add(key)
+                      row["candidates"].append({"host":u.hostname,"path":safe_path,"label":label,"direct_archive_or_exe":direct,"matches_conserved_drive_id":old_id in path or urllib.parse.parse_qs(u.query).get("id")==[old_id],"full_public_href_sha256":hashlib.sha256(full.encode()).hexdigest()})
+                  row["status"]="read"
+              except Exception as e:
+                  row["status"]="unavailable"
+                  row["error_type"]=type(e).__name__
+              result["pages"].append(row)
+          out=Path(os.environ["RUNNER_TEMP"])/"publisher-mirror-metadata.json"
+          out.write_text(json.dumps(result,ensure_ascii=False,indent=2)+"\n")
+          print(out.read_text())
+          if not any(r["status"]=="read" for r in result["pages"]):
+              raise SystemExit("No publisher page retrieved")
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: publisher-mirror-metadata-only
+          path: ${{ runner.temp }}/publisher-mirror-metadata.json
+          retention-days: 7
+          if-no-files-found: warn
