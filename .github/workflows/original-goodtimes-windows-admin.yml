@@ -1,54 +1,16 @@
-name: Original GoodTimes Windows administrator via publisher MEGA
+name: Original GoodTimes Windows normal RunAs with qualified MEGA source
 on:
   push:
     branches: [ops/goodtimes-arm64-aosp]
     paths: ['.github/workflows/original-goodtimes-windows-admin.yml']
 permissions: {}
 jobs:
-  mirror:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      url: ${{ steps.choose.outputs.url }}
-    steps:
-      - name: Identify exactly one publisher-listed Windows RAR mirror
-        id: choose
-        run: |
-          set -euo pipefail
-          python3 -m pip install beautifulsoup4==4.15.0
-          python3 - <<'PY'
-          import urllib.request,urllib.parse,re,json,os
-          from bs4 import BeautifulSoup
-          page='https://www.metin2goodtimes.ro/descarca-metin2'
-          with urllib.request.urlopen(urllib.request.Request(page,headers={'User-Agent':'KOS public publisher download'}),timeout=20) as f:
-              if urllib.parse.urlsplit(f.geturl()).hostname not in {'www.metin2goodtimes.ro','metin2goodtimes.ro'}:raise ValueError('unexpected redirect')
-              raw=f.read(2*1024*1024+1)
-          if len(raw)>2*1024*1024:raise ValueError('page too large')
-          soup=BeautifulSoup(raw,'html.parser')
-          matches=set()
-          for a in soup.find_all('a',href=True):
-              url=a['href']
-              if not re.fullmatch(r'https://mega\.nz/file/[A-Za-z0-9_-]+#[A-Za-z0-9_-]+',url):continue
-              for node in a.parents:
-                  t=' '.join(node.stripped_strings).casefold()
-                  if len(t)>1500:break
-                  if '.apk' in t:break
-                  if 'goodtimes' in t and '.rar' in t:
-                      matches.add(url);break
-          if len(matches)!=1:raise ValueError(f'Windows publisher link not unique: {len(matches)}')
-          url=next(iter(matches))
-          with open(os.environ['GITHUB_OUTPUT'],'a',encoding='utf-8') as out:out.write('url='+url+'\n')
-          print('KOS_PUBLISHER_WINDOWS_MIRROR_SELECTED')
-          PY
   startup:
-    needs: mirror
     runs-on: windows-latest
     timeout-minutes: 50
     steps:
       - name: Acquire and extract exact conserved original Windows archive
         shell: pwsh
-        env:
-          KOS_PUBLIC_WINDOWS_MIRROR: ${{ needs.mirror.outputs.url }}
         run: |
           $ErrorActionPreference = 'Stop'
           $root = Join-Path $env:RUNNER_TEMP 'kos-windows'
@@ -58,17 +20,18 @@ jobs:
           try {
             python -m pip install rarfile==4.5
             if ($LASTEXITCODE -ne 0) {throw 'Dependency installation failed'}
-            $url=$env:KOS_PUBLIC_WINDOWS_MIRROR
+            $url='https://mega.nz/file/PLpxUCoI#vjXsE3uhN3WDgmPZwXIDr8IMCPXQSRQUgs5FYv9jZnY'
             if ($url -notmatch '^https://mega\.nz/file/[A-Za-z0-9_-]+#[A-Za-z0-9_-]+$') {throw 'Official Windows MEGA link not uniquely verified'}
             $pre.publisher_windows_link_verified=$true
             $installer=Join-Path $root 'MEGAcmdSetup64.exe'
             $pre.status='megacmd_install'
-            curl.exe --fail --silent --show-error --location --connect-timeout 15 --max-time 180 --output $installer 'https://mega.nz/MEGAcmdSetup64.exe'
+            curl.exe --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 180 --output $installer 'https://mega.nz/MEGAcmdSetup64.exe'
             if ($LASTEXITCODE -ne 0) {throw 'Official MEGAcmd installer acquisition failed'}
             $sig=Get-AuthenticodeSignature -LiteralPath $installer
             $pre.installer_signature=$sig.Status.ToString()
             if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch '(?i)\bMEGA\b') {throw 'MEGAcmd installer signer not verified'}
             $pre.installer_sha256=(Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($pre.installer_sha256 -ne '00fa8bba3078b85933f1be79f26a35b4273ad8aea71fb1cbf48a7b392b6e6895') {throw 'Transfer installer identity differs from qualified version'}
             $install=Start-Process -FilePath $installer -ArgumentList '/S' -Wait -PassThru
             if ($install.ExitCode -ne 0) {throw 'Official MEGAcmd installation failed'}
             $gets=@((Join-Path $env:LOCALAPPDATA 'MEGAcmd\mega-get.bat'),(Join-Path $env:ProgramFiles 'MEGAcmd\mega-get.bat')) | Where-Object {Test-Path -LiteralPath $_ -PathType Leaf}
@@ -173,6 +136,8 @@ jobs:
           $report.etw_control=@{qualified=$false}
           $report.etw_game=@{qualified=$false;rows=@();error=$null}
           $report.diagnostic_log_categories=@()
+          $report.defender_scans=@()
+          $report.start_invocation_attempted=$false
           $etwActive=$false
           $etwName='KOSGameLifecycle'
           $etwBase=Join-Path $root 'lifecycle-game'
@@ -206,6 +171,32 @@ jobs:
           }
           function Remove-KosTraceFiles([string]$base) {
             Get-ChildItem -LiteralPath (Split-Path $base -Parent) -Filter ((Split-Path $base -Leaf)+'*.etl') -File | Remove-Item -Force
+          }
+          # Standard Microsoft Defender scan, no exclusions or setting changes.
+          # A clean scan is only a risk reduction, not a publisher trust guarantee.
+          function Test-KosDefender([string]$path,[string]$label) {
+            $result=[ordered]@{label=$label;qualified=$false;security_settings_changed=$false}
+            try {
+              $status=Get-MpComputerStatus -ErrorAction Stop
+              $result.antivirus_enabled=$status.AntivirusEnabled
+              $result.realtime_enabled=$status.RealTimeProtectionEnabled
+              $result.service_enabled=$status.AMServiceEnabled
+              if (-not ($status.AntivirusEnabled -and $status.RealTimeProtectionEnabled -and $status.AMServiceEnabled)) {throw 'Active Defender protection unavailable'}
+              $prior=@(Get-MpThreatDetection -ErrorAction Stop | ForEach-Object {[string]$_.DetectionID})
+              $scanStart=Get-Date
+              Start-MpScan -ScanType CustomScan -ScanPath $path -ErrorAction Stop
+              $result.scan_command_completed=$true
+              $det=@(Get-MpThreatDetection -ErrorAction Stop | Where-Object {([string]$_.DetectionID -notin $prior) -or ($_.InitialDetectionTime -and $_.InitialDetectionTime -ge $scanStart)})
+              $result.new_detection_count=$det.Count
+              $active=@(Get-MpThreat -ErrorAction Stop | Where-Object {$_.IsActive})
+              $result.active_threat_count=$active.Count
+              if ($det.Count -ne 0 -or $active.Count -ne 0) {throw 'Defender reported threats; no launch'}
+              $result.qualified=$true
+            } catch {
+              $result.error_type=$_.Exception.GetType().Name
+              $result.error_message=$_.Exception.Message
+              throw
+            } finally { $report.defender_scans+= $result }
           }
           $probeStart=Get-Date
           $traceNames=@('GoodTimes.exe','GoodTimesLauncher.exe','GoodTimesBrowser.exe','config.exe')
@@ -257,6 +248,13 @@ jobs:
             $report.runner_session=(Get-Process -Id $PID).SessionId
             $report.launcher_signature=(Get-AuthenticodeSignature -FilePath $launcher).Status.ToString()
             if (-not $report.parent_admin) {throw 'Expected normal administrative runner context unavailable'}
+            if ($report.uac_enable_lua -ne 1) {throw 'Expected UAC-enabled test environment unavailable'}
+            $report.status='defender_preflight'
+            Test-KosDefender $stage 'original_extracted_client'
+            # Recheck exact executable identities after antivirus inspection.
+            if ((Get-FileHash $launcher -Algorithm SHA256).Hash -ne '8afbd871b4586f264e41edd230eae1d91a1b04ed5679211a1650f66da356c3b9' -or
+                (Get-FileHash $expectedGame -Algorithm SHA256).Hash -ne '18e6e83db6e778f1b9be76905356f478ad317d9542a4f20e211162d686c2c72c') {throw 'Identity changed after inspection'}
+            $report.status='preflight'
             # No changes to UAC, user accounts, security settings or executable manifests.
             # Use documented Windows shell RunAs on the exact original official launcher.
             $condition=($traceNames | ForEach-Object {"ProcessName = '$_'"}) -join ' OR '
@@ -367,7 +365,7 @@ jobs:
                         }
                       }
                       $diag.enabled_start_matches=$found.Count
-                      if ($isLauncher -and -not $report.ordinary_start_button_invoked -and $diag.start_matches -eq 1 -and $found.Count -eq 1) {
+                      if ($isLauncher -and -not $report.start_invocation_attempted -and $diag.start_matches -eq 1 -and $found.Count -eq 1) {
                         # Only use the known, previously observed exact updated versions.
                         $lh=(Get-FileHash -LiteralPath $launcher -Algorithm SHA256).Hash.ToLowerInvariant()
                         $gh=(Get-FileHash -LiteralPath $expectedGame -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -380,6 +378,12 @@ jobs:
                           continue
                         }
                         $report.updated_identity_verified_before_start=$true
+                        $report.start_invocation_attempted=$true
+                        # Scan the patched client too. Never press Play if the scan
+                        # cannot be completed, or if executable identity changes.
+                        Test-KosDefender $stage 'officially_updated_client'
+                        if ((Get-FileHash $launcher -Algorithm SHA256).Hash.ToLowerInvariant() -ne $lh -or
+                            (Get-FileHash $expectedGame -Algorithm SHA256).Hash.ToLowerInvariant() -ne $gh) {throw 'Updated executable changed after inspection'}
                         $pattern=$null
                         if ($found[0].TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$pattern)) {
                           $report.start_invocation_time_utc=[DateTime]::UtcNow.ToString('o')
@@ -388,7 +392,13 @@ jobs:
                           $diag.invoked=$true
                         } else { $diag.invoke_pattern_missing=$true }
                       }
-                    } catch { $diag.uia_error=$_.Exception.GetType().Name }
+                    } catch {
+                      $diag.uia_error=$_.Exception.GetType().Name
+                      if ($report.start_invocation_attempted -and -not $report.ordinary_start_button_invoked) {
+                        $report.ui_diagnostics+= $diag
+                        throw
+                      }
+                    }
                     $report.ui_diagnostics+= $diag
                   }
                 }
@@ -481,7 +491,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: original-goodtimes-windows-admin-receipt
+          name: original-goodtimes-windows-admin-qualified-receipt
           path: |
             ${{ runner.temp }}/kos-windows/stage.json
             ${{ runner.temp }}/kos-windows/startup.json
