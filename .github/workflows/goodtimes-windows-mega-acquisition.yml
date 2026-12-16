@@ -1,0 +1,92 @@
+name: GoodTimes official Windows MEGA acquisition only
+on:
+  push:
+    branches: [ops/goodtimes-arm64-aosp]
+    paths: ['.github/workflows/goodtimes-windows-mega-acquisition.yml']
+permissions: {}
+jobs:
+  acquisition:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Verify the exact publisher archive without starting any game executable
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $root=Join-Path $env:RUNNER_TEMP 'kos-mega-acquisition'
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $out=Join-Path $env:RUNNER_TEMP 'kos-mega-receipt.json'
+          $report=[ordered]@{
+            source='publisher_windows_mega'; public_file_id='PLpxUCoI'
+            source_page='https://www.metin2goodtimes.ro/descarca-metin2'
+            expected_bytes=4082932083
+            expected_sha256='011b848d640b873c87404c6b8168e28238b7627312076f02a5d0f6e4a23709f3'
+            archive_verified=$false; game_executed=$false; archive_uploaded=$false
+            quota_override=$false; supplied_credentials=$false; security_settings_changed=$false
+            transfer_attempts=0; stage='installer_acquisition'
+          }
+          $transfer=$null
+          $quit=$null
+          try {
+            # Verified public Windows link on the publisher page (2026-12-16).
+            # Android APK has a different file identity. No website retry.
+            $url='https://mega.nz/file/PLpxUCoI#vjXsE3uhN3WDgmPZwXIDr8IMCPXQSRQUgs5FYv9jZnY'
+            $installer=Join-Path $root 'MEGAcmdSetup64.exe'
+            curl.exe --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --connect-timeout 20 --max-time 180 --output $installer 'https://mega.nz/MEGAcmdSetup64.exe'
+            if ($LASTEXITCODE -ne 0) {throw 'Official MEGAcmd installer acquisition failed'}
+            $report.stage='installer_signature'
+            $sig=Get-AuthenticodeSignature -LiteralPath $installer
+            $report.installer_signature=$sig.Status.ToString()
+            if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch '(?i)\bMEGA\b') {throw 'Official MEGAcmd signer not verified'}
+            $report.installer_sha256=(Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+            $report.stage='installer_execution'
+            $p=Start-Process -FilePath $installer -ArgumentList '/S' -Wait -PassThru
+            if ($p.ExitCode -ne 0) {throw 'Official MEGAcmd installation failed'}
+            $candidates=@((Join-Path $env:LOCALAPPDATA 'MEGAcmd\mega-get.bat'),(Join-Path $env:ProgramFiles 'MEGAcmd\mega-get.bat')) | Where-Object {Test-Path -LiteralPath $_ -PathType Leaf}
+            if (@($candidates).Count -ne 1) {throw 'MEGAcmd command not uniquely located'}
+            $get=@($candidates)[0]
+            $quit=Join-Path (Split-Path $get -Parent) 'mega-quit.bat'
+            $download=Join-Path $root 'download'
+            New-Item -ItemType Directory -Path $download | Out-Null
+            $stdin=Join-Path $root 'empty.txt'
+            New-Item -ItemType File -Path $stdin | Out-Null
+            $report.stage='public_transfer'
+            $report.transfer_attempts=1
+            # One normal public get. No account login, ignored quota warning,
+            # alternate IP, proxy, fallback source, or repeated transfer.
+            $args='/d /s /c ""'+$get+'" "'+$url+'" "'+$download+'""'
+            $transfer=Start-Process -FilePath $env:ComSpec -ArgumentList $args -RedirectStandardInput $stdin -PassThru
+            if (-not $transfer.WaitForExit(1200000)) {throw 'Transfer timed out; no retry'}
+            $report.transfer_exit=$transfer.ExitCode
+            if ($transfer.ExitCode -ne 0) {throw 'Public transfer failed or quota denied'}
+            $report.stage='archive_identity'
+            $files=@(Get-ChildItem -LiteralPath $download -File)
+            $report.download_file_count=$files.Count
+            if ($files.Count -ne 1) {throw 'Expected exactly one Windows archive'}
+            $report.actual_bytes=$files[0].Length
+            if ($report.actual_bytes -ne $report.expected_bytes) {throw 'Original archive size mismatch'}
+            $report.actual_sha256=(Get-FileHash -LiteralPath $files[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($report.actual_sha256 -ne $report.expected_sha256) {throw 'Original archive hash mismatch'}
+            $report.archive_verified=$true
+            $report.stage='complete'
+          } catch {
+            $report.error_type=$_.Exception.GetType().Name
+            $report.error_message=$_.Exception.Message
+            throw
+          } finally {
+            if ($transfer -and -not $transfer.HasExited) {Stop-Process -Id $transfer.Id -ErrorAction SilentlyContinue}
+            if ($quit -and (Test-Path -LiteralPath $quit)) {
+              $q=Start-Process -FilePath $env:ComSpec -ArgumentList ('/d /s /c ""'+$quit+'""') -PassThru
+              if (-not $q.WaitForExit(10000)) {Stop-Process -Id $q.Id -ErrorAction SilentlyContinue}
+            }
+            $report | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $out -Encoding utf8
+            $report | ConvertTo-Json -Depth 4
+            Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+          }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: goodtimes-mega-acquisition-receipt
+          path: ${{ runner.temp }}/kos-mega-receipt.json
+          retention-days: 7
+          if-no-files-found: warn
