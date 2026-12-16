@@ -1,4 +1,4 @@
-name: Original GoodTimes Windows startup lifecycle
+name: Original GoodTimes Windows qualified ETW lifecycle
 on:
   push:
     branches: [ops/goodtimes-arm64-aosp]
@@ -90,6 +90,43 @@ jobs:
           $report.trace_errors=@()
           $report.trace_registered=@()
           $report.game_name_event_observed=$false
+          $report.etw_control=@{qualified=$false}
+          $report.etw_game=@{qualified=$false;rows=@();error=$null}
+          $report.diagnostic_log_categories=@()
+          $etwActive=$false
+          $etwName='KOSGameLifecycle'
+          $etwBase=Join-Path $root 'lifecycle-game'
+          function Start-KosEtw([string]$name,[string]$base) {
+            & logman.exe create trace $name -p 'Microsoft-Windows-Kernel-Process' 0x10 0x4 -o ($base+'.etl') -ets | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'ETW start failed' }
+          }
+          function Stop-KosEtw([string]$name) {
+            & logman.exe stop $name -ets | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'ETW stop failed' }
+          }
+          function Read-KosEtw([string]$base) {
+            $files=@(Get-ChildItem -LiteralPath (Split-Path $base -Parent) -Filter ((Split-Path $base -Leaf)+'*.etl') -File)
+            if ($files.Count -ne 1) { throw 'ETW output identity ambiguous' }
+            $rows=[Collections.Generic.List[object]]::new()
+            foreach ($ev in Get-WinEvent -Path $files[0].FullName -Oldest -ErrorAction Stop) {
+              if ($ev.ProviderName -ne 'Microsoft-Windows-Kernel-Process' -or $ev.Id -notin 1,2) { continue }
+              $data=@{}
+              $xml=[xml]$ev.ToXml()
+              foreach ($node in $xml.Event.EventData.Data) {
+                if ($node -is [System.Xml.XmlElement]) { $data[$node.GetAttribute('Name')]=$node.InnerText }
+              }
+              if (-not $data.ContainsKey('ProcessID') -or -not $data.ContainsKey('CreateTime')) { continue }
+              $row=[ordered]@{kind=$(if($ev.Id -eq 1){'start'}else{'stop'});pid=[uint32]$data.ProcessID;create_time=[string]$data.CreateTime;time_utc=$ev.TimeCreated.ToUniversalTime().ToString('o');image=[string]$data.ImageName}
+              foreach ($key in @('ParentProcessID','SessionID','ExitCode','ExitTime')) {
+                if ($data.ContainsKey($key)) { $row[$key]=$data[$key] }
+              }
+              $rows.Add($row)
+            }
+            return $rows.ToArray()
+          }
+          function Remove-KosTraceFiles([string]$base) {
+            Get-ChildItem -LiteralPath (Split-Path $base -Parent) -Filter ((Split-Path $base -Leaf)+'*.etl') -File | Remove-Item -Force
+          }
           $probeStart=Get-Date
           $traceNames=@('GoodTimes.exe','GoodTimesLauncher.exe','GoodTimesBrowser.exe','config.exe')
           $traceIds=@('KOSGoodTimesProcessStart','KOSGoodTimesProcessStop')
@@ -159,6 +196,24 @@ jobs:
               $report.trace_registered+= $traceIds[1]
             } catch { $report.trace_errors+= $_.Exception.GetType().Name }
             if ($report.trace_registered.Count -ne 2) { $report.status='process_trace_unavailable'; throw 'Required lifecycle observation unavailable' }
+            # Calibrate the independent trace on a harmless known exit before the game.
+            $controlBase=Join-Path $root 'lifecycle-control'
+            Start-KosEtw 'KOSLifecycleControl' $controlBase
+            try {
+              $control=Start-Process -FilePath $env:ComSpec -ArgumentList '/d /c exit 37' -PassThru -Wait -WindowStyle Hidden
+              $controlPid=$control.Id
+              $controlExit=$control.ExitCode
+              Start-Sleep -Seconds 2
+            } finally { Stop-KosEtw 'KOSLifecycleControl' }
+            try {
+              $controlRows=@(Read-KosEtw $controlBase | Where-Object {$_.pid -eq $controlPid})
+              $starts=@($controlRows | Where-Object {$_.kind -eq 'start' -and [IO.Path]::GetFileName($_.image) -ieq 'cmd.exe'})
+              $stops=@($controlRows | Where-Object {$_.kind -eq 'stop' -and $starts.Count -eq 1 -and $_.create_time -eq $starts[0].create_time -and $_.ExitCode -eq '37'})
+              $report.etw_control=@{qualified=($controlExit -eq 37 -and $starts.Count -eq 1 -and $stops.Count -eq 1);expected_exit=37;observed_exit=$controlExit;start_count=$starts.Count;matched_stop_count=$stops.Count}
+            } finally { Remove-KosTraceFiles $controlBase }
+            if (-not $report.etw_control.qualified) { $report.status='etw_control_failed'; throw 'ETW control did not match known process lifetime and exit' }
+            Start-KosEtw $etwName $etwBase
+            $etwActive=$true
             $report.launch_requested=$true
             $p=Start-Process -FilePath $launcher -WorkingDirectory $work -Credential $cred -LoadUserProfile -UseNewEnvironment -PassThru
             Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
@@ -269,6 +324,17 @@ jobs:
             }
             Read-KosTrace
             if ($p.HasExited) { $report.launcher_exit_code=$p.ExitCode }
+            # Read only bounded diagnostic log categories. No file contents or secrets published.
+            $logNames=@('syserr.txt','syslog.txt','error.log','launcher.log','patcher.log','log.txt')
+            foreach ($log in @(Get-ChildItem -LiteralPath $stage -Recurse -File | Where-Object {$_.Name -in $logNames -and $_.Length -gt 0 -and $_.Length -le 1048576} | Select-Object -First 24)) {
+              if ($before.ContainsKey($log.FullName) -and $before[$log.FullName][0] -eq $log.Length -and $before[$log.FullName][1] -eq $log.LastWriteTimeUtc.Ticks) { continue }
+              $body=Get-Content -LiteralPath $log.FullName -Raw -ErrorAction SilentlyContinue
+              $counts=[ordered]@{}
+              foreach ($pair in @(@('graphics','(?i)direct3d|directx|d3d9|graphics device|render device'),@('missing_file','(?i)not found|file missing|cannot open|failed to load'),@('runtime','(?i)side.by.side|msvcp|msvcr|vcruntime|runtime error'),@('network','(?i)connection failed|timeout|network error'),@('environment','(?i)unsupported|not supported|virtual machine|environment'),@('exception','(?i)exception|access violation|fatal error'))) {
+                $counts[$pair[0]]=[regex]::Matches([string]$body,$pair[1]).Count
+              }
+              $report.diagnostic_log_categories+=@{name=$log.Name;bytes=$log.Length;sha256=(Get-FileHash -LiteralPath $log.FullName -Algorithm SHA256).Hash.ToLowerInvariant();counts=$counts}
+            }
             $report.post_update_executables=@()
             foreach ($exe in $receipt.executables) {
               $full=Join-Path $stage $exe.path
@@ -298,6 +364,35 @@ jobs:
             $report.error_hresult=$_.Exception.HResult
             throw
           } finally {
+            if ($etwActive) {
+              try {
+                Stop-KosEtw $etwName
+                $etwActive=$false
+                $raw=@(Read-KosEtw $etwBase)
+                $selected=@($raw | Where-Object {$_.kind -eq 'start' -and [IO.Path]::GetFileName($_.image) -in $traceNames -and $_.SessionID -eq [string]$report.runner_session})
+                foreach ($row in $selected) {
+                  $leaf=[IO.Path]::GetFileName($row.image)
+                  $suffix=$stage.Substring(2)+'\'
+                  $identity=if($row.image.StartsWith($stage+'\',[StringComparison]::OrdinalIgnoreCase)){'staged_dos_path'}elseif($row.image.IndexOf($suffix,[StringComparison]::OrdinalIgnoreCase) -ge 0){'staged_path_suffix'}else{'name_and_session_only'}
+                  $stop=@($raw | Where-Object {$_.kind -eq 'stop' -and $_.pid -eq $row.pid -and $_.create_time -eq $row.create_time})
+                  $clean=[ordered]@{name=$leaf;pid=$row.pid;parent_pid=$row.ParentProcessID;session=$row.SessionID;identity=$identity;start_utc=$row.time_utc;matched_stop_count=$stop.Count}
+                  if ($stop.Count -eq 1) {
+                    $clean.stop_utc=$stop[0].time_utc
+                    $clean.exit_code=$stop[0].ExitCode
+                    $clean.duration_ms=([DateTimeOffset]::Parse($stop[0].time_utc)-[DateTimeOffset]::Parse($row.time_utc)).TotalMilliseconds
+                  }
+                  $report.etw_game.rows+= $clean
+                }
+                $report.etw_game.qualified=$true
+                $report.etw_game.process_event_count=$raw.Count
+                $gameRows=@($report.etw_game.rows | Where-Object {$_.name -ieq 'GoodTimes.exe'})
+                if ($gameRows.Count -gt 0) {
+                  $report.game_name_event_observed=$true
+                  if (-not $report.game_window_observed -and @($gameRows | Where-Object {$_.matched_stop_count -eq 1}).Count -gt 0) { $report.status='game_lifecycle_exit_observed' }
+                }
+              } catch { $report.etw_game.error=$_.Exception.GetType().Name }
+              finally { Remove-KosTraceFiles $etwBase }
+            }
             foreach ($traceId in $traceIds) {
               Unregister-Event -SourceIdentifier $traceId -ErrorAction SilentlyContinue
               Get-Event -SourceIdentifier $traceId -ErrorAction SilentlyContinue | Remove-Event -ErrorAction SilentlyContinue
@@ -311,7 +406,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: original-goodtimes-windows-lifecycle-receipt
+          name: original-goodtimes-windows-qualified-etw-receipt
           path: |
             ${{ runner.temp }}/kos-windows/stage.json
             ${{ runner.temp }}/kos-windows/startup.json
