@@ -381,6 +381,92 @@ jobs:
           finally:
               d.app("rm","-f",target)
           PY
+      - name: Verify real Android rollback after interrupted private activation
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          python3 - <<'PY'
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
+          import json, os, subprocess
+          from tools.install_reference_content import Device, install, COMMIT, ROLLBACK, INSTALL_LOCK
+
+          class InterruptedDevice(Device):
+              def __init__(self, mode):
+                  super().__init__(timeout=90)
+                  self.mode=mode
+                  self.injected=False
+                  self.rollback_ack=False
+              def app(self,*args):
+                  if args[:4]==("sh","-c",COMMIT,"commit"):
+                      # Only the test wrapper injects the failure; private
+                      # storage and the production transport are real.
+                      stage=args[-1]
+                      super().app("test","-d",INSTALL_LOCK)
+                      if self.mode=="partial_move":
+                          super().app("sh","-c",
+                              'set -eu; cd files; : > "$1/commit-started"; mv "$1/assets" assets',
+                              "partial",stage)
+                          super().app("test","-d","files/assets")
+                          super().app("test","-f","files/"+stage+"/launch.json")
+                          self.injected=True
+                          raise subprocess.CalledProcessError(1,args)
+                      result=super().app(*args)
+                      assert result=="KOS_REFERENCE_COMMIT_OK"
+                      super().app("test","-f","files/"+stage+"/commit-started")
+                      super().app("test","-f","files/launch.json")
+                      self.injected=True
+                      if self.mode=="lost_commit_ack":
+                          return ""
+                      if self.mode=="corrupt_after_commit":
+                          super().app("sh","-c",'printf corrupt > files/assets/probe.bin')
+                      return result
+                  result=super().app(*args)
+                  if args[:4]==("sh","-c",ROLLBACK,"rollback"):
+                      self.rollback_ack=result=="KOS_REFERENCE_ROLLBACK_OK"
+                  return result
+
+          d=Device(timeout=60)
+          d.run("shell","am","force-stop","org.kos.referenceclient")
+          d.app("mkdir","-p","files")
+          def clean():
+              d.app("sh","-c",
+                    'set -eu; test ! -e files/assets; test ! -e files/launch.json; test ! -e files/kos-install-lock')
+              assert not d.app("find","files","-maxdepth","1","-name","kos-stage-*")
+          clean()
+          rows=[]
+          # Sentinel proves unrelated app-private data survives rollback.
+          sentinel="files/kos-rollback-fixture-sentinel"
+          with TemporaryDirectory() as tmp:
+              p=Path(tmp)/"sentinel"
+              p.write_bytes(b"untouched private fixture")
+              d.write_private_file(p,sentinel)
+              before=d.app("sha256sum",sentinel)
+              assets=Path(tmp)/"assets"
+              assets.mkdir()
+              (assets/"assets.toml").write_text("format = 1\n")
+              (assets/"probe.bin").write_bytes(bytes(range(256))*257)
+              for mode in ("partial_move","lost_commit_ack","corrupt_after_commit"):
+                  probe=InterruptedDevice(mode)
+                  try:
+                      install(probe,assets,"127.0.0.1",11002,13001,"sha256:"+"a"*64)
+                  except (RuntimeError,subprocess.CalledProcessError):
+                      assert probe.injected, "failed before intended injection"
+                      assert probe.rollback_ack, "production rollback not acknowledged"
+                  else:
+                      raise AssertionError("interrupted install incorrectly accepted")
+                  clean()
+                  assert d.app("sha256sum",sentinel)==before
+                  rows.append({"mode":mode,"fault_injected":True,
+                               "rollback_acknowledged":True,"activation_absent":True,
+                               "journal_and_lock_removed":True,"unrelated_file_unchanged":True})
+              d.app("rm",sentinel)
+          path=Path(os.environ["RUNNER_TEMP"])/"native-evidence"/"device-rollback-result.json"
+          path.write_text(json.dumps({"pass":True,"actual_android_private_storage":True,
+                                      "test_fixture_only":True,"scenarios":rows},indent=2))
+          print("KOS_ANDROID_REAL_DEVICE_INSTALL_ROLLBACK_PASS")
+          PY
       - name: Execute actual Android bot and graphical Activity against same adapted server
         shell: bash
         run: |
