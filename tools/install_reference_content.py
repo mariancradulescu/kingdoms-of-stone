@@ -19,15 +19,36 @@ import tempfile
 import uuid
 
 PACKAGE = "org.kos.referenceclient"
+# Serializes cooperating installers. The journal precedes either move, so
+# a lost ADB acknowledgement remains recoverable.
+INSTALL_LOCK = "files/kos-install-lock"
 COMMIT = """set -eu
 cd files
-test ! -e assets && test ! -e launch.json
+test ! -e assets && test ! -L assets && test ! -e launch.json && test ! -L launch.json
+test -d "$1/assets" && test -f "$1/launch.json"
+test ! -e "$1/commit-started"
+: > "$1/commit-started"
 mv "$1/assets" assets
-if ! mv "$1/launch.json" launch.json; then
-    mv assets "$1/assets"
-    exit 1
-fi
+mv "$1/launch.json" launch.json
 printf "KOS_REFERENCE_COMMIT_OK\n"
+"""
+ROLLBACK = """set -eu
+cd files
+test -d "$1"
+if test -f "$1/commit-started"; then
+    # Deactivate first. Never remove an existing installation or unrelated data.
+    for name in launch.json assets; do
+        if test -e "$1/$name" || test -L "$1/$name"; then
+            test ! -e "$name" && test ! -L "$name"
+        else
+            test -e "$name" && test ! -L "$name"
+            mv "$name" "$1/$name"
+        fi
+    done
+    test ! -e assets && test ! -L assets && test ! -e launch.json && test ! -L launch.json
+    rm "$1/commit-started"
+fi
+printf "KOS_REFERENCE_ROLLBACK_OK\n"
 """
 CHECK = """set -eu
 cd "files/$1"
@@ -173,44 +194,65 @@ class Device:
 
 def install(device, assets, host, auth_port, game_port, pin, slot=None, mute=False, terrain_quality="balanced"):
     files=inventory(assets)
-    # Verify app identity/debug access and refuse any existing content before
-    # transfer. Only an explicitly provided endpoint can be configured.
     private=device.app("pwd")+"/files"
     args=launch_args(private,host,auth_port,game_port,pin,slot,mute,terrain_quality)
-    device.run("shell","am","force-stop",PACKAGE)
     device.app("mkdir","-p","files")
-    device.app("sh","-c","test ! -e files/assets && test ! -e files/launch.json")
+    device.app("mkdir",INSTALL_LOCK)
+    release_lock=True
     stage="kos-stage-"+uuid.uuid4().hex
-    device.app("mkdir","files/"+stage)
     try:
-        manifest=device.stream(stage,files,args)
-        result=device.app("sh","-c",CHECK,"check",stage)
-        # Compare the exact manifest too, before committing any content.
-        remote=device.app("sha256sum","files/"+stage+"/SHA256SUMS").split()[0]
-        if remote!=manifest:
-            raise RuntimeError("device manifest digest mismatch")
-        if not result:
-            raise RuntimeError("device did not report file checks")
-        expected_count=len(files)+1 # assets plus launch.json
-        verified_count=sum(line.endswith(": OK") for line in result.splitlines())
-        if verified_count != expected_count:
-            raise RuntimeError(f"device file verification incomplete: {verified_count}/{expected_count}\n{result[-8000:]}")
-        print(f"KOS_REFERENCE_FILES_VERIFIED count={verified_count}",flush=True)
-        acknowledgement=device.app("sh","-c",COMMIT,"commit",stage)
-        if acknowledgement!="KOS_REFERENCE_COMMIT_OK":
-            raise RuntimeError("installation commit not acknowledged; inspect device before retry")
-        # Verify the committed destination, not just the staging archive.
-        installed=device.app("sh","-c",
-            'set -eu; cd files; sha256sum -c "$1/SHA256SUMS"; printf "KOS_REFERENCE_READBACK_OK\\n"',
-            "readback",stage)
-        lines=installed.splitlines()
-        if not lines or lines[-1]!="KOS_REFERENCE_READBACK_OK" or sum(
-                line.endswith(": OK") for line in lines)!=expected_count:
-            raise RuntimeError("installed content readback incomplete; inspect device before retry")
+        # Refuse pre-existing activation paths before stopping the app.
+        device.app("sh","-c","test ! -e files/assets && test ! -L files/assets && test ! -e files/launch.json && test ! -L files/launch.json")
+        device.run("shell","am","force-stop",PACKAGE)
+        device.app("mkdir","files/"+stage)
+        commit_attempted=False
+        try:
+            manifest=device.stream(stage,files,args)
+            result=device.app("sh","-c",CHECK,"check",stage)
+            remote=device.app("sha256sum","files/"+stage+"/SHA256SUMS").split()[0]
+            if remote!=manifest:
+                raise RuntimeError("device manifest digest mismatch")
+            if not result:
+                raise RuntimeError("device did not report file checks")
+            expected_count=len(files)+1
+            verified_count=sum(line.endswith(": OK") for line in result.splitlines())
+            if verified_count != expected_count:
+                raise RuntimeError(f"device file verification incomplete: {verified_count}/{expected_count}\n{result[-8000:]}")
+            print(f"KOS_REFERENCE_FILES_VERIFIED count={verified_count}",flush=True)
+            commit_attempted=True
+            acknowledgement=device.app("sh","-c",COMMIT,"commit",stage)
+            if acknowledgement!="KOS_REFERENCE_COMMIT_OK":
+                raise RuntimeError("installation commit not acknowledged")
+            installed=device.app("sh","-c",
+                'set -eu; cd files; sha256sum -c "$1/SHA256SUMS"; printf "KOS_REFERENCE_READBACK_OK\\n"',
+                "readback",stage)
+            lines=installed.splitlines()
+            if not lines or lines[-1]!="KOS_REFERENCE_READBACK_OK" or sum(
+                    line.endswith(": OK") for line in lines)!=expected_count:
+                raise RuntimeError("installed content readback incomplete")
+        except BaseException:
+            if commit_attempted:
+                try:
+                    acknowledgement=device.app("sh","-c",ROLLBACK,"rollback",stage)
+                    if acknowledgement!="KOS_REFERENCE_ROLLBACK_OK":
+                        raise RuntimeError("rollback not acknowledged")
+                except BaseException as error:
+                    # An interrupted transport or conflicting paths may make
+                    # ownership uncertain. Preserve journal and lock rather
+                    # than deleting evidence or allowing another installation.
+                    release_lock=False
+                    raise RuntimeError(f"installation recovery required; preserve files/{stage} and {INSTALL_LOCK}") from error
+            raise
+        finally:
+            if release_lock:
+                try:
+                    device.app("rm","-rf","files/"+stage)
+                except BaseException:
+                    release_lock=False
+                    raise
     finally:
-        # Only the unique staging directory created by this invocation.
-        device.app("rm","-rf","files/"+stage)
-    # No success marker if commit, destination readback or cleanup failed.
+        if release_lock:
+            device.app("rmdir",INSTALL_LOCK)
     print(f"KOS_REFERENCE_CONTENT_INSTALLED files={len(files)} manifest_sha256={manifest}")
     return manifest
 
