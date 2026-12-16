@@ -1,4 +1,4 @@
-name: Original GoodTimes Windows standard administrator startup
+name: Original GoodTimes Windows administrator via publisher MEGA
 on:
   push:
     branches: [ops/goodtimes-arm64-aosp]
@@ -15,16 +15,77 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $root = Join-Path $env:RUNNER_TEMP 'kos-windows'
           New-Item -ItemType Directory -Path $root | Out-Null
-          python -m pip install rarfile==4.5 gdown==5.2.0
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $archive = Join-Path $root 'GoodTimes-Evolution.rar'
-          curl.exe --fail --silent --show-error --location --connect-timeout 20 --max-time 1500 --output $archive 'https://drive.usercontent.google.com/download?id=1B6Nipo0bBEpxggg_XyIsf99rdGAspBjA&export=download&confirm=t'
-          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $archive) -or (Get-Item $archive).Length -ne 4082932083) {
-            Remove-Item $archive -ErrorAction SilentlyContinue
-            gdown '1B6Nipo0bBEpxggg_XyIsf99rdGAspBjA' -O $archive
-            if ($LASTEXITCODE -ne 0) { throw 'Official archive acquisition failed' }
+          $stageReceipt=Join-Path $root 'stage.json'
+          $pre=[ordered]@{source='GOODTIMES';acquisition='publisher_megacmd';archive_verified=$false;client_staged=$false;quota_override=$false;status='mirror_preflight'}
+          try {
+            python -m pip install rarfile==4.5 beautifulsoup4==4.15.0
+            if ($LASTEXITCODE -ne 0) {throw 'Dependency installation failed'}
+            $pick=@'
+          import urllib.request,urllib.parse,re,json
+          from bs4 import BeautifulSoup
+          page='https://www.metin2goodtimes.ro/descarca-metin2'
+          with urllib.request.urlopen(urllib.request.Request(page,headers={'User-Agent':'KOS public publisher download'}),timeout=20) as f:
+              if urllib.parse.urlsplit(f.geturl()).hostname not in {'www.metin2goodtimes.ro','metin2goodtimes.ro'}:raise ValueError('unexpected redirect')
+              raw=f.read(2*1024*1024+1)
+          if len(raw)>2*1024*1024:raise ValueError('page too large')
+          soup=BeautifulSoup(raw,'html.parser')
+          matches=set()
+          for a in soup.find_all('a',href=True):
+              url=a['href']
+              if not re.fullmatch(r'https://mega\.nz/file/[A-Za-z0-9_-]+#[A-Za-z0-9_-]+',url):continue
+              for node in a.parents:
+                  t=' '.join(node.stripped_strings).casefold()
+                  if len(t)>1500:break
+                  if '.apk' in t:break
+                  if 'goodtimes' in t and '.rar' in t:
+                      matches.add(url);break
+          if len(matches)!=1:raise ValueError(f'Windows publisher link not unique: {len(matches)}')
+          print(next(iter(matches)))
+          '@
+            $url=($pick | python -)
+            if ($LASTEXITCODE -ne 0 -or $url -notmatch '^https://mega\.nz/file/[A-Za-z0-9_-]+#[A-Za-z0-9_-]+$') {throw 'Official Windows MEGA link not uniquely verified'}
+            $pre.publisher_windows_link_verified=$true
+            $installer=Join-Path $root 'MEGAcmdSetup64.exe'
+            $pre.status='megacmd_install'
+            curl.exe --fail --silent --show-error --location --connect-timeout 15 --max-time 180 --output $installer 'https://mega.nz/MEGAcmdSetup64.exe'
+            if ($LASTEXITCODE -ne 0) {throw 'Official MEGAcmd installer acquisition failed'}
+            $sig=Get-AuthenticodeSignature -LiteralPath $installer
+            $pre.installer_signature=$sig.Status.ToString()
+            if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch '(?i)\bMEGA\b') {throw 'MEGAcmd installer signer not verified'}
+            $pre.installer_sha256=(Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+            $install=Start-Process -FilePath $installer -ArgumentList '/S' -Wait -PassThru
+            if ($install.ExitCode -ne 0) {throw 'Official MEGAcmd installation failed'}
+            $gets=@((Join-Path $env:LOCALAPPDATA 'MEGAcmd\mega-get.bat'),(Join-Path $env:ProgramFiles 'MEGAcmd\mega-get.bat')) | Where-Object {Test-Path -LiteralPath $_ -PathType Leaf}
+            if (@($gets).Count -ne 1) {throw 'Installed MEGAcmd command not unique'}
+            $get=@($gets)[0]
+            $download=Join-Path $root 'download'
+            New-Item -ItemType Directory -Path $download | Out-Null
+            $empty=Join-Path $root 'empty-input.txt'
+            New-Item -ItemType File -Path $empty | Out-Null
+            $pre.status='mega_public_download'
+            # Official public download, no login, no quota-warning overrides.
+            $args='/d /s /c ""'+$get+'" "'+$url+'" "'+$download+'""'
+            $transfer=Start-Process -FilePath $env:ComSpec -ArgumentList $args -RedirectStandardInput $empty -PassThru
+            if (-not $transfer.WaitForExit(1200000)) {throw 'Official MEGA download exceeded bound; no retry'}
+            $pre.transfer_exit=$transfer.ExitCode
+            if ($transfer.ExitCode -ne 0) {throw 'Official MEGA transfer failed or quota denied'}
+            $files=@(Get-ChildItem -LiteralPath $download -File)
+            if ($files.Count -ne 1 -or $files[0].Length -ne 4082932083) {throw 'MEGA original archive size mismatch'}
+            $archive=Join-Path $root 'GoodTimes-Evolution.rar'
+            Move-Item -LiteralPath $files[0].FullName -Destination $archive
+            $pre.actual_archive_sha256=(Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($pre.actual_archive_sha256 -ne '011b848d640b873c87404c6b8168e28238b7627312076f02a5d0f6e4a23709f3') {throw 'MEGA archive differs from conserved source'}
+            $pre.archive_verified=$true
+            $pre.status='archive_identity_verified'
+            # Stop the official transfer app before launching any third-party game.
+            $quit=Join-Path (Split-Path $get -Parent) 'mega-quit.bat'
+            if (Test-Path -LiteralPath $quit) {& $quit}
+          } catch {
+            $pre.error_type=$_.Exception.GetType().Name
+            throw
+          } finally {
+            $pre | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $stageReceipt -Encoding utf8
           }
-          if ((Get-Item $archive).Length -ne 4082932083 -or (Get-FileHash $archive -Algorithm SHA256).Hash -ne '011b848d640b873c87404c6b8168e28238b7627312076f02a5d0f6e4a23709f3') { throw 'Original archive identity mismatch' }
           @'
           import json,os,shutil,subprocess,re,hashlib
           from pathlib import Path,PurePosixPath
