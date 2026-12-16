@@ -386,3 +386,186 @@ fn format7_curve(data: Object<'_>, dimension: usize) -> Result<Curve, FormatErro
 # Test uses native writer and reader, not a second renderer.
 with (root/"crates/m2-formats/tests/gr2.rs").open("a") as out:
     out.write(Path(__file__).with_name("gr2_typed_curve_tests.rs").read_text())
+
+
+# 64-bit little-endian stored format-7 reader, for the distinct Tieru and
+# Armonia2 pointer layout identified in #139. Keep the 32-bit writer unchanged.
+# Format facts: Norbyte/lslib Format.cs and Reader.cs, pinned revision
+# 6f5f6987d10d8485876b8368431c948e4dea4f83. No private payloads in the fixture.
+p="crates/m2-formats/src/gr2/mod.rs"
+patch(p,"/// The file format version emitted by the existing writer (format 6).",
+        """/// Observed little-endian 64-bit format-7 signature.
+pub const MAGIC_FORMAT_7_64: [u8; 16] = [
+    0xE5, 0x9B, 0x49, 0x5E, 0x6F, 0x63, 0x1F, 0x14, 0x1E, 0x13, 0xEB, 0xA9, 0x90, 0xBE, 0xED, 0xC4,
+];
+
+/// The file format version emitted by the existing writer (format 6).""")
+patch(p,"    image: Vec<u8>,\n    relocations:", "    pointer_width: u32,\n    image: Vec<u8>,\n    relocations:")
+patch(p,"        let format7 = magic == MAGIC_FORMAT_7;",
+        """        let format64 = magic == MAGIC_FORMAT_7_64;
+        let format7 = magic == MAGIC_FORMAT_7 || format64;
+        let pointer_width = if format64 { 8 } else { 4 };""")
+patch(p,"        // Lay the sections out in one image, each at its alignment.",
+        """        // Do not qualify unknown compressed 64-bit layouts by analogy.
+        if format64 && sections.iter().any(|s| s.compression != Compression::None
+            || s.data_size != s.size) {
+            return Err(FormatError::Unsupported {
+                what: "GR2 64-bit section",
+                detail: "only exact stored sections are qualified".to_string(),
+            });
+        }
+        // Lay the sections out in one image, each at its alignment.""")
+patch(p,"offset.checked_add(4).is_none_or(|end| end > section.size)",
+        "offset.checked_add(pointer_width).is_none_or(|end| end > section.size)")
+patch(p,"                relocations.insert(base + offset, address);",
+        """                if relocations.insert(base + offset, address).is_some() && format64 {
+                    return Err(FormatError::Damaged {
+                        what: "GR2 relocations",
+                        detail: "duplicate 64-bit relocation slot".to_string(),
+                    });
+                }""")
+patch(p,"            crc_ok,\n            image,", "            crc_ok,\n            pointer_width,\n            image,")
+patch(p,"    /// Size of the decompressed image.",
+        """    /// Serialized pointer width, independent of the host architecture.
+    pub fn pointer_width(&self) -> u32 {
+        self.pointer_width
+    }
+
+    /// Size of the decompressed image.""")
+p="crates/m2-formats/src/gr2/object.rs"
+patch(p,"    /// True for the number kinds (integers and floats).",
+        """    // Keep element_size() as the 32-bit writer contract.
+    fn read_element_size(self, width: u32) -> u32 {
+        match self {
+            Self::Reference | Self::String | Self::EmptyReference => width,
+            Self::VariantReference => 2 * width,
+            Self::ReferenceToArray | Self::ArrayOfReferences => 4 + width,
+            Self::ReferenceToVariantArray => 4 + 2 * width,
+            _ => self.element_size(),
+        }
+    }
+
+    /// True for the number kinds (integers and floats).""")
+patch(p,"        let mut members = Vec::new();\n        let mut offset = 0u32;",
+        """        let width = self.pointer_width();
+        // packed type/name/type-reference/array/three tags/unused pointer
+        let member_len = 20 + 3 * width;
+        let mut members = Vec::new();
+        let mut offset = 0u32;""")
+patch(p,".checked_add(index as u32 * MEMBER_LEN)",".checked_add(index as u32 * member_len)")
+patch(p,"            let raw = self.u32_at(record)?;",
+        """            self.bytes(record, member_len as usize)?;
+            let raw = self.u32_at(record)?;""")
+patch(p,"            let nested = self.pointer_at(record + 8);\n            let array = self.u32_at(record + 12)?;",
+        """            let nested = self.pointer_at(record + 4 + width);
+            let array = self.u32_at(record + 4 + 2 * width)?;""")
+patch(p,"                _ => kind.element_size(),","                _ => kind.read_element_size(width),")
+patch(p,"        let count = member.array.max(1);","        let width = gr2.pointer_width();\n        let count = member.array.max(1);")
+patch(p,"                let target = gr2.pointer_at(at + 4);","                let target = gr2.pointer_at(at + width);")
+patch(p,"                let count = gr2.u32_at(at + 4)?;\n                match (layout, gr2.pointer_at(at + 8)) {",
+        """                let count = gr2.u32_at(at + width)?;
+                match (layout, gr2.pointer_at(at + width + 4)) {""")
+patch(p,"                        let len = (count as usize).saturating_mul(4);",
+        "                        let len = (count as usize).saturating_mul(width as usize);")
+patch(p,"                                    gr2.pointer_at(list + 4 * i)","                                    gr2.pointer_at(list + width * i)")
+# The section offsets/relocations remain u32; only serialized pointer slots
+# and packed reflected member/array sizes widen. No magic rewriting.
+with (root/"crates/m2-formats/tests/gr2.rs").open("a") as out:
+    out.write(r'''
+
+// Independent generated 64-bit stored fixture: packed reflection records,
+// every pointer-bearing layout used by the reader, and a malformed slot.
+fn kos_stored64_fixture() -> Vec<u8> {
+    fn put(b: &mut [u8], at: usize, v: u32) {
+        b[at..at+4].copy_from_slice(&v.to_le_bytes());
+    }
+    let mut image = vec![0u8; 1024];
+    let mut reloc: Vec<(u32,u32)> = Vec::new();
+    let leaf = 440u32;
+    let mut string_at = 660usize;
+    let defs = [
+        (8, "Text", false), (2, "Ref", true), (5, "Variant", false),
+        (3, "Array", true), (4, "Refs", true), (7, "Variants", false),
+        (22, "Empty", false), (20, "Number", false), (1, "Inline", true),
+    ];
+    for (i, (kind, name, nested)) in defs.into_iter().enumerate() {
+        let rec = 44*i;
+        put(&mut image, rec, kind);
+        reloc.push((rec as u32+4, string_at as u32));
+        if nested { reloc.push((rec as u32+12, leaf)); }
+        image[string_at..string_at+name.len()].copy_from_slice(name.as_bytes());
+        string_at += name.len()+1;
+    }
+    put(&mut image, leaf as usize, 19);
+    reloc.push((leaf+4, string_at as u32));
+    image[string_at] = b'X';
+    let obj = 528u32;
+    reloc.extend([
+        (obj,648), (obj+8,624),
+        (obj+16,leaf), (obj+24,628),
+        (obj+36,624), (obj+48,632),
+        (obj+56,leaf), (obj+68,624),
+        (632,624), (640,628),
+    ]);
+    put(&mut image,(obj+32) as usize,2);
+    put(&mut image,(obj+44) as usize,2);
+    put(&mut image,(obj+64) as usize,2);
+    put(&mut image,(obj+84) as usize,77);
+    put(&mut image,(obj+88) as usize,99);
+    put(&mut image,624,11);
+    put(&mut image,628,22);
+    image[648..654].copy_from_slice(b"hello\0");
+    let header = 148usize;
+    let data_offset = header+12*reloc.len();
+    let mut file = vec![0u8; data_offset+image.len()];
+    file[..16].copy_from_slice(&m2_formats::gr2::MAGIC_FORMAT_7_64);
+    let total=file.len() as u32;
+    for (at,value) in [
+        (16,header as u32),(32,7),(36,total),(44,72),(48,1),
+        (52,0),(56,0),(60,0),(64,obj),
+        (108,data_offset as u32),(112,image.len() as u32),
+        (116,image.len() as u32),(120,8),(124,image.len() as u32),
+        (128,image.len() as u32),(132,header as u32),(136,reloc.len() as u32),
+    ] { put(&mut file,at,value); }
+    for (i,(slot,target)) in reloc.into_iter().enumerate() {
+        put(&mut file,header+12*i,slot);
+        put(&mut file,header+12*i+8,target);
+    }
+    file[data_offset..].copy_from_slice(&image);
+    let crc=crc32(&file[104..]);
+    put(&mut file,40,crc);
+    file
+}
+
+#[test]
+fn kos_native_gr2_stored64_reflection() {
+    let bytes=kos_stored64_fixture();
+    let gr2=Gr2::parse(&bytes).unwrap();
+    assert_eq!(gr2.pointer_width(),8);
+    assert!(gr2.crc_ok);
+    let root=gr2.root();
+    assert_eq!(root.str("Text").unwrap(),Some(&b"hello"[..]));
+    assert_eq!(root.object("Ref").unwrap().unwrap().int("X").unwrap(),Some(11));
+    assert_eq!(root.object("Variant").unwrap().unwrap().int("X").unwrap(),Some(22));
+    for name in ["Array","Refs","Variants"] {
+        let rows=root.objects(name).unwrap();
+        assert_eq!(rows.len(),2);
+        assert_eq!(rows[0].int("X").unwrap(),Some(11));
+        assert_eq!(rows[1].int("X").unwrap(),Some(22));
+    }
+    assert!(matches!(root.field("Empty").unwrap(),Some(Value::Empty)));
+    assert_eq!(root.int("Number").unwrap(),Some(77));
+    assert_eq!(root.object("Inline").unwrap().unwrap().int("X").unwrap(),Some(99));
+    let mut bad=bytes.clone();
+    bad[148..152].copy_from_slice(&1020u32.to_le_bytes());
+    let crc=crc32(&bad[104..]);
+    bad[40..44].copy_from_slice(&crc.to_le_bytes());
+    assert!(Gr2::parse(&bad).is_err());
+    let mut unsupported=bytes.clone();
+    unsupported[104..108].copy_from_slice(&2u32.to_le_bytes());
+    let crc=crc32(&unsupported[104..]);
+    unsupported[40..44].copy_from_slice(&crc.to_le_bytes());
+    assert!(Gr2::parse(&unsupported).is_err());
+    println!("KOS_NATIVE_GR2_STORED64_REFLECTION_PASS");
+}
+''')
