@@ -38,7 +38,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/redroid-data"
           # Maintainer-published ARM64 Android container; disposable job only.
           # ADB is local-loopback only; do not expose device publicly.
-          image=redroid/redroid@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa
+          image=redroid/redroid:13.0.0_64only-latest
           docker pull --platform linux/arm64 "$image"
           docker image inspect --format '{{.Architecture}} {{json .RepoDigests}}' "$image" | tee "$RUNNER_TEMP/arm64-receipt/android-image.txt"
           test "$(docker image inspect --format '{{.Architecture}}' "$image")" = arm64
@@ -150,6 +150,8 @@ jobs:
               adb("logcat","-c")
               result["visual_observations"]=[]
               result["ordinary_startup_actions"]=[]
+              result["android_api"]=adb("shell","getprop","ro.build.version.sdk").stdout.strip()
+              result["permission_observations"]=[]
               result["process_diagnostic_counts"]=[]
               result["launch_requested"]=True
               launch=adb("shell","am","start","-W","-n","com.goodtimes.client/com.goodtimes.client.PatchActivity")
@@ -183,19 +185,27 @@ jobs:
                           frame["observation_index"]=len(result["observations"])
                           result["visual_observations"].append(frame)
                           if frame.get("screen_login_form_candidate") and frame.get("screen_login_text_candidate"): break
-                      # One ordinary ENTER on the active game startup surface after sustained idle;
+                      # One ordinary touch on the same known logo-like, nearly static surface;
                       # no credentials, no purchases, no permission changes, no arbitrary taps.
                       if game_observations==9 and not input_sent and not obs["login_visible"] and not obs["play_visible"] and obs["accessible_text_count"]==0 and result["visual_observations"] and result["visual_observations"][-1].get("nonuniform_frame"):
-                          p=adb("shell","input","keyevent","KEYCODE_ENTER")
-                          input_sent=True
-                          result["ordinary_startup_actions"].append({"action":"enter_key_on_idle_startup_surface","observation":len(result["observations"]),"exit_code":p.returncode})
+                          frame=result["visual_observations"][-1]
+                          same_logo=(frame.get("width")==1280 and frame.get("height")==720 and abs(frame.get("dark_fraction",1)-0.08833)<0.02 and abs(frame.get("light_fraction",1)-0.00667)<0.01 and frame.get("mean_frame_delta",255)<0.5 and len(frame.get("rgb_stddev",[]))==3 and all(abs(x-y)<5 for x,y in zip(frame["rgb_stddev"],(37.49,41.65,62.65))))
+                          if same_logo:
+                              p=adb("shell","input","tap","640","360")
+                              input_sent=True
+                              result["ordinary_startup_actions"].append({"action":"touch_center_of_known_logo_like_surface","observation":len(result["observations"]),"exit_code":p.returncode})
                       if game_observations in (9,18,30,54):
                           pid=adb("shell","pidof",result["package"]).stdout.strip().split()
                           if pid and pid[0].isdigit():
                               logs=adb("logcat","-d","--pid="+pid[0],"-v","brief").stdout.lower()
                               terms=("traceback","importerror","modulenotfounderror","python exception","file not found","no such file","connection refused","connection timed out","unknownhostexception","sslhandshakeexception","egl_bad","fatal exception","fatal signal","unable to load","failed to load","loading","connect")
-                              result["process_diagnostic_counts"].append({"observation":len(result["observations"]),"categories":{t:logs.count(t) for t in terms}})
-                      # Ordinary post-update restart on native ARM64 is a distinct test.
+                              result["process_diagnostic_counts"].append({"observation":len(result["observations"]),"log_lines":len(logs.splitlines()),"categories":{t:logs.count(t) for t in terms}})
+                          package=adb("shell","dumpsys","package",result["package"]).stdout
+                          perms=re.findall(r"(android\.permission\.[A-Z0-9_]+): granted=(true|false)",package)
+                          win=adb("shell","dumpsys","window","windows").stdout
+                          focused=[x for x in win.splitlines() if "mCurrentFocus" in x or "mFocusedApp" in x]
+                          result["permission_observations"].append({"observation":len(result["observations"]),"permission_states":dict(perms),"app_focus_observed":any(result["package"] in x for x in focused),"permission_controller_focus":any("permissioncontroller" in x.lower() for x in focused)})
+                      # Ordinary post-update restart on this different Android version only.
                       # Preserve downloaded data; do not clear or inspect private data.
                       if game_observations==18 and not relaunch_sent and not obs["login_visible"] and not obs["play_visible"] and obs["accessible_text_count"]==0:
                           frames=result["visual_observations"][-3:]
@@ -214,6 +224,7 @@ jobs:
               result["app_warning_categories"]={t:sum(t in line.lower() for line in relevant) for t in ("fatal exception","fatal signal","libmain.so","dlopen failed","egl_bad","anr in","permission denied")}
               result["graphics_and_login_evaluated_separately"]=True
               result["frame_progress_candidate"]=any((x.get("mean_frame_delta") or 0)>2 for x in result["visual_observations"])
+              result["configuration"]="native_arm64_android13_compatibility_and_touch"
           finally:
               adb("shell","am","force-stop",result["package"])
               path.write_text(json.dumps(result,indent=2)+"\n")
