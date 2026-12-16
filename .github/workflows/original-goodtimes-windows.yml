@@ -1,4 +1,4 @@
-name: Original GoodTimes Windows UI progression
+name: Original GoodTimes Windows startup lifecycle
 on:
   push:
     branches: [ops/goodtimes-arm64-aosp]
@@ -85,6 +85,38 @@ jobs:
           $p=$null
           $report.ui_diagnostics=@()
           $report.file_change_observations=@()
+          $report.process_lifecycle=@()
+          $report.application_events=@()
+          $report.trace_errors=@()
+          $report.trace_registered=@()
+          $report.game_name_event_observed=$false
+          $probeStart=Get-Date
+          $traceNames=@('GoodTimes.exe','GoodTimesLauncher.exe','GoodTimesBrowser.exe','config.exe')
+          $traceIds=@('KOSGoodTimesProcessStart','KOSGoodTimesProcessStop')
+          function Read-KosTrace {
+            foreach ($traceId in $traceIds) {
+              foreach ($event in @(Get-Event -SourceIdentifier $traceId -ErrorAction SilentlyContinue)) {
+                try {
+                  $n=$event.SourceEventArgs.NewEvent
+                  if ($n.ProcessName -notin $traceNames -or [int]$n.SessionID -ne $report.runner_session) { continue }
+                  $record=[ordered]@{kind=$(if($traceId -eq $traceIds[0]){'start'}else{'stop'});name=[string]$n.ProcessName;pid=[int]$n.ProcessID;session=[int]$n.SessionID;time_utc=[DateTime]::FromFileTimeUtc([long]$n.TIME_CREATED).ToString('o');identity='name_and_session_only'}
+                  if ($record.kind -eq 'start') {
+                    $record.parent_pid=[int]$n.ParentProcessID
+                    $running=Get-CimInstance Win32_Process -Filter "ProcessId = $($record.pid)" -ErrorAction SilentlyContinue
+                    if ($running -and $running.Name -eq $record.name -and $running.ExecutablePath -and $running.ExecutablePath.StartsWith($stage+'\',[StringComparison]::OrdinalIgnoreCase)) {
+                      $record.identity='staged_path'
+                      if ($running.ExecutablePath -eq $expectedGame) { $report.game_process_observed=$true }
+                    }
+                    if ($record.name -eq 'GoodTimes.exe') { $report.game_name_event_observed=$true }
+                  } else {
+                    $record.exit_status_hex=('{0:X8}' -f [uint32]$n.ExitStatus)
+                  }
+                  $report.process_lifecycle+= $record
+                } catch { $report.trace_errors+= $_.Exception.GetType().Name }
+                finally { Remove-Event -EventIdentifier $event.EventIdentifier -ErrorAction SilentlyContinue }
+              }
+            }
+          }
           try {
             # Publisher instructions explicitly require the patcher, not the game exe.
             # Select by archive name or original Windows version metadata only.
@@ -119,6 +151,14 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'client access grant failed' }
             # Normal online updater permitted, no firewall/antivirus/ACL security bypass.
             $cred=[pscredential]::new("$env:COMPUTERNAME\$user",$password)
+            $condition=($traceNames | ForEach-Object {"ProcessName = '$_'"}) -join ' OR '
+            try {
+              Register-CimIndicationEvent -Query "SELECT * FROM Win32_ProcessStartTrace WHERE $condition" -SourceIdentifier $traceIds[0] -ErrorAction Stop | Out-Null
+              $report.trace_registered+= $traceIds[0]
+              Register-CimIndicationEvent -Query "SELECT * FROM Win32_ProcessStopTrace WHERE $condition" -SourceIdentifier $traceIds[1] -ErrorAction Stop | Out-Null
+              $report.trace_registered+= $traceIds[1]
+            } catch { $report.trace_errors+= $_.Exception.GetType().Name }
+            if ($report.trace_registered.Count -ne 2) { $report.status='process_trace_unavailable'; throw 'Required lifecycle observation unavailable' }
             $report.launch_requested=$true
             $p=Start-Process -FilePath $launcher -WorkingDirectory $work -Credential $cred -LoadUserProfile -UseNewEnvironment -PassThru
             Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
@@ -160,6 +200,7 @@ jobs:
             }
             for ($i=0; $i -lt 120; $i++) {
               Start-Sleep -Seconds 5
+              Read-KosTrace
               $p.Refresh()
               if (-not $p.HasExited) { $report.launcher_observed=$true }
               $processes=@(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($stage+'\',[StringComparison]::OrdinalIgnoreCase) })
@@ -170,13 +211,14 @@ jobs:
                 $live.Refresh()
                 $isLauncher=$proc.ExecutablePath -eq $launcher
                 $isGame=$proc.ExecutablePath -eq $expectedGame
+                if ($isLauncher) { $report.launcher_observed=$true }
                 if ($isGame) { $report.game_process_observed=$true }
                 if ($live.MainWindowHandle -ne 0 -and [KosWindow]::IsWindowVisible($live.MainWindowHandle)) {
                   if ($isLauncher) { $report.launcher_window_observed=$true }
                   if ($isGame) { $report.game_window_observed=$true }
                   $windows+=@{ name=$proc.Name; visible_window=$true; game_candidate=$isGame }
                   if (($isLauncher -or $isGame) -and ($i % 6 -eq 0 -or $isGame)) {
-                    $diag=[ordered]@{sample=$i;kind=$(if($isLauncher){'launcher'}else{'game'});session=$live.SessionId;node_count=0;named_count=0;start_matches=0;enabled_start_matches=0;status_labels=@();controls=@();invoked=$false}
+                    $diag=[ordered]@{pid=$live.Id;sample=$i;kind=$(if($isLauncher){'launcher'}else{'game'});session=$live.SessionId;node_count=0;named_count=0;start_matches=0;enabled_start_matches=0;status_labels=@();controls=@();invoked=$false}
                     try { $diag.frame=Get-FrameReceipt $live.MainWindowHandle } catch { $diag.frame=@{captured=$false;reason=$_.Exception.GetType().Name} }
                     try {
                       $element=[System.Windows.Automation.AutomationElement]::FromHandle($live.MainWindowHandle)
@@ -188,6 +230,10 @@ jobs:
                         $t=$b.Current.ControlType.ProgrammaticName
                         if ($n) { $diag.named_count++ }
                         if ($n -match $statusLabel) { $diag.status_labels+= $n }
+                        if ($n -match '(?i)eroare|error|failed|eșuat|esuat|cannot start|not found|lips[eă]|crash|unable to|nu poate') {
+                          if (-not $diag.Contains('error_label_count')) { $diag.error_label_count=0 }
+                          $diag.error_label_count++
+                        }
                         if ($n -match $startLabel) {
                           $diag.start_matches++
                           $diag.controls+=@{label=$n;type=$t;enabled=$b.Current.IsEnabled;offscreen=$b.Current.IsOffscreen}
@@ -198,6 +244,7 @@ jobs:
                       if ($isLauncher -and -not $report.ordinary_start_button_invoked -and $diag.start_matches -eq 1 -and $found.Count -eq 1) {
                         $pattern=$null
                         if ($found[0].TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$pattern)) {
+                          $report.start_invocation_time_utc=[DateTime]::UtcNow.ToString('o')
                           $pattern.Invoke()
                           $report.ordinary_start_button_invoked=$true
                           $diag.invoked=$true
@@ -220,9 +267,28 @@ jobs:
               }
               if ($report.game_window_observed) { Start-Sleep -Seconds 15; break }
             }
+            Read-KosTrace
             if ($p.HasExited) { $report.launcher_exit_code=$p.ExitCode }
+            $report.post_update_executables=@()
+            foreach ($exe in $receipt.executables) {
+              $full=Join-Path $stage $exe.path
+              if (Test-Path -LiteralPath $full -PathType Leaf) {
+                $sha=(Get-FileHash -LiteralPath $full -Algorithm SHA256).Hash.ToLowerInvariant()
+                $report.post_update_executables+=@{name=[IO.Path]::GetFileName($full);sha256=$sha;bytes=(Get-Item -LiteralPath $full).Length;changed=($sha -ne $exe.sha256)}
+              }
+            }
+            try {
+              foreach ($e in @(Get-WinEvent -FilterHashtable @{LogName='Application';StartTime=$probeStart;Id=1000,1001,1026,33,59} -ErrorAction SilentlyContinue)) {
+                $msg=[string]$e.Message
+                $matched=@($traceNames | Where-Object {$msg.IndexOf($_,[StringComparison]::OrdinalIgnoreCase) -ge 0})
+                if ($matched.Count -eq 0) { continue }
+                $safeCodes=@([regex]::Matches($msg,'(?i)0x[0-9a-f]{8}\b') | ForEach-Object {$_.Value} | Select-Object -Unique -First 12)
+                $report.application_events+=@{event_id=$e.Id;provider=$e.ProviderName;time_utc=$e.TimeCreated.ToUniversalTime().ToString('o');matched_names=$matched;hex_codes=$safeCodes}
+              }
+            } catch { $report.application_log_error=$_.Exception.GetType().Name }
             if ($report.game_window_observed) { $report.status='game_window_candidate_observed' }
             elseif ($report.game_process_observed) { $report.status='game_process_observed' }
+            elseif ($report.game_name_event_observed) { $report.status='game_name_lifecycle_event_only' }
             elseif ($report.launcher_window_observed) { $report.status='launcher_window_only' }
             elseif ($report.launcher_observed) { $report.status='launcher_process_only' }
             else { $report.status='launcher_exited_without_observed_window' }
@@ -232,6 +298,10 @@ jobs:
             $report.error_hresult=$_.Exception.HResult
             throw
           } finally {
+            foreach ($traceId in $traceIds) {
+              Unregister-Event -SourceIdentifier $traceId -ErrorAction SilentlyContinue
+              Get-Event -SourceIdentifier $traceId -ErrorAction SilentlyContinue | Remove-Event -ErrorAction SilentlyContinue
+            }
             if ($p -and -not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
             Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($stage+'\',[StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
             if ($created) { Remove-LocalUser -Name $user -ErrorAction SilentlyContinue }
@@ -241,7 +311,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: original-goodtimes-windows-ui-progression-receipt
+          name: original-goodtimes-windows-lifecycle-receipt
           path: |
             ${{ runner.temp }}/kos-windows/stage.json
             ${{ runner.temp }}/kos-windows/startup.json
