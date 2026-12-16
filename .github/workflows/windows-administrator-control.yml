@@ -1,0 +1,71 @@
+name: Windows administrator capability control
+on:
+  push:
+    branches: [ops/goodtimes-arm64-aosp]
+    paths: ['.github/workflows/windows-administrator-control.yml']
+permissions: {}
+jobs:
+  control:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify native RunAs with Microsoft Windows PowerShell only
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $out=Join-Path $env:RUNNER_TEMP 'kos-admin-control'
+          New-Item -ItemType Directory -Path $out | Out-Null
+          $report=[ordered]@{
+            purpose='windows_standard_administrative_capability_control'
+            security_settings_changed=$false
+            third_party_executed=$false
+            control_qualified=$false
+          }
+          function Test-Admin {
+            $id=[Security.Principal.WindowsIdentity]::GetCurrent()
+            $principal=[Security.Principal.WindowsPrincipal]::new($id)
+            return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+          }
+          try {
+            $report.parent_admin=Test-Admin
+            $report.parent_session=(Get-Process -Id $PID).SessionId
+            $report.interactive=[Environment]::UserInteractive
+            $report.uac_enable_lua=(Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -Name EnableLUA).EnableLUA
+            $systemPS=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+            $signature=Get-AuthenticodeSignature -LiteralPath $systemPS
+            $report.control_binary_signature=$signature.Status.ToString()
+            if ($signature.Status -ne 'Valid') {throw 'Control executable signature not valid'}
+            $childOut=Join-Path $out 'child.json'
+            $childCode=@'
+          $ErrorActionPreference='Stop'
+          $id=[Security.Principal.WindowsIdentity]::GetCurrent()
+          $admin=([Security.Principal.WindowsPrincipal]::new($id)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+          $r=@{admin=$admin;session=(Get-Process -Id $PID).SessionId;pid=$PID}
+          $r | ConvertTo-Json -Compress | Set-Content -LiteralPath '__OUTPUT__' -Encoding UTF8
+          if ($admin) {exit 37} else {exit 38}
+          '@
+            $childCode=$childCode.Replace('__OUTPUT__',$childOut.Replace("'","''"))
+            $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($childCode))
+            $p=Start-Process -FilePath $systemPS -Verb RunAs -ArgumentList "-NoProfile -NonInteractive -EncodedCommand $encoded" -PassThru
+            if (-not $p.WaitForExit(30000)) {throw 'RunAs control did not exit within bound'}
+            $report.child_exit=$p.ExitCode
+            if (Test-Path -LiteralPath $childOut) {
+              $report.child=Get-Content -LiteralPath $childOut -Raw | ConvertFrom-Json
+              $report.control_qualified=($p.ExitCode -eq 37 -and $report.child.admin -eq $true -and $report.child.pid -eq $p.Id)
+            }
+            if (-not $report.control_qualified) {throw 'Administrative control did not qualify'}
+          } catch {
+            $report.error_type=$_.Exception.GetType().Name
+            $report.error_hresult=$_.Exception.HResult
+            throw
+          } finally {
+            $report | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $out 'control.json') -Encoding utf8
+            $report | ConvertTo-Json -Depth 5
+          }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: windows-administrator-control-receipt
+          path: ${{ runner.temp }}/kos-admin-control/control.json
+          retention-days: 7
+          if-no-files-found: warn
