@@ -332,6 +332,32 @@ jobs:
           grep -F KOS_REFERENCE_CONTENT_REQUIRED "$evidence/logcat.log"
           if grep -E 'FATAL EXCEPTION|Fatal signal|UnsatisfiedLinkError|KOS_REFERENCE_SCREEN:' "$evidence/logcat.log"; then exit 1; fi
           echo "KOS_NATIVE_REFERENCE_ENTRY_PASS_NO_CONTENT"
+      - name: Refuse native entry with retained installation lock
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          evidence="$RUNNER_TEMP/native-evidence"
+          package=org.kos.referenceclient
+          adb shell am force-stop "$package"
+          adb shell run-as "$package" mkdir -p files
+          adb shell run-as "$package" mkdir files/kos-install-lock
+          trap 'adb shell am force-stop "$package" || true; adb shell run-as "$package" rmdir files/kos-install-lock || true' EXIT
+          adb logcat -c
+          adb shell am start -n "$package/android.app.NativeActivity"
+          for i in $(seq 1 30); do
+            adb logcat -d > "$evidence/install-recovery-gate.log"
+            if grep -Fq KOS_REFERENCE_INSTALL_RECOVERY_REQUIRED "$evidence/install-recovery-gate.log"; then break; fi
+            sleep 2
+          done
+          grep -F KOS_REFERENCE_NATIVE_ENTRY "$evidence/install-recovery-gate.log"
+          grep -F KOS_REFERENCE_INSTALL_RECOVERY_REQUIRED "$evidence/install-recovery-gate.log"
+          if grep -E 'FATAL EXCEPTION|Fatal signal|UnsatisfiedLinkError|KOS_REFERENCE_SCREEN:|KOS_REFERENCE_CONTENT_REQUIRED' "$evidence/install-recovery-gate.log"; then exit 1; fi
+          adb shell run-as "$package" test -d files/kos-install-lock
+          adb shell am force-stop "$package"
+          adb shell run-as "$package" rmdir files/kos-install-lock
+          trap - EXIT
+          echo "KOS_NATIVE_REFERENCE_INSTALL_RECOVERY_GATE_PASS"
       - name: Qualify binary private transport before gameplay
         shell: bash
         run: |
