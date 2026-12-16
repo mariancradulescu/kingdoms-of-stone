@@ -1,0 +1,137 @@
+name: KOS Windows protected compatibility test environment
+on:
+  push:
+    branches: [ops/goodtimes-arm64-aosp]
+    paths: ['.github/workflows/windows-protected-compatibility.yml']
+permissions: {}
+jobs:
+  qualify:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - name: Qualify standard Defender administration and normal elevated KOS test process
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $out=Join-Path $env:RUNNER_TEMP 'protected-compatibility.json'
+          $fixture=Join-Path $env:RUNNER_TEMP ('kos-owned-fixture-'+[guid]::NewGuid().ToString('N'))
+          $r=[ordered]@{
+            schema=1
+            purpose='KOS owned compatibility test; no original client executed'
+            image_os=$env:ImageOS
+            image_version=$env:ImageVersion
+            supplied_secrets=$false
+            checkout=$false
+            remote_desktop=$false
+            protection_weakened=$false
+            managed_policy_changed=$false
+            third_party_executed=$false
+            qualification_pass=$false
+            actions=@()
+          }
+          function Read-Baseline {
+            $s=Get-MpComputerStatus -ErrorAction Stop
+            $p=Get-MpPreference -ErrorAction Stop
+            [ordered]@{
+              antivirus=[bool]$s.AntivirusEnabled
+              realtime=[bool]$s.RealTimeProtectionEnabled
+              behavior=[bool]$s.BehaviorMonitorEnabled
+              service=[bool]$s.AMServiceEnabled
+              ioav=[bool]$s.IoavProtectionEnabled
+              mode=[string]$s.AMRunningMode
+              signature_age=$s.AntivirusSignatureAge
+              uac=(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -Name EnableLUA).EnableLUA
+              disable_archive=$p.DisableArchiveScanning
+              disable_behavior=$p.DisableBehaviorMonitoring
+              disable_ioav=$p.DisableIOAVProtection
+              disable_script=$p.DisableScriptScanning
+              disable_realtime=$p.DisableRealtimeMonitoring
+              path_exclusions=@($p.ExclusionPath | Where-Object {$_})
+              process_exclusion_count=@($p.ExclusionProcess | Where-Object {$_}).Count
+              extension_exclusion_count=@($p.ExclusionExtension | Where-Object {$_}).Count
+            }
+          }
+          function Is-Qualified($s) {
+            return ($s.antivirus -and $s.realtime -and $s.behavior -and $s.service -and $s.ioav -and
+              $s.mode -eq 'Normal' -and $s.uac -eq 1 -and $s.signature_age -le 3 -and
+              $s.disable_archive -eq $false -and $s.disable_behavior -eq $false -and
+              $s.disable_ioav -eq $false -and $s.disable_script -eq $false -and
+              $s.disable_realtime -eq $false -and $s.path_exclusions.Count -eq 0 -and
+              $s.process_exclusion_count -eq 0 -and $s.extension_exclusion_count -eq 0)
+          }
+          try {
+            $r.before=Read-Baseline
+            # This job only strengthens local Defender preferences in its own
+            # disposable VM. Never alter GPO, registry policy, tamper protection,
+            # runner/network configuration, or try an alternate mechanism if denied.
+            $r.stage='local_preference_qualification'
+            $r.managed_defender_policy_present=Test-Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender'
+            if (-not (Is-Qualified $r.before)) {
+              if ($r.managed_defender_policy_present) {throw 'Managed Defender policy present; no preference changes attempted'}
+              if (-not ($r.before.antivirus -and $r.before.service -and $r.before.mode -eq 'Normal' -and $r.before.uac -eq 1)) {
+                throw 'Required existing service/UAC baseline unavailable'
+              }
+              $p=Get-MpPreference -ErrorAction Stop
+              $paths=@($p.ExclusionPath | Where-Object {$_})
+              # Only remove the two documented broad local drive exclusions.
+              # Unknown local exclusions or other exclusions require review.
+              if (@($paths | Where-Object {$_ -notmatch '^[CD]:[\\/]?$'}).Count -ne 0 -or
+                  $r.before.process_exclusion_count -ne 0 -or $r.before.extension_exclusion_count -ne 0) {
+                throw 'Unexpected exclusion scope; no modification attempted'
+              }
+              foreach ($path in $paths) {
+                Remove-MpPreference -ExclusionPath $path -ErrorAction Stop
+                $r.actions+= 'remove broad local drive exclusion'
+              }
+              Set-MpPreference -DisableRealtimeMonitoring $false -DisableBehaviorMonitoring $false -DisableIOAVProtection $false -DisableScriptScanning $false -DisableArchiveScanning $false -ErrorAction Stop
+              $r.actions+= 'enable local Defender monitoring and scanning'
+              if ($r.before.signature_age -gt 3) {
+                Update-MpSignature -ErrorAction Stop
+                $r.actions+= 'normal signature update'
+              }
+            }
+            $r.after=Read-Baseline
+            if (-not (Is-Qualified $r.after)) {throw 'Effective protection did not qualify; no alternative changes or executable launch'}
+            $r.stage='owned_fixture_scan'
+            New-Item -ItemType Directory -Path $fixture -ErrorAction Stop | Out-Null
+            $file=Join-Path $fixture 'fixture.txt'
+            'KOS authored compatibility fixture only' | Set-Content -LiteralPath $file
+            $r.fixture_sha256=(Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+            Start-MpScan -ScanType CustomScan -ScanPath $fixture -ErrorAction Stop
+            $r.scan_command_returned=$true
+            $active=@(Get-MpThreat -ErrorAction Stop | Where-Object {$_.IsActive})
+            $r.active_threat_count=$active.Count
+            if ($active.Count -ne 0) {throw 'Active threat reported; stop'}
+            $r.stage='signed_process_control'
+            $exe=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+            $signature=Get-AuthenticodeSignature -LiteralPath $exe
+            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Microsoft') {
+              throw 'Signed Microsoft process control not qualified'
+            }
+            $child=Start-Process -FilePath $exe -Verb RunAs -ArgumentList @('-NoProfile','-NonInteractive','-Command','exit 37') -Wait -PassThru
+            $r.child_exit=$child.ExitCode
+            if ($child.ExitCode -ne 37) {throw 'RunAs control failed'}
+            $r.final=Read-Baseline
+            if (-not (Is-Qualified $r.final)) {throw 'Final protection readback not qualified'}
+            $r.qualification_pass=$true
+            $r.stage='complete'
+          } catch {
+            $r.error_type=$_.Exception.GetType().Name
+            $r.error_message=$_.Exception.Message
+          } finally {
+            if (-not $r.Contains('after')) {
+              try {$r.after=Read-Baseline} catch {$r.after_readback_failed=$true}
+            }
+            if (Test-Path -LiteralPath $fixture) {Remove-Item -LiteralPath $fixture -Recurse -Force}
+            $r | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $out -Encoding utf8
+            $r | ConvertTo-Json -Depth 6
+          }
+          if (-not $r.qualification_pass) {throw 'KOS_WINDOWS_PROTECTED_COMPATIBILITY_NOT_QUALIFIED'}
+          Write-Host 'KOS_WINDOWS_PROTECTED_COMPATIBILITY_PASS'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: kos-windows-protected-compatibility-receipt
+          path: ${{ runner.temp }}/protected-compatibility.json
+          retention-days: 7
+          if-no-files-found: warn
