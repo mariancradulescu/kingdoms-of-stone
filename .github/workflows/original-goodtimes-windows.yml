@@ -1,4 +1,4 @@
-name: Original GoodTimes Windows qualified ETW lifecycle
+name: Original GoodTimes Windows read-only privilege preflight
 on:
   push:
     branches: [ops/goodtimes-arm64-aosp]
@@ -16,7 +16,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $root = Join-Path $env:RUNNER_TEMP 'kos-windows'
           New-Item -ItemType Directory -Path $root | Out-Null
-          python -m pip install rarfile==4.5 gdown==5.2.0
+          python -m pip install rarfile==4.5 gdown==5.2.0 pefile==2024.8.26
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $archive = Join-Path $root 'GoodTimes-Evolution.rar'
           curl.exe --fail --silent --show-error --location --connect-timeout 20 --max-time 1500 --output $archive 'https://drive.usercontent.google.com/download?id=1B6Nipo0bBEpxggg_XyIsf99rdGAspBjA&export=download&confirm=t'
@@ -72,343 +72,159 @@ jobs:
               print(json.dumps(receipt,indent=2))
           '@ | python -
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Start official patcher and observe game window on disposable Windows
+      - name: Inspect PE manifests before and after official standard-user update
         shell: pwsh
         run: |
-          $ErrorActionPreference = 'Stop'
-          $root = Join-Path $env:RUNNER_TEMP 'kos-windows'
-          $stage = Join-Path $root 'client'
-          $receipt = Get-Content (Join-Path $root 'stage.json') -Raw | ConvertFrom-Json
-          $report = [ordered]@{ source='GOODTIMES'; client_staged=$true; launch_requested=$false; launcher_observed=$false; launcher_window_observed=$false; game_process_observed=$false; game_window_observed=$false; login_attempted=$false; inner_packs_decoded=0; ordinary_start_button_invoked=$false; status='preflight'; observations=@() }
+          $ErrorActionPreference='Stop'
+          $root=Join-Path $env:RUNNER_TEMP 'kos-windows'
+          $stage=Join-Path $root 'client'
+          $receipt=Get-Content (Join-Path $root 'stage.json') -Raw | ConvertFrom-Json
+          $report=[ordered]@{source='GOODTIMES';purpose='read_only_manifest_preflight_after_elevation_required';status='preflight';game_launch_requested=$false;start_button_invoked=$false;security_settings_changed=$false;inner_packs_decoded=0;observations=@();log_categories=@()}
           $user='KOSGoodTimesProbe'
           $created=$false
           $p=$null
-          $report.ui_diagnostics=@()
-          $report.file_change_observations=@()
-          $report.process_lifecycle=@()
-          $report.application_events=@()
-          $report.trace_errors=@()
-          $report.trace_registered=@()
-          $report.game_name_event_observed=$false
-          $report.etw_control=@{qualified=$false}
-          $report.etw_game=@{qualified=$false;rows=@();error=$null}
-          $report.diagnostic_log_categories=@()
-          $etwActive=$false
-          $etwName='KOSGameLifecycle'
-          $etwBase=Join-Path $root 'lifecycle-game'
-          function Start-KosEtw([string]$name,[string]$base) {
-            & logman.exe create trace $name -p 'Microsoft-Windows-Kernel-Process' 0x10 0x4 -o ($base+'.etl') -ets | Out-Null
-            if ($LASTEXITCODE -ne 0) { throw 'ETW start failed' }
+          $python=Join-Path $root 'inspect_pe.py'
+          @'
+          import hashlib,json,sys,xml.etree.ElementTree as ET
+          from pathlib import Path
+          import pefile
+          root=Path(sys.argv[1]); stage=root/'client'
+          r=json.loads((root/'stage.json').read_text(encoding='utf-8-sig'))
+          rows=[]
+          for x in r['executables']:
+              path=stage/x['path'];row={'name':path.name}
+              try:
+                  if path.stat().st_size>256*1024**2: raise ValueError('PE exceeds limit')
+                  raw=path.read_bytes()
+                  if len(raw)>256*1024**2: raise ValueError('PE exceeds limit')
+                  row.update(bytes=len(raw),sha256=hashlib.sha256(raw).hexdigest())
+                  pe=pefile.PE(data=raw,fast_load=True)
+                  try:
+                      pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY['IMAGE_DIRECTORY_ENTRY_RESOURCE']])
+                      row['machine']=hex(pe.FILE_HEADER.Machine);row['optional_magic']=hex(pe.OPTIONAL_HEADER.Magic)
+                      manifests=[]
+                      for t in getattr(getattr(pe,'DIRECTORY_ENTRY_RESOURCE',None),'entries',[]):
+                          if t.id!=24:continue
+                          for n in t.directory.entries:
+                              for lang in n.directory.entries:
+                                  d=lang.data.struct
+                                  if not 0<d.Size<=1048576:raise ValueError('manifest size outside bounds')
+                                  b=pe.get_data(d.OffsetToData,d.Size)
+                                  if len(b)!=d.Size:raise ValueError('truncated manifest')
+                                  if b'<!DOCTYPE' in b.replace(b'\0',b'').upper() or b'<!ENTITY' in b.replace(b'\0',b'').upper():raise ValueError('unsupported manifest declaration')
+                                  xml=ET.fromstring(b)
+                                  levels=[]
+                                  for elem in xml.iter():
+                                      if elem.tag.rsplit('}',1)[-1]!='requestedExecutionLevel':continue
+                                      level=elem.attrib.get('level','missing');ui=elem.attrib.get('uiAccess','missing')
+                                      levels.append({'level':level if level in ('asInvoker','highestAvailable','requireAdministrator','missing') else 'other','ui_access':ui if ui in ('true','false','missing') else 'other'})
+                                  manifests.append({'resource_id':n.id,'language_id':lang.id,'sha256':hashlib.sha256(b).hexdigest(),'levels':levels})
+                      row['manifests']=manifests
+                      row['read_ok']=True
+                  finally:pe.close()
+              except Exception as e:row.update(read_ok=False,error_type=type(e).__name__)
+              rows.append(row)
+          print(json.dumps(rows,ensure_ascii=True))
+          '@ | Set-Content -LiteralPath $python -Encoding utf8
+          function Read-PeInventory {
+            $json=& python $python $root
+            if ($LASTEXITCODE -ne 0) { throw 'Read-only PE inspection failed' }
+            return @($json | ConvertFrom-Json)
           }
-          function Stop-KosEtw([string]$name) {
-            & logman.exe stop $name -ets | Out-Null
-            if ($LASTEXITCODE -ne 0) { throw 'ETW stop failed' }
-          }
-          function Read-KosEtw([string]$base) {
-            $files=@(Get-ChildItem -LiteralPath (Split-Path $base -Parent) -Filter ((Split-Path $base -Leaf)+'*.etl') -File)
-            if ($files.Count -ne 1) { throw 'ETW output identity ambiguous' }
-            $rows=[Collections.Generic.List[object]]::new()
-            foreach ($ev in Get-WinEvent -Path $files[0].FullName -Oldest -ErrorAction Stop) {
-              if ($ev.ProviderName -ne 'Microsoft-Windows-Kernel-Process' -or $ev.Id -notin 1,2) { continue }
-              $data=@{}
-              $xml=[xml]$ev.ToXml()
-              foreach ($node in $xml.Event.EventData.Data) {
-                if ($node -is [System.Xml.XmlElement]) { $data[$node.GetAttribute('Name')]=$node.InnerText }
-              }
-              if (-not $data.ContainsKey('ProcessID') -or -not $data.ContainsKey('CreateTime')) { continue }
-              $row=[ordered]@{kind=$(if($ev.Id -eq 1){'start'}else{'stop'});pid=[uint32]$data.ProcessID;create_time=[string]$data.CreateTime;time_utc=$ev.TimeCreated.ToUniversalTime().ToString('o');image=[string]$data.ImageName}
-              foreach ($key in @('ParentProcessID','SessionID','ExitCode','ExitTime')) {
-                if ($data.ContainsKey($key)) { $row[$key]=$data[$key] }
-              }
-              $rows.Add($row)
-            }
-            return $rows.ToArray()
-          }
-          function Remove-KosTraceFiles([string]$base) {
-            Get-ChildItem -LiteralPath (Split-Path $base -Parent) -Filter ((Split-Path $base -Leaf)+'*.etl') -File | Remove-Item -Force
-          }
-          $probeStart=Get-Date
-          $traceNames=@('GoodTimes.exe','GoodTimesLauncher.exe','GoodTimesBrowser.exe','config.exe')
-          $traceIds=@('KOSGoodTimesProcessStart','KOSGoodTimesProcessStop')
-          function Read-KosTrace {
-            foreach ($traceId in $traceIds) {
-              foreach ($event in @(Get-Event -SourceIdentifier $traceId -ErrorAction SilentlyContinue)) {
-                try {
-                  $n=$event.SourceEventArgs.NewEvent
-                  if ($n.ProcessName -notin $traceNames -or [int]$n.SessionID -ne $report.runner_session) { continue }
-                  $record=[ordered]@{kind=$(if($traceId -eq $traceIds[0]){'start'}else{'stop'});name=[string]$n.ProcessName;pid=[int]$n.ProcessID;session=[int]$n.SessionID;time_utc=[DateTime]::FromFileTimeUtc([long]$n.TIME_CREATED).ToString('o');identity='name_and_session_only'}
-                  if ($record.kind -eq 'start') {
-                    $record.parent_pid=[int]$n.ParentProcessID
-                    $running=Get-CimInstance Win32_Process -Filter "ProcessId = $($record.pid)" -ErrorAction SilentlyContinue
-                    if ($running -and $running.Name -eq $record.name -and $running.ExecutablePath -and $running.ExecutablePath.StartsWith($stage+'\',[StringComparison]::OrdinalIgnoreCase)) {
-                      $record.identity='staged_path'
-                      if ($running.ExecutablePath -eq $expectedGame) { $report.game_process_observed=$true }
-                    }
-                    if ($record.name -eq 'GoodTimes.exe') { $report.game_name_event_observed=$true }
-                  } else {
-                    $record.exit_status_hex=('{0:X8}' -f [uint32]$n.ExitStatus)
-                  }
-                  $report.process_lifecycle+= $record
-                } catch { $report.trace_errors+= $_.Exception.GetType().Name }
-                finally { Remove-Event -EventIdentifier $event.EventIdentifier -ErrorAction SilentlyContinue }
-              }
+          function Read-LogCategories {
+            $logNames=@('syserr.txt','syslog.txt','error.log','launcher.log','patcher.log','log.txt')
+            foreach ($log in @(Get-ChildItem -LiteralPath $stage -Recurse -File | Where-Object {$_.Name -in $logNames -and $_.Length -gt 0 -and $_.Length -le 1048576} | Select-Object -First 24)) {
+              if ($before.ContainsKey($log.FullName) -and $before[$log.FullName][0] -eq $log.Length -and $before[$log.FullName][1] -eq $log.LastWriteTimeUtc.Ticks) { continue }
+              try {
+                $bytes=[IO.File]::ReadAllBytes($log.FullName)
+                if ($bytes.Length -gt 1048576) { continue }
+                $body=[Text.Encoding]::UTF8.GetString($bytes)
+                $counts=[ordered]@{}
+                foreach ($pair in @(@('elevation','(?i)elevation|required administrator|administrator rights|privilege|0xc000042c|error 740'),@('graphics','(?i)direct3d|directx|d3d9|graphics device|render device'),@('missing_file','(?i)not found|file missing|cannot open|failed to load'),@('runtime','(?i)side.by.side|msvcp|msvcr|vcruntime|runtime error'),@('network','(?i)connection failed|timeout|network error'),@('environment','(?i)unsupported|not supported|virtual machine|environment'),@('exception','(?i)exception|access violation|fatal error'))) {
+                  $counts[$pair[0]]=[regex]::Matches($body,$pair[1]).Count
+                }
+                $report.log_categories+=@{name=$log.Name;bytes=$bytes.Length;sha256=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant();counts=$counts;read_ok=$true}
+              } catch { $report.log_categories+=@{name=$log.Name;read_ok=$false;error_type=$_.Exception.GetType().Name} }
             }
           }
           try {
-            # Publisher instructions explicitly require the patcher, not the game exe.
-            # Select by archive name or original Windows version metadata only.
-            $candidates = @($receipt.executables | Where-Object { [IO.Path]::GetFileNameWithoutExtension($_.path) -match '(?i)patcher|launcher|autopatch' })
-            if ($candidates.Count -ne 1) {
-              $candidates = @($receipt.executables | Where-Object {
-                $v = (Get-Item -LiteralPath (Join-Path $stage $_.path)).VersionInfo
-                "$($v.FileDescription) $($v.ProductName)" -match '(?i)(patcher|launcher)' -and [IO.Path]::GetFileNameWithoutExtension($_.path) -notmatch '(?i)config|uninstall'
-              })
+            $before=@{}
+            Get-ChildItem -LiteralPath $stage -Recurse -File | ForEach-Object {$before[$_.FullName]=@($_.Length,$_.LastWriteTimeUtc.Ticks)}
+            $report.original_pe=Read-PeInventory
+            if ($report.original_pe.Count -ne $receipt.executables.Count -or @($report.original_pe | Where-Object {-not $_.read_ok}).Count -ne 0) {throw 'Original PE readback incomplete'}
+            foreach ($row in $report.original_pe) {
+              $matches=@($receipt.executables | Where-Object {[IO.Path]::GetFileName($_.path) -eq $row.name})
+              if ($matches.Count -ne 1 -or $row.sha256 -ne $matches[0].sha256) {throw 'Original PE hash mismatch'}
             }
-            $report.launcher_candidates = @($candidates | ForEach-Object {$_.path})
-            if ($candidates.Count -ne 1) { $report.status='launcher_identity_ambiguous'; throw 'Unique publisher patcher not identified' }
+            $candidates=@($receipt.executables | Where-Object {[IO.Path]::GetFileName($_.path) -eq 'GoodTimesLauncher.exe'})
+            if ($candidates.Count -ne 1) {throw 'Launcher identity not unique'}
             $launcher=Join-Path $stage $candidates[0].path
             $work=Split-Path $launcher -Parent
-            $expectedGame=Join-Path $work 'GoodTimes.exe'
-            if ((Get-FileHash $launcher -Algorithm SHA256).Hash -ne '8afbd871b4586f264e41edd230eae1d91a1b04ed5679211a1650f66da356c3b9' -or
-                (Get-FileHash $expectedGame -Algorithm SHA256).Hash -ne '18e6e83db6e778f1b9be76905356f478ad317d9542a4f20e211162d686c2c72c') { throw 'Exact executable identity mismatch' }
-            $report.game_signature=(Get-AuthenticodeSignature -FilePath $expectedGame).Status.ToString()
-            $before=@{}
-            Get-ChildItem -LiteralPath $stage -Recurse -File | ForEach-Object { $before[$_.FullName]=@($_.Length,$_.LastWriteTimeUtc.Ticks) }
-            $report.runner_session=(Get-Process -Id $PID).SessionId
-            $report.launcher_signature=(Get-AuthenticodeSignature -FilePath $launcher).Status.ToString()
+            $game=Join-Path $work 'GoodTimes.exe'
             $password=ConvertTo-SecureString (([guid]::NewGuid().ToString('N'))+'aA1!') -AsPlainText -Force
-            New-LocalUser -Name $user -Password $password -Description 'Disposable game startup probe' | Out-Null
+            New-LocalUser -Name $user -Password $password -Description 'Disposable standard-user manifest preflight' | Out-Null
             $created=$true
             $sid=(Get-LocalUser -Name $user).SID.Value
             $users=(Get-LocalGroup -SID 'S-1-5-32-545').Name
             Add-LocalGroupMember -Group $users -Member $user -ErrorAction SilentlyContinue
             & icacls $root /grant "*$($sid):(RX)" | Out-Null
-            if ($LASTEXITCODE -ne 0) { throw 'root access grant failed' }
+            if ($LASTEXITCODE -ne 0) {throw 'root access grant failed'}
             & icacls $stage /grant "*$($sid):(OI)(CI)M" /T /Q | Out-Null
-            if ($LASTEXITCODE -ne 0) { throw 'client access grant failed' }
-            # Normal online updater permitted, no firewall/antivirus/ACL security bypass.
+            if ($LASTEXITCODE -ne 0) {throw 'client access grant failed'}
             $cred=[pscredential]::new("$env:COMPUTERNAME\$user",$password)
-            $condition=($traceNames | ForEach-Object {"ProcessName = '$_'"}) -join ' OR '
-            try {
-              Register-CimIndicationEvent -Query "SELECT * FROM Win32_ProcessStartTrace WHERE $condition" -SourceIdentifier $traceIds[0] -ErrorAction Stop | Out-Null
-              $report.trace_registered+= $traceIds[0]
-              Register-CimIndicationEvent -Query "SELECT * FROM Win32_ProcessStopTrace WHERE $condition" -SourceIdentifier $traceIds[1] -ErrorAction Stop | Out-Null
-              $report.trace_registered+= $traceIds[1]
-            } catch { $report.trace_errors+= $_.Exception.GetType().Name }
-            if ($report.trace_registered.Count -ne 2) { $report.status='process_trace_unavailable'; throw 'Required lifecycle observation unavailable' }
-            # Calibrate the independent trace on a harmless known exit before the game.
-            $controlBase=Join-Path $root 'lifecycle-control'
-            Start-KosEtw 'KOSLifecycleControl' $controlBase
-            try {
-              $control=Start-Process -FilePath $env:ComSpec -ArgumentList '/d /c exit 37' -PassThru -Wait -WindowStyle Hidden
-              $controlPid=$control.Id
-              $controlExit=$control.ExitCode
-              Start-Sleep -Seconds 2
-            } finally { Stop-KosEtw 'KOSLifecycleControl' }
-            try {
-              $controlRows=@(Read-KosEtw $controlBase | Where-Object {$_.pid -eq $controlPid})
-              $starts=@($controlRows | Where-Object {$_.kind -eq 'start' -and [IO.Path]::GetFileName($_.image) -ieq 'cmd.exe'})
-              $stops=@($controlRows | Where-Object {$_.kind -eq 'stop' -and $starts.Count -eq 1 -and $_.create_time -eq $starts[0].create_time -and $_.ExitCode -eq '37'})
-              $report.etw_control=@{qualified=($controlExit -eq 37 -and $starts.Count -eq 1 -and $stops.Count -eq 1);expected_exit=37;observed_exit=$controlExit;start_count=$starts.Count;matched_stop_count=$stops.Count}
-            } finally { Remove-KosTraceFiles $controlBase }
-            if (-not $report.etw_control.qualified) { $report.status='etw_control_failed'; throw 'ETW control did not match known process lifetime and exit' }
-            Start-KosEtw $etwName $etwBase
-            $etwActive=$true
-            $report.launch_requested=$true
+            # Official patcher only. Never invoke JOACA or request elevation.
             $p=Start-Process -FilePath $launcher -WorkingDirectory $work -Credential $cred -LoadUserProfile -UseNewEnvironment -PassThru
             Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
-            Add-Type -AssemblyName System.Drawing
-            Add-Type -TypeDefinition @'
-          using System;
-          using System.Runtime.InteropServices;
-          public static class KosWindow {
-            [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left,Top,Right,Bottom; }
-            [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out Rect r);
-            [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
-            [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h,IntPtr dc,uint flags);
-          }
-          '@
-            $startLabel='^(?i:Start Game|Play|Play Game|Start Joc|Pornește jocul|Joacă|Joaca|Incepe jocul|Începe jocul|Jogar|Spiel starten)$'
-            $statusLabel='^(?i:Ready|Update complete|Update completed|Up to date|Actualizare finalizată|Actualizare finalizata|Updating|Downloading|Checking files|Checking for updates|Error|Connection error|Retry|Update|Start)$'
-            function Get-FrameReceipt([IntPtr]$handle) {
-              $rect=[KosWindow+Rect]::new()
-              if (-not [KosWindow]::GetClientRect($handle,[ref]$rect)) { return @{captured=$false;reason='client_rect_unavailable'} }
-              $w=$rect.Right-$rect.Left; $h=$rect.Bottom-$rect.Top
-              if ($w -lt 1 -or $h -lt 1 -or $w -gt 4096 -or $h -gt 4096) { return @{captured=$false;reason='size_out_of_bounds'} }
-              $bitmap=[Drawing.Bitmap]::new($w,$h)
-              $graphics=[Drawing.Graphics]::FromImage($bitmap)
-              try {
-                $dc=$graphics.GetHdc()
-                try { $ok=[KosWindow]::PrintWindow($handle,$dc,3) } finally { $graphics.ReleaseHdc($dc) }
-                if (-not $ok) { return @{captured=$false;reason='printwindow_unavailable'} }
-                $colors=[Collections.Generic.HashSet[int]]::new()
-                for ($y=0;$y -lt $h;$y+=[Math]::Max(1,[int]($h/24))) {
-                  for ($x=0;$x -lt $w;$x+=[Math]::Max(1,[int]($w/24))) { [void]$colors.Add($bitmap.GetPixel($x,$y).ToArgb()) }
-                }
-                $stream=[IO.MemoryStream]::new()
-                try {
-                  $bitmap.Save($stream,[Drawing.Imaging.ImageFormat]::Png)
-                  $sha=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream.ToArray())).ToLowerInvariant()
-                } finally { $stream.Dispose() }
-                return @{captured=$true;width=$w;height=$h;sampled_colors=$colors.Count;sha256=$sha;nonuniform=($colors.Count -gt 1)}
-              } finally { $graphics.Dispose();$bitmap.Dispose() }
-            }
-            for ($i=0; $i -lt 120; $i++) {
+            $last=''
+            $stable=0
+            for ($i=0;$i -lt 60;$i++) {
               Start-Sleep -Seconds 5
-              Read-KosTrace
-              $p.Refresh()
-              if (-not $p.HasExited) { $report.launcher_observed=$true }
-              $processes=@(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($stage+'\',[StringComparison]::OrdinalIgnoreCase) })
-              $windows=@()
-              foreach ($proc in $processes) {
-                $live=Get-Process -Id $proc.ProcessId -ErrorAction SilentlyContinue
-                if (-not $live) { continue }
-                $live.Refresh()
-                $isLauncher=$proc.ExecutablePath -eq $launcher
-                $isGame=$proc.ExecutablePath -eq $expectedGame
-                if ($isLauncher) { $report.launcher_observed=$true }
-                if ($isGame) { $report.game_process_observed=$true }
-                if ($live.MainWindowHandle -ne 0 -and [KosWindow]::IsWindowVisible($live.MainWindowHandle)) {
-                  if ($isLauncher) { $report.launcher_window_observed=$true }
-                  if ($isGame) { $report.game_window_observed=$true }
-                  $windows+=@{ name=$proc.Name; visible_window=$true; game_candidate=$isGame }
-                  if (($isLauncher -or $isGame) -and ($i % 6 -eq 0 -or $isGame)) {
-                    $diag=[ordered]@{pid=$live.Id;sample=$i;kind=$(if($isLauncher){'launcher'}else{'game'});session=$live.SessionId;node_count=0;named_count=0;start_matches=0;enabled_start_matches=0;status_labels=@();controls=@();invoked=$false}
-                    try { $diag.frame=Get-FrameReceipt $live.MainWindowHandle } catch { $diag.frame=@{captured=$false;reason=$_.Exception.GetType().Name} }
-                    try {
-                      $element=[System.Windows.Automation.AutomationElement]::FromHandle($live.MainWindowHandle)
-                      $nodes=$element.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
-                      $diag.node_count=$nodes.Count
-                      $found=@()
-                      foreach ($b in $nodes) {
-                        $n=([string]$b.Current.Name).Trim()
-                        $t=$b.Current.ControlType.ProgrammaticName
-                        if ($n) { $diag.named_count++ }
-                        if ($n -match $statusLabel) { $diag.status_labels+= $n }
-                        if ($n -match '(?i)eroare|error|failed|eșuat|esuat|cannot start|not found|lips[eă]|crash|unable to|nu poate') {
-                          if (-not $diag.Contains('error_label_count')) { $diag.error_label_count=0 }
-                          $diag.error_label_count++
-                        }
-                        if ($n -match $startLabel) {
-                          $diag.start_matches++
-                          $diag.controls+=@{label=$n;type=$t;enabled=$b.Current.IsEnabled;offscreen=$b.Current.IsOffscreen}
-                          if ($b.Current.IsEnabled -and -not $b.Current.IsOffscreen -and $t -match '(?i)Button|Hyperlink|Custom') { $found+= $b }
-                        }
-                      }
-                      $diag.enabled_start_matches=$found.Count
-                      if ($isLauncher -and -not $report.ordinary_start_button_invoked -and $diag.start_matches -eq 1 -and $found.Count -eq 1) {
-                        $pattern=$null
-                        if ($found[0].TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$pattern)) {
-                          $report.start_invocation_time_utc=[DateTime]::UtcNow.ToString('o')
-                          $pattern.Invoke()
-                          $report.ordinary_start_button_invoked=$true
-                          $diag.invoked=$true
-                        } else { $diag.invoke_pattern_missing=$true }
-                      }
-                    } catch { $diag.uia_error=$_.Exception.GetType().Name }
-                    $report.ui_diagnostics+= $diag
-                  }
-                }
+              $ready=$false
+              $running=@(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {$_.ExecutablePath -and $_.ExecutablePath -eq $launcher})
+              foreach ($proc in $running) {
+                try {
+                  $live=Get-Process -Id $proc.ProcessId -ErrorAction Stop
+                  if ($live.MainWindowHandle -eq 0) {continue}
+                  $element=[System.Windows.Automation.AutomationElement]::FromHandle($live.MainWindowHandle)
+                  $nodes=$element.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
+                  $buttons=@($nodes | Where-Object {$_.Current.IsEnabled -and -not $_.Current.IsOffscreen -and ([string]$_.Current.Name).Trim() -match '^(?i:Joaca|Joacă|Play|Play Game|Start Game)$'})
+                  if ($buttons.Count -eq 1) {$ready=$true}
+                } catch {}
               }
-              if ($i % 6 -eq 0 -or $report.game_window_observed) {
-                $report.observations+=@{ sample=$i; process_names=@($processes.Name); windows=$windows }
-                $changed=0;$new=0;$total=0
-                Get-ChildItem -LiteralPath $stage -Recurse -File | ForEach-Object {
-                  $total += $_.Length
-                  if (-not $before.ContainsKey($_.FullName)) { $new++ }
-                  elseif ($before[$_.FullName][0] -ne $_.Length -or $before[$_.FullName][1] -ne $_.LastWriteTimeUtc.Ticks) { $changed++ }
-                }
-                $report.file_change_observations+=@{sample=$i;new_files=$new;changed_length_or_mtime=$changed;total_bytes=$total}
-              }
-              if ($report.game_window_observed) { Start-Sleep -Seconds 15; break }
+              $hash=''
+              try {$hash=(Get-FileHash -LiteralPath $game -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()}catch{}
+              if ($hash -and $hash -eq $last) {$stable++}else{$stable=0}
+              $last=$hash
+              $report.observations+=@{sample=$i;launcher_count=$running.Count;start_control_ready=$ready;game_hash=$hash;stable_samples=$stable}
+              if ($ready -and $stable -ge 2 -and $hash -ne '18e6e83db6e778f1b9be76905356f478ad317d9542a4f20e211162d686c2c72c') {break}
             }
-            Read-KosTrace
-            if ($p.HasExited) { $report.launcher_exit_code=$p.ExitCode }
-            # Read only bounded diagnostic log categories. No file contents or secrets published.
-            $logNames=@('syserr.txt','syslog.txt','error.log','launcher.log','patcher.log','log.txt')
-            foreach ($log in @(Get-ChildItem -LiteralPath $stage -Recurse -File | Where-Object {$_.Name -in $logNames -and $_.Length -gt 0 -and $_.Length -le 1048576} | Select-Object -First 24)) {
-              if ($before.ContainsKey($log.FullName) -and $before[$log.FullName][0] -eq $log.Length -and $before[$log.FullName][1] -eq $log.LastWriteTimeUtc.Ticks) { continue }
-              $body=Get-Content -LiteralPath $log.FullName -Raw -ErrorAction SilentlyContinue
-              $counts=[ordered]@{}
-              foreach ($pair in @(@('graphics','(?i)direct3d|directx|d3d9|graphics device|render device'),@('missing_file','(?i)not found|file missing|cannot open|failed to load'),@('runtime','(?i)side.by.side|msvcp|msvcr|vcruntime|runtime error'),@('network','(?i)connection failed|timeout|network error'),@('environment','(?i)unsupported|not supported|virtual machine|environment'),@('exception','(?i)exception|access violation|fatal error'))) {
-                $counts[$pair[0]]=[regex]::Matches([string]$body,$pair[1]).Count
-              }
-              $report.diagnostic_log_categories+=@{name=$log.Name;bytes=$log.Length;sha256=(Get-FileHash -LiteralPath $log.FullName -Algorithm SHA256).Hash.ToLowerInvariant();counts=$counts}
-            }
-            $report.post_update_executables=@()
+            $report.updated_pe=Read-PeInventory
+            $report.known_updated_game_match=@($report.updated_pe | Where-Object {$_.name -eq 'GoodTimes.exe' -and $_.sha256 -eq '8c7b5cfb71381ea879f576773b0ad0d8bc3f7d24d437aed730c2c72bd530f540'}).Count -eq 1
+            $report.status=if(@($report.updated_pe | Where-Object {-not $_.read_ok}).Count -eq 0){'manifest_inventory_read'}else{'manifest_inventory_partial'}
+            $report.post_update_signatures=@()
             foreach ($exe in $receipt.executables) {
-              $full=Join-Path $stage $exe.path
-              if (Test-Path -LiteralPath $full -PathType Leaf) {
-                $sha=(Get-FileHash -LiteralPath $full -Algorithm SHA256).Hash.ToLowerInvariant()
-                $report.post_update_executables+=@{name=[IO.Path]::GetFileName($full);sha256=$sha;bytes=(Get-Item -LiteralPath $full).Length;changed=($sha -ne $exe.sha256)}
-              }
+              try {$report.post_update_signatures+=@{name=[IO.Path]::GetFileName($exe.path);status=(Get-AuthenticodeSignature -LiteralPath (Join-Path $stage $exe.path)).Status.ToString()}}
+              catch {$report.post_update_signatures+=@{name=[IO.Path]::GetFileName($exe.path);status='unavailable'}}
             }
-            try {
-              foreach ($e in @(Get-WinEvent -FilterHashtable @{LogName='Application';StartTime=$probeStart;Id=1000,1001,1026,33,59} -ErrorAction SilentlyContinue)) {
-                $msg=[string]$e.Message
-                $matched=@($traceNames | Where-Object {$msg.IndexOf($_,[StringComparison]::OrdinalIgnoreCase) -ge 0})
-                if ($matched.Count -eq 0) { continue }
-                $safeCodes=@([regex]::Matches($msg,'(?i)0x[0-9a-f]{8}\b') | ForEach-Object {$_.Value} | Select-Object -Unique -First 12)
-                $report.application_events+=@{event_id=$e.Id;provider=$e.ProviderName;time_utc=$e.TimeCreated.ToUniversalTime().ToString('o');matched_names=$matched;hex_codes=$safeCodes}
-              }
-            } catch { $report.application_log_error=$_.Exception.GetType().Name }
-            if ($report.game_window_observed) { $report.status='game_window_candidate_observed' }
-            elseif ($report.game_process_observed) { $report.status='game_process_observed' }
-            elseif ($report.game_name_event_observed) { $report.status='game_name_lifecycle_event_only' }
-            elseif ($report.launcher_window_observed) { $report.status='launcher_window_only' }
-            elseif ($report.launcher_observed) { $report.status='launcher_process_only' }
-            else { $report.status='launcher_exited_without_observed_window' }
           } catch {
-            if ($report.status -eq 'preflight') { $report.status='startup_probe_failed' }
+            $report.status='preflight_failed'
             $report.error_type=$_.Exception.GetType().Name
             $report.error_hresult=$_.Exception.HResult
             throw
           } finally {
-            if ($etwActive) {
-              try {
-                Stop-KosEtw $etwName
-                $etwActive=$false
-                $raw=@(Read-KosEtw $etwBase)
-                $selected=@($raw | Where-Object {$_.kind -eq 'start' -and [IO.Path]::GetFileName($_.image) -in $traceNames -and $_.SessionID -eq [string]$report.runner_session})
-                foreach ($row in $selected) {
-                  $leaf=[IO.Path]::GetFileName($row.image)
-                  $suffix=$stage.Substring(2)+'\'
-                  $identity=if($row.image.StartsWith($stage+'\',[StringComparison]::OrdinalIgnoreCase)){'staged_dos_path'}elseif($row.image.IndexOf($suffix,[StringComparison]::OrdinalIgnoreCase) -ge 0){'staged_path_suffix'}else{'name_and_session_only'}
-                  $stop=@($raw | Where-Object {$_.kind -eq 'stop' -and $_.pid -eq $row.pid -and $_.create_time -eq $row.create_time})
-                  $clean=[ordered]@{name=$leaf;pid=$row.pid;parent_pid=$row.ParentProcessID;session=$row.SessionID;identity=$identity;start_utc=$row.time_utc;matched_stop_count=$stop.Count}
-                  if ($stop.Count -eq 1) {
-                    $clean.stop_utc=$stop[0].time_utc
-                    $clean.exit_code=$stop[0].ExitCode
-                    $clean.duration_ms=([DateTimeOffset]::Parse($stop[0].time_utc)-[DateTimeOffset]::Parse($row.time_utc)).TotalMilliseconds
-                  }
-                  $report.etw_game.rows+= $clean
-                }
-                $report.etw_game.qualified=$true
-                $report.etw_game.process_event_count=$raw.Count
-                $gameRows=@($report.etw_game.rows | Where-Object {$_.name -ieq 'GoodTimes.exe'})
-                if ($gameRows.Count -gt 0) {
-                  $report.game_name_event_observed=$true
-                  if (-not $report.game_window_observed -and @($gameRows | Where-Object {$_.matched_stop_count -eq 1}).Count -gt 0) { $report.status='game_lifecycle_exit_observed' }
-                }
-              } catch { $report.etw_game.error=$_.Exception.GetType().Name }
-              finally { Remove-KosTraceFiles $etwBase }
-            }
-            foreach ($traceId in $traceIds) {
-              Unregister-Event -SourceIdentifier $traceId -ErrorAction SilentlyContinue
-              Get-Event -SourceIdentifier $traceId -ErrorAction SilentlyContinue | Remove-Event -ErrorAction SilentlyContinue
-            }
-            if ($p -and -not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
-            Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($stage+'\',[StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-            if ($created) { Remove-LocalUser -Name $user -ErrorAction SilentlyContinue }
-            $report | ConvertTo-Json -Depth 7 | Set-Content -Encoding utf8 (Join-Path $root 'startup.json')
-            $report | ConvertTo-Json -Depth 7
+            if ($p -and -not $p.HasExited) {Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue}
+            Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {$_.ExecutablePath -and $_.ExecutablePath.StartsWith($stage+'\',[StringComparison]::OrdinalIgnoreCase)} | ForEach-Object {Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue}
+            if ($created) {Remove-LocalUser -Name $user -ErrorAction SilentlyContinue}
+            if ($before) {Read-LogCategories}
+            $report | ConvertTo-Json -Depth 10 | Set-Content -Encoding utf8 (Join-Path $root 'privilege-preflight.json')
+            $report | ConvertTo-Json -Depth 10
           }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: original-goodtimes-windows-qualified-etw-receipt
+          name: original-goodtimes-windows-privilege-preflight-receipt
           path: |
             ${{ runner.temp }}/kos-windows/stage.json
-            ${{ runner.temp }}/kos-windows/startup.json
+            ${{ runner.temp }}/kos-windows/privilege-preflight.json
           retention-days: 7
           if-no-files-found: warn
