@@ -97,6 +97,9 @@ jobs:
           previous=None
           visual_attempts=0
           text_attempts=0
+          game_observations=0
+          input_sent=False
+          relaunch_sent=False
           def visual(allow_text):
               global previous,text_attempts
               raw=sp.run(["adb","exec-out","screencap","-p"],capture_output=True,timeout=40)
@@ -121,10 +124,11 @@ jobs:
                   text_attempts+=1
                   p=sp.run(["tesseract","stdin","stdout","-l","eng","--psm","11"],input=raw.stdout,capture_output=True,timeout=35)
                   words=p.stdout.decode(errors="replace").lower()
-                  terms=("login","log in","sign in","username","user name","password","account","connect","autentificare","parola","select server","select channel")
+                  terms=("login","log in","sign in","username","user name","password","account","connect","autentificare","parola","select server","select channel","loading","goodtimes","good times","metin2","evolution","press enter","tap to continue","touch to continue","press any key","start game","connection failed","server offline","connecting","loading resources","se incarca","continua","apasati","conectare","incepe","server","channel")
                   out["screen_login_terms"]=[t for t in terms if re.search(r"\b"+re.escape(t)+r"\b",words)]
                   out["screen_login_form_candidate"]=any(t in out["screen_login_terms"] for t in ("username","user name","account")) and any(t in out["screen_login_terms"] for t in ("password","parola"))
                   out["screen_login_text_candidate"]=any(t in out["screen_login_terms"] for t in ("login","log in","sign in","autentificare"))
+                  out["startup_prompt_candidate"]=any(t in out["screen_login_terms"] for t in ("press enter","tap to continue","touch to continue","press any key","start game"))
               return out
           try:
               result["free_before_install"]=free_bytes()
@@ -145,6 +149,8 @@ jobs:
               baseline=rx()
               adb("logcat","-c")
               result["visual_observations"]=[]
+              result["ordinary_startup_actions"]=[]
+              result["process_diagnostic_counts"]=[]
               result["launch_requested"]=True
               launch=adb("shell","am","start","-W","-n","com.goodtimes.client/com.goodtimes.client.PatchActivity")
               result["launch_status_ok"]="Status: ok" in launch.stdout
@@ -165,10 +171,11 @@ jobs:
                   obs["accessible_text_count"]=sum(bool(w.strip()) for w in words)
                   result["observations"].append(obs)
                   if any(x.endswith("GoodTimesActivity") for x in comps) and not obs["sdl_error"]:
-                      if visual_attempts<12 and (visual_attempts==0 or len(result["observations"])%3==0 or obs["login_visible"]):
+                      game_observations+=1
+                      if visual_attempts<18 and (visual_attempts==0 or game_observations in (3,6,9,10,11,12,15,18,19,20,21,24,27,30,36,45,54) or obs["login_visible"]):
                           visual_attempts+=1
                           # Capture only the active game. Never upload raw screenshots.
-                          frame=visual(obs["accessible_text_count"]<3 and visual_attempts in (3,6,9,12))
+                          frame=visual(obs["accessible_text_count"]<3 and game_observations in (6,20))
                           sf=adb("shell","dumpsys","SurfaceFlinger","--list").stdout
                           game_layers=[x for x in sf.splitlines() if result["package"] in x]
                           frame["app_layer_count"]=len(game_layers)
@@ -176,6 +183,27 @@ jobs:
                           frame["observation_index"]=len(result["observations"])
                           result["visual_observations"].append(frame)
                           if frame.get("screen_login_form_candidate") and frame.get("screen_login_text_candidate"): break
+                      # One ordinary ENTER on the active game startup surface after sustained idle;
+                      # no credentials, no purchases, no permission changes, no arbitrary taps.
+                      if game_observations==9 and not input_sent and not obs["login_visible"] and not obs["play_visible"] and obs["accessible_text_count"]==0 and result["visual_observations"] and result["visual_observations"][-1].get("nonuniform_frame"):
+                          p=adb("shell","input","keyevent","KEYCODE_ENTER")
+                          input_sent=True
+                          result["ordinary_startup_actions"].append({"action":"enter_key_on_idle_startup_surface","observation":len(result["observations"]),"exit_code":p.returncode})
+                      if game_observations in (9,18,30,54):
+                          pid=adb("shell","pidof",result["package"]).stdout.strip().split()
+                          if pid and pid[0].isdigit():
+                              logs=adb("logcat","-d","--pid="+pid[0],"-v","brief").stdout.lower()
+                              terms=("traceback","importerror","modulenotfounderror","python exception","file not found","no such file","connection refused","connection timed out","unknownhostexception","sslhandshakeexception","egl_bad","fatal exception","fatal signal","unable to load","failed to load","loading","connect")
+                              result["process_diagnostic_counts"].append({"observation":len(result["observations"]),"categories":{t:logs.count(t) for t in terms}})
+                      # Ordinary post-update restart on native ARM64 is a distinct test.
+                      # Preserve downloaded data; do not clear or inspect private data.
+                      if game_observations==18 and not relaunch_sent and not obs["login_visible"] and not obs["play_visible"] and obs["accessible_text_count"]==0:
+                          frames=result["visual_observations"][-3:]
+                          if len(frames)==3 and all(x.get("mean_frame_delta") is not None and x["mean_frame_delta"]<0.5 for x in frames):
+                              adb("shell","am","force-stop",result["package"])
+                              p=adb("shell","am","start","-W","-n","com.goodtimes.client/com.goodtimes.client.PatchActivity")
+                              relaunch_sent=True
+                              result["ordinary_startup_actions"].append({"action":"normal_post_update_relaunch","observation":len(result["observations"]),"launch_ok":"Status: ok" in p.stdout,"rx_before":rx()-baseline})
                   if obs["sdl_error"] or obs["login_visible"] or obs["play_visible"] or obs["rx_delta_bytes"]>12*1024**3: break
               result["game_activity_observed"]=any(any(x.endswith("GoodTimesActivity") for x in o["components"]) for o in result["observations"])
               result["login_or_play_visible"]=any((o["login_visible"] or o["play_visible"]) and not o["sdl_error"] for o in result["observations"])
@@ -184,7 +212,8 @@ jobs:
               logs=adb("logcat","-d","-v","brief","*:W").stdout
               relevant=[line for line in logs.splitlines() if result["package"] in line or "libmain.so" in line]
               result["app_warning_categories"]={t:sum(t in line.lower() for line in relevant) for t in ("fatal exception","fatal signal","libmain.so","dlopen failed","egl_bad","anr in","permission denied")}
-              result["graphics_and_login_verified_separately"]=True
+              result["graphics_and_login_evaluated_separately"]=True
+              result["frame_progress_candidate"]=any((x.get("mean_frame_delta") or 0)>2 for x in result["visual_observations"])
           finally:
               adb("shell","am","force-stop",result["package"])
               path.write_text(json.dumps(result,indent=2)+"\n")
