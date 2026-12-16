@@ -413,12 +413,20 @@ patch(p,"        let format7 = magic == MAGIC_FORMAT_7;",
         let format7 = magic == MAGIC_FORMAT_7 || format64;
         let pointer_width = if format64 { 8 } else { 4 };""")
 patch(p,"        // Lay the sections out in one image, each at its alignment.",
-        """        // Do not qualify unknown compressed 64-bit layouts by analogy.
-        if format64 && sections.iter().any(|s| s.compression != Compression::None
-            || s.data_size != s.size) {
+        """        // Oodle1 operates on byte streams, independent of serialized pointer
+        // width. Admit the observed format-7 LE64 layout with uncompressed
+        // relocation tables, ordered stream ends and no mixed marshalling.
+        // Leave all other compression codes outside this qualification.
+        if format64 && sections.iter().any(|s| match s.compression {
+            Compression::None => s.data_size != s.size,
+            Compression::Oodle1 => s.marshallings != 0
+                || s.first16 > s.first8 || s.first8 > s.size
+                || (s.size == 0) != (s.data_size == 0),
+            _ => true,
+        }) {
             return Err(FormatError::Unsupported {
                 what: "GR2 64-bit section",
-                detail: "only exact stored sections are qualified".to_string(),
+                detail: "only exact stored or bounded Oodle1 sections without mixed marshalling are qualified".to_string(),
             });
         }
         // Lay the sections out in one image, each at its alignment.""")
@@ -569,10 +577,65 @@ fn kos_native_gr2_stored64_reflection() {
     bad[40..44].copy_from_slice(&crc.to_le_bytes());
     assert!(Gr2::parse(&bad).is_err());
     let mut unsupported=bytes.clone();
-    unsupported[104..108].copy_from_slice(&2u32.to_le_bytes());
+    unsupported[104..108].copy_from_slice(&3u32.to_le_bytes());
     let crc=crc32(&unsupported[104..]);
     unsupported[40..44].copy_from_slice(&crc.to_le_bytes());
     assert!(Gr2::parse(&unsupported).is_err());
+
     println!("KOS_NATIVE_GR2_STORED64_REFLECTION_PASS");
+}
+
+#[test]
+fn kos_native_gr2_oodle1_64_reflection() {
+    fn put(b: &mut [u8], at: usize, v: u32) {
+        b[at..at+4].copy_from_slice(&v.to_le_bytes());
+    }
+    fn seal(b: &mut [u8]) {
+        let c=crc32(&b[104..]);
+        put(b,40,c);
+    }
+    let stored=kos_stored64_fixture();
+    let at=u32::from_le_bytes(stored[108..112].try_into().unwrap()) as usize;
+    let raw=&stored[at..];
+    let expected=Gr2::parse(&stored).unwrap();
+    for ends in [[256,512,1024],[256,256,1024],[1024,1024,1024]] {
+        let payload=m2_formats::oodle1::compress(raw,ends).unwrap();
+        let mut f=stored[..at].to_vec();
+        f.extend_from_slice(&payload);
+        let len=f.len() as u32;
+        put(&mut f,36,len);
+        put(&mut f,104,2);
+        put(&mut f,112,payload.len() as u32);
+        put(&mut f,124,ends[0] as u32);
+        put(&mut f,128,ends[1] as u32);
+        seal(&mut f);
+        let decoded=Gr2::parse(&f).unwrap();
+        assert_eq!(decoded.pointer_width(),8);
+        assert!(decoded.crc_ok);
+        let root=decoded.root();
+        assert_eq!(root.str("Text").unwrap(),expected.root().str("Text").unwrap());
+        assert_eq!(root.object("Ref").unwrap().unwrap().int("X").unwrap(),Some(11));
+        assert_eq!(root.object("Variant").unwrap().unwrap().int("X").unwrap(),Some(22));
+        for n in ["Array","Refs","Variants"] {
+            let rows=root.objects(n).unwrap();
+            assert_eq!(rows.len(),2);
+            assert_eq!(rows[0].int("X").unwrap(),Some(11));
+            assert_eq!(rows[1].int("X").unwrap(),Some(22));
+        }
+        assert!(matches!(root.field("Empty").unwrap(),Some(Value::Empty)));
+        assert_eq!(root.int("Number").unwrap(),Some(77));
+        assert_eq!(root.object("Inline").unwrap().unwrap().int("X").unwrap(),Some(99));
+        for (off,value) in [(104,3),(124,1025),(144,1),(112,0),(148,1020)] {
+            let mut bad=f.clone();
+            put(&mut bad,off,value);
+            seal(&mut bad);
+            assert!(Gr2::parse(&bad).is_err(),"accepted malformed field {off}");
+        }
+        let mut corrupt=f.clone();
+        let last=corrupt.len()-1;
+        corrupt[last]^=1;
+        assert!(Gr2::parse(&corrupt).is_err());
+    }
+    println!("KOS_NATIVE_GR2_OODLE1_64_REFLECTION_PASS");
 }
 ''')
