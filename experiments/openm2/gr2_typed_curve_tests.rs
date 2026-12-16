@@ -1,5 +1,8 @@
 
 fn kos_typed_fixture(compression: Compression, bad: bool) -> Vec<u8> {
+    kos_typed_fixture_variant(compression, bad, 0)
+}
+fn kos_typed_fixture_variant(compression: Compression, bad: bool, empty_case: u8) -> Vec<u8> {
     use MemberKind::*;
     let m = MemberDef::new;
     let mut l = Layouts::default();
@@ -26,9 +29,19 @@ fn kos_typed_fixture(compression: Compression, bad: bool) -> Vec<u8> {
         data.extend(values);
         Data::Inline(vec![Node::new(wrapper,vec![Data::Variant(Some(Arc::new(Node::new(ty,data))))])])
     };
-    let p0=typed("DaK32fC32f",if bad{99}else{1},2,
+    let (degree, knots, controls): (u8, &[f64], &[f64]) = match empty_case {
+        0 => (2, &[0.,1.], &[1.,2.,3.,4.,5.,6.]),
+        1 => (0, &[], &[]),
+        2 => (1, &[], &[]),
+        3 => (0, &[], &[1.,2.,3.]),
+        4 => (0, &[0.], &[]),
+        5 => (0, &[-1.], &[1.,2.,3.]),
+        6 => (1, &[1.,0.], &[1.,2.,3.,4.,5.,6.]),
+        _ => unreachable!(),
+    };
+    let p0=typed("DaK32fC32f",if bad{99}else{1},degree,
         vec![m("Knots",ReferenceToArray).of(real),m("Controls",ReferenceToArray).of(real)],
-        vec![list(real,&[0.,1.]),list(real,&[1.,2.,3.,4.,5.,6.])]);
+        vec![list(real,knots),list(real,controls)]);
     let p1=typed("D3Constant32f",4,0,vec![m("Controls",Real32).array(3)],vec![nums(&[7.,8.,9.])]);
     let mut positions=vec![p0,p1];
     for (name,fmt,wide,scalar) in [
@@ -96,4 +109,27 @@ fn kos_native_gr2_typed_format7_curves() {
         assert!(Gr2File::read(&Gr2::parse(&bad).unwrap()).is_err());
     }
     println!("KOS_NATIVE_GR2_TYPED_FORMAT7_CURVES_PASS");
+}
+
+#[test]
+fn kos_native_gr2_empty_typed_component() {
+    for compression in [Compression::None,Compression::Oodle1] {
+        let bytes=kos_typed_fixture_variant(compression,false,1);
+        let gr2=Gr2::parse(&bytes).unwrap();
+        let model=Gr2File::read(&gr2).unwrap();
+        let curve=&model.animations[0].track_groups[0].tracks[0].position;
+        assert_eq!(curve.dimension,3);
+        assert!(curve.knots.is_empty() && curve.controls.is_empty());
+        let mut out=[4.,5.,6.];
+        assert!(!curve.sample(0.5,&mut out));
+        assert_eq!(out,[4.,5.,6.]);
+        let animation=model.animations[0].to_animation();
+        assert!(animation.track_groups[0].tracks[0].position.is_empty());
+        for malformed in 2..=6 {
+            let bytes=kos_typed_fixture_variant(compression,false,malformed);
+            let gr2=Gr2::parse(&bytes).unwrap();
+            assert!(Gr2File::read(&gr2).is_err(),"accepted malformed case {malformed}");
+        }
+    }
+    println!("KOS_NATIVE_GR2_EMPTY_TYPED_COMPONENT_PASS");
 }
