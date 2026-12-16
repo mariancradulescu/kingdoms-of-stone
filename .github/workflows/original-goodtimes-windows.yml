@@ -1,4 +1,4 @@
-name: Original GoodTimes Windows normal startup
+name: Original GoodTimes Windows UI progression
 on:
   push:
     branches: [ops/goodtimes-arm64-aosp]
@@ -83,6 +83,8 @@ jobs:
           $user='KOSGoodTimesProbe'
           $created=$false
           $p=$null
+          $report.ui_diagnostics=@()
+          $report.file_change_observations=@()
           try {
             # Publisher instructions explicitly require the patcher, not the game exe.
             # Select by archive name or original Windows version metadata only.
@@ -97,6 +99,13 @@ jobs:
             if ($candidates.Count -ne 1) { $report.status='launcher_identity_ambiguous'; throw 'Unique publisher patcher not identified' }
             $launcher=Join-Path $stage $candidates[0].path
             $work=Split-Path $launcher -Parent
+            $expectedGame=Join-Path $work 'GoodTimes.exe'
+            if ((Get-FileHash $launcher -Algorithm SHA256).Hash -ne '8afbd871b4586f264e41edd230eae1d91a1b04ed5679211a1650f66da356c3b9' -or
+                (Get-FileHash $expectedGame -Algorithm SHA256).Hash -ne '18e6e83db6e778f1b9be76905356f478ad317d9542a4f20e211162d686c2c72c') { throw 'Exact executable identity mismatch' }
+            $report.game_signature=(Get-AuthenticodeSignature -FilePath $expectedGame).Status.ToString()
+            $before=@{}
+            Get-ChildItem -LiteralPath $stage -Recurse -File | ForEach-Object { $before[$_.FullName]=@($_.Length,$_.LastWriteTimeUtc.Ticks) }
+            $report.runner_session=(Get-Process -Id $PID).SessionId
             $report.launcher_signature=(Get-AuthenticodeSignature -FilePath $launcher).Status.ToString()
             $password=ConvertTo-SecureString (([guid]::NewGuid().ToString('N'))+'aA1!') -AsPlainText -Force
             New-LocalUser -Name $user -Password $password -Description 'Disposable game startup probe' | Out-Null
@@ -113,7 +122,42 @@ jobs:
             $report.launch_requested=$true
             $p=Start-Process -FilePath $launcher -WorkingDirectory $work -Credential $cred -LoadUserProfile -UseNewEnvironment -PassThru
             Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
-            $buttons=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Button)
+            Add-Type -AssemblyName System.Drawing
+            Add-Type -TypeDefinition @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class KosWindow {
+            [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left,Top,Right,Bottom; }
+            [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out Rect r);
+            [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+            [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h,IntPtr dc,uint flags);
+          }
+          '@
+            $startLabel='^(?i:Start Game|Play|Play Game|Start Joc|Pornește jocul|Joacă|Joaca|Incepe jocul|Începe jocul|Jogar|Spiel starten)$'
+            $statusLabel='^(?i:Ready|Update complete|Update completed|Up to date|Actualizare finalizată|Actualizare finalizata|Updating|Downloading|Checking files|Checking for updates|Error|Connection error|Retry|Update|Start)$'
+            function Get-FrameReceipt([IntPtr]$handle) {
+              $rect=[KosWindow+Rect]::new()
+              if (-not [KosWindow]::GetClientRect($handle,[ref]$rect)) { return @{captured=$false;reason='client_rect_unavailable'} }
+              $w=$rect.Right-$rect.Left; $h=$rect.Bottom-$rect.Top
+              if ($w -lt 1 -or $h -lt 1 -or $w -gt 4096 -or $h -gt 4096) { return @{captured=$false;reason='size_out_of_bounds'} }
+              $bitmap=[Drawing.Bitmap]::new($w,$h)
+              $graphics=[Drawing.Graphics]::FromImage($bitmap)
+              try {
+                $dc=$graphics.GetHdc()
+                try { $ok=[KosWindow]::PrintWindow($handle,$dc,3) } finally { $graphics.ReleaseHdc($dc) }
+                if (-not $ok) { return @{captured=$false;reason='printwindow_unavailable'} }
+                $colors=[Collections.Generic.HashSet[int]]::new()
+                for ($y=0;$y -lt $h;$y+=[Math]::Max(1,[int]($h/24))) {
+                  for ($x=0;$x -lt $w;$x+=[Math]::Max(1,[int]($w/24))) { [void]$colors.Add($bitmap.GetPixel($x,$y).ToArgb()) }
+                }
+                $stream=[IO.MemoryStream]::new()
+                try {
+                  $bitmap.Save($stream,[Drawing.Imaging.ImageFormat]::Png)
+                  $sha=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream.ToArray())).ToLowerInvariant()
+                } finally { $stream.Dispose() }
+                return @{captured=$true;width=$w;height=$h;sampled_colors=$colors.Count;sha256=$sha;nonuniform=($colors.Count -gt 1)}
+              } finally { $graphics.Dispose();$bitmap.Dispose() }
+            }
             for ($i=0; $i -lt 120; $i++) {
               Start-Sleep -Seconds 5
               $p.Refresh()
@@ -125,29 +169,55 @@ jobs:
                 if (-not $live) { continue }
                 $live.Refresh()
                 $isLauncher=$proc.ExecutablePath -eq $launcher
-                $isGame=(-not $isLauncher) -and $proc.Name -match '(?i)goodtimes|metin2|client|evolution' -and $proc.Name -notmatch '(?i)patch|launch|config|update|crash|helper'
+                $isGame=$proc.ExecutablePath -eq $expectedGame
                 if ($isGame) { $report.game_process_observed=$true }
-                if ($live.MainWindowHandle -ne 0) {
+                if ($live.MainWindowHandle -ne 0 -and [KosWindow]::IsWindowVisible($live.MainWindowHandle)) {
                   if ($isLauncher) { $report.launcher_window_observed=$true }
                   if ($isGame) { $report.game_window_observed=$true }
                   $windows+=@{ name=$proc.Name; visible_window=$true; game_candidate=$isGame }
-                  if ($isLauncher -and -not $report.ordinary_start_button_invoked) {
+                  if (($isLauncher -or $isGame) -and ($i % 6 -eq 0 -or $isGame)) {
+                    $diag=[ordered]@{sample=$i;kind=$(if($isLauncher){'launcher'}else{'game'});session=$live.SessionId;node_count=0;named_count=0;start_matches=0;enabled_start_matches=0;status_labels=@();controls=@();invoked=$false}
+                    try { $diag.frame=Get-FrameReceipt $live.MainWindowHandle } catch { $diag.frame=@{captured=$false;reason=$_.Exception.GetType().Name} }
                     try {
                       $element=[System.Windows.Automation.AutomationElement]::FromHandle($live.MainWindowHandle)
+                      $nodes=$element.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
+                      $diag.node_count=$nodes.Count
                       $found=@()
-                      foreach ($b in $element.FindAll([System.Windows.Automation.TreeScope]::Descendants,$buttons)) {
-                        if ($b.Current.IsEnabled -and -not $b.Current.IsOffscreen -and $b.Current.Name.Trim() -match '^(?i:Start Game|Play|Play Game|Start Joc|Pornește jocul|Joacă)$') { $found+= $b }
+                      foreach ($b in $nodes) {
+                        $n=([string]$b.Current.Name).Trim()
+                        $t=$b.Current.ControlType.ProgrammaticName
+                        if ($n) { $diag.named_count++ }
+                        if ($n -match $statusLabel) { $diag.status_labels+= $n }
+                        if ($n -match $startLabel) {
+                          $diag.start_matches++
+                          $diag.controls+=@{label=$n;type=$t;enabled=$b.Current.IsEnabled;offscreen=$b.Current.IsOffscreen}
+                          if ($b.Current.IsEnabled -and -not $b.Current.IsOffscreen -and $t -match '(?i)Button|Hyperlink|Custom') { $found+= $b }
+                        }
                       }
-                      if ($found.Count -eq 1) {
-                        $pattern=$found[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
-                        $pattern.Invoke()
-                        $report.ordinary_start_button_invoked=$true
+                      $diag.enabled_start_matches=$found.Count
+                      if ($isLauncher -and -not $report.ordinary_start_button_invoked -and $diag.start_matches -eq 1 -and $found.Count -eq 1) {
+                        $pattern=$null
+                        if ($found[0].TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$pattern)) {
+                          $pattern.Invoke()
+                          $report.ordinary_start_button_invoked=$true
+                          $diag.invoked=$true
+                        } else { $diag.invoke_pattern_missing=$true }
                       }
-                    } catch { $report.ui_automation_unavailable=$true }
+                    } catch { $diag.uia_error=$_.Exception.GetType().Name }
+                    $report.ui_diagnostics+= $diag
                   }
                 }
               }
-              if ($i % 6 -eq 0 -or $report.game_window_observed) { $report.observations+=@{ sample=$i; process_names=@($processes.Name); windows=$windows } }
+              if ($i % 6 -eq 0 -or $report.game_window_observed) {
+                $report.observations+=@{ sample=$i; process_names=@($processes.Name); windows=$windows }
+                $changed=0;$new=0;$total=0
+                Get-ChildItem -LiteralPath $stage -Recurse -File | ForEach-Object {
+                  $total += $_.Length
+                  if (-not $before.ContainsKey($_.FullName)) { $new++ }
+                  elseif ($before[$_.FullName][0] -ne $_.Length -or $before[$_.FullName][1] -ne $_.LastWriteTimeUtc.Ticks) { $changed++ }
+                }
+                $report.file_change_observations+=@{sample=$i;new_files=$new;changed_length_or_mtime=$changed;total_bytes=$total}
+              }
               if ($report.game_window_observed) { Start-Sleep -Seconds 15; break }
             }
             if ($p.HasExited) { $report.launcher_exit_code=$p.ExitCode }
@@ -171,7 +241,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: original-goodtimes-windows-receipt
+          name: original-goodtimes-windows-ui-progression-receipt
           path: |
             ${{ runner.temp }}/kos-windows/stage.json
             ${{ runner.temp }}/kos-windows/startup.json
