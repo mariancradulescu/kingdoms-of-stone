@@ -1,0 +1,63 @@
+name: Windows protection baseline read-only qualification
+on:
+  push:
+    branches: [ops/goodtimes-arm64-aosp]
+    paths: ['.github/workflows/windows-protection-baseline.yml']
+permissions: {}
+jobs:
+  baseline:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - name: Read current protection and exclusion scope without changing settings
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $out=Join-Path $env:RUNNER_TEMP 'windows-protection-baseline.json'
+          $r=[ordered]@{
+            schema=1
+            read_only=$true
+            third_party_executed=$false
+            protection_qualified=$false
+            image_os=$env:ImageOS
+            image_version=$env:ImageVersion
+          }
+          try {
+            $s=Get-MpComputerStatus -ErrorAction Stop
+            $p=Get-MpPreference -ErrorAction Stop
+            $r.antivirus_enabled=$s.AntivirusEnabled
+            $r.realtime_enabled=$s.RealTimeProtectionEnabled
+            $r.service_enabled=$s.AMServiceEnabled
+            $r.running_mode=[string]$s.AMRunningMode
+            $r.behavior_monitor_enabled=$s.BehaviorMonitorEnabled
+            $r.tamper_protected=$s.IsTamperProtected
+            $r.signature_age_days=$s.AntivirusSignatureAge
+            $r.disable_archive_scanning=$p.DisableArchiveScanning
+            $r.disable_behavior_monitoring=$p.DisableBehaviorMonitoring
+            $r.disable_ioav_protection=$p.DisableIOAVProtection
+            $r.disable_script_scanning=$p.DisableScriptScanning
+            $r.disable_realtime_monitoring=$p.DisableRealtimeMonitoring
+            $exclusions=@($p.ExclusionPath | Where-Object {$_})
+            $r.path_exclusion_count=$exclusions.Count
+            $r.drive_root_exclusions=@($exclusions | Where-Object {$_ -match '^[A-Za-z]:[\\/]?$'})
+            $r.process_exclusion_count=@($p.ExclusionProcess | Where-Object {$_}).Count
+            $r.extension_exclusion_count=@($p.ExclusionExtension | Where-Object {$_}).Count
+            $r.runner_temp_drive_excluded=($r.drive_root_exclusions -contains ([IO.Path]::GetPathRoot($env:RUNNER_TEMP))) -or ($r.drive_root_exclusions -contains ([IO.Path]::GetPathRoot($env:RUNNER_TEMP).TrimEnd('\')))
+            $r.uac_enable_lua=(Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -Name EnableLUA).EnableLUA
+            $r.protection_qualified=($s.AntivirusEnabled -eq $true -and $s.RealTimeProtectionEnabled -eq $true -and $s.AMServiceEnabled -eq $true -and $s.BehaviorMonitorEnabled -eq $true -and $s.AMRunningMode -eq 'Normal' -and $p.DisableArchiveScanning -eq $false -and $p.DisableIOAVProtection -eq $false -and $p.DisableScriptScanning -eq $false -and $r.path_exclusion_count -eq 0 -and $r.process_exclusion_count -eq 0 -and $r.extension_exclusion_count -eq 0 -and $r.uac_enable_lua -eq 1)
+          } catch {
+            $r.error_type=$_.Exception.GetType().Name
+            throw
+          } finally {
+            $r | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $out -Encoding utf8
+            $r | ConvertTo-Json -Depth 4
+          }
+          # A successful audit is not a successful protection qualification.
+          if ($r.protection_qualified) {Write-Host 'KOS_WINDOWS_BASELINE_QUALIFIED'} else {Write-Host 'KOS_WINDOWS_BASELINE_NOT_QUALIFIED'}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: windows-protection-baseline-receipt
+          path: ${{ runner.temp }}/windows-protection-baseline.json
+          retention-days: 7
+          if-no-files-found: warn
