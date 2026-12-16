@@ -57,6 +57,21 @@ pub fn android_entry(app: winit::platform::android::activity::AndroidApp) {
 fn android_play(app: winit::platform::android::activity::AndroidApp) -> Result<()> {
     use anyhow::Context as _;
     let root = app.internal_data_path().context("missing app-private directory")?;
+    // The local installer holds this lock from before activation until
+    // destination readback. A retained lock signals uncertain recovery.
+    // Fail closed on any existing entry (including a dangling symlink)
+    // or an unexpected metadata error; never clean up from the runtime.
+    match std::fs::symlink_metadata(root.join("kos-install-lock")) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Ok(_) => {
+            eprintln!("KOS_REFERENCE_INSTALL_RECOVERY_REQUIRED");
+            anyhow::bail!("local content installation or recovery in progress");
+        }
+        Err(error) => {
+            eprintln!("KOS_REFERENCE_INSTALL_RECOVERY_REQUIRED");
+            return Err(error).context("cannot verify local installation gate");
+        }
+    }
     let assets = root.join("assets");
     // This checks availability, not commercial rights or proven fidelity.
     // No embedded or substitute art and no implicit connection to an external server.

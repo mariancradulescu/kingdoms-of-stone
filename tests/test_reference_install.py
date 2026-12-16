@@ -6,7 +6,7 @@ import tarfile
 import tempfile
 import unittest
 
-from tools.install_reference_content import CHECK, COMMIT, Device, inventory, launch_args, write_bundle, install
+from tools.install_reference_content import CHECK, COMMIT, ROLLBACK, INSTALL_LOCK, Device, inventory, launch_args, write_bundle, install
 
 PIN="sha256:"+"a"*64
 
@@ -130,11 +130,20 @@ class ReferenceInstallTests(unittest.TestCase):
                 if args[:4]==("sh","-c",COMMIT,"commit"):
                     if self.mode=="commit_no_ack":
                         return ""
+                    if self.mode=="partial_commit":
+                        stage=self.root/"files"/args[-1]
+                        (stage/"commit-started").touch()
+                        (stage/"assets").rename(self.root/"files/assets")
+                        raise subprocess.CalledProcessError(1,args)
                     result=subprocess.check_output(args,cwd=self.root,text=True).strip()
+                    if self.mode=="lost_commit_ack":
+                        return ""
                     if self.mode=="corrupt_after_commit":
                         (self.root/"files/assets/with space/source.dds").write_bytes(b"corrupt")
                     return result
-                if len(args)>3 and args[0]=="sh" and args[3]=="readback" and self.mode=="readback_no_ack":
+                if len(args)>3 and args[0]=="sh" and args[3]=="readback" and self.mode in ("readback_no_ack","rollback_no_ack"):
+                    return ""
+                if args[:4]==("sh","-c",ROLLBACK,"rollback") and self.mode=="rollback_no_ack":
                     return ""
                 return subprocess.check_output(args,cwd=self.root,text=True).strip()
             def stream(self,stage,files,args):
@@ -145,13 +154,40 @@ class ReferenceInstallTests(unittest.TestCase):
                 return h
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp); assets=self.assets(root)
-            for mode in ("commit_no_ack","readback_no_ack","corrupt_after_commit"):
+            for mode in ("commit_no_ack","lost_commit_ack","partial_commit","readback_no_ack","corrupt_after_commit","rollback_no_ack"):
                 device=root/mode; device.mkdir()
                 log=io.StringIO()
                 with contextlib.redirect_stdout(log), self.assertRaises((RuntimeError,subprocess.CalledProcessError)):
                     install(LocalDevice(device,mode),assets,"localhost",11002,13001,PIN)
                 self.assertNotIn("KOS_REFERENCE_CONTENT_INSTALLED",log.getvalue())
-                self.assertFalse(any((device/"files").glob("kos-stage-*")))
+                if mode=="rollback_no_ack":
+                    self.assertTrue((device/INSTALL_LOCK).is_dir())
+                    stages=list((device/"files").glob("kos-stage-*"))
+                    self.assertEqual(len(stages),1)
+                    self.assertTrue((stages[0]/"commit-started").is_file())
+                    self.assertTrue((device/"files/launch.json").is_file())
+                else:
+                    self.assertFalse((device/"files/assets").exists())
+                    self.assertFalse((device/"files/launch.json").exists())
+                    self.assertFalse((device/INSTALL_LOCK).exists())
+                    self.assertFalse(any((device/"files").glob("kos-stage-*")))
+
+    def test_existing_install_lock_refuses_second_installer(self):
+        class LocalDevice:
+            def __init__(self,root): self.root=root
+            def run(self,*args): raise AssertionError("must not stop app")
+            def app(self,*args):
+                return subprocess.check_output(args,cwd=self.root,text=True).strip()
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp); assets=self.assets(root)
+            device=root/"app"; device.mkdir()
+            (device/INSTALL_LOCK).mkdir(parents=True)
+            (device/"files/launch.json").write_text("existing")
+            with self.assertRaises(subprocess.CalledProcessError):
+                install(LocalDevice(device),assets,"localhost",11002,13001,PIN)
+            self.assertTrue((device/INSTALL_LOCK).is_dir())
+            self.assertEqual((device/"files/launch.json").read_text(),"existing")
+
 
 if __name__=="__main__":
     unittest.main()
