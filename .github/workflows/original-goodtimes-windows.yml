@@ -1,0 +1,179 @@
+name: Original GoodTimes Windows normal startup
+on:
+  push:
+    branches: [ops/goodtimes-arm64-aosp]
+    paths: ['.github/workflows/original-goodtimes-windows.yml']
+permissions:
+  contents: read
+jobs:
+  startup:
+    runs-on: windows-latest
+    timeout-minutes: 50
+    steps:
+      - name: Acquire and extract exact conserved original Windows archive
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'kos-windows'
+          New-Item -ItemType Directory -Path $root | Out-Null
+          python -m pip install rarfile==4.5 gdown==5.2.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $archive = Join-Path $root 'GoodTimes-Evolution.rar'
+          curl.exe --fail --silent --show-error --location --connect-timeout 20 --max-time 1500 --output $archive 'https://drive.usercontent.google.com/download?id=1B6Nipo0bBEpxggg_XyIsf99rdGAspBjA&export=download&confirm=t'
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $archive) -or (Get-Item $archive).Length -ne 4082932083) {
+            Remove-Item $archive -ErrorAction SilentlyContinue
+            gdown '1B6Nipo0bBEpxggg_XyIsf99rdGAspBjA' -O $archive
+            if ($LASTEXITCODE -ne 0) { throw 'Official archive acquisition failed' }
+          }
+          if ((Get-Item $archive).Length -ne 4082932083 -or (Get-FileHash $archive -Algorithm SHA256).Hash -ne '011b848d640b873c87404c6b8168e28238b7627312076f02a5d0f6e4a23709f3') { throw 'Original archive identity mismatch' }
+          @'
+          import json,os,shutil,subprocess,re,hashlib
+          from pathlib import Path,PurePosixPath
+          import rarfile
+          root=Path(os.environ["RUNNER_TEMP"])/"kos-windows"
+          archive=root/"GoodTimes-Evolution.rar"
+          stage=root/"client"
+          receipt={"source":"GOODTIMES","archive_sha256":"011b848d640b873c87404c6b8168e28238b7627312076f02a5d0f6e4a23709f3","archive_verified":True,"client_staged":False,"inner_packs_decoded":0}
+          try:
+              rows={}
+              with rarfile.RarFile(archive,crc_check=True,errors="strict") as a:
+                  assert not a.needs_password() and len(a.volumelist())==1
+                  for m in a.infolist():
+                      raw=m.filename.replace("\\","/")
+                      parts=PurePosixPath(raw).parts
+                      if not parts or raw.startswith("/") or any(p in (".","..") or p.endswith((" ",".")) or re.search(r'[:<>|?*"\x00-\x1f]',p) or re.match(r"(?i)^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)",p) for p in parts):
+                          raise ValueError("unsafe outer member")
+                      if m.is_symlink() or m.file_redir or m.needs_password(): raise ValueError("special or protected outer member")
+                      if m.is_dir(): continue
+                      assert m.is_file()
+                      name="/".join(parts)
+                      if name.casefold() in rows: raise ValueError("duplicate outer member")
+                      rows[name.casefold()]=(name,m.file_size)
+              total=sum(v[1] for v in rows.values())
+              assert total+512*1024**2<shutil.disk_usage(root).free
+              receipt.update(regular_members=len(rows),expanded_bytes=total)
+              stage.mkdir()
+              seven=shutil.which("7z.exe") or r"C:\Program Files\7-Zip\7z.exe"
+              subprocess.run([seven,"x","-y","-bb0","-bd",f"-o{stage}",str(archive)],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=1200,check=True)
+              actual={}
+              for p in stage.rglob("*"):
+                  if p.is_symlink(): raise ValueError("unexpected staged link")
+                  if p.is_file(): actual[p.relative_to(stage).as_posix().casefold()]=p.stat().st_size
+              assert actual=={k:v[1] for k,v in rows.items()},"extraction mismatch"
+              exes=[]
+              for name,size in rows.values():
+                  if name.lower().endswith(".exe"):
+                      with (stage/name).open("rb") as f: digest=hashlib.file_digest(f,"sha256").hexdigest()
+                      exes.append({"path":name,"bytes":size,"sha256":digest})
+              receipt.update(client_staged=True,executables=exes)
+              archive.unlink()
+          finally:
+              (root/"stage.json").write_text(json.dumps(receipt,indent=2))
+              print(json.dumps(receipt,indent=2))
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Start official patcher and observe game window on disposable Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'kos-windows'
+          $stage = Join-Path $root 'client'
+          $receipt = Get-Content (Join-Path $root 'stage.json') -Raw | ConvertFrom-Json
+          $report = [ordered]@{ source='GOODTIMES'; client_staged=$true; launch_requested=$false; launcher_observed=$false; launcher_window_observed=$false; game_process_observed=$false; game_window_observed=$false; login_attempted=$false; inner_packs_decoded=0; ordinary_start_button_invoked=$false; status='preflight'; observations=@() }
+          $user='KOSGoodTimesProbe'
+          $created=$false
+          $p=$null
+          try {
+            # Publisher instructions explicitly require the patcher, not the game exe.
+            # Select by archive name or original Windows version metadata only.
+            $candidates = @($receipt.executables | Where-Object { [IO.Path]::GetFileNameWithoutExtension($_.path) -match '(?i)patcher|launcher|autopatch' })
+            if ($candidates.Count -ne 1) {
+              $candidates = @($receipt.executables | Where-Object {
+                $v = (Get-Item -LiteralPath (Join-Path $stage $_.path)).VersionInfo
+                "$($v.FileDescription) $($v.ProductName)" -match '(?i)(patcher|launcher)' -and [IO.Path]::GetFileNameWithoutExtension($_.path) -notmatch '(?i)config|uninstall'
+              })
+            }
+            $report.launcher_candidates = @($candidates | ForEach-Object {$_.path})
+            if ($candidates.Count -ne 1) { $report.status='launcher_identity_ambiguous'; throw 'Unique publisher patcher not identified' }
+            $launcher=Join-Path $stage $candidates[0].path
+            $work=Split-Path $launcher -Parent
+            $report.launcher_signature=(Get-AuthenticodeSignature -FilePath $launcher).Status.ToString()
+            $password=ConvertTo-SecureString (([guid]::NewGuid().ToString('N'))+'aA1!') -AsPlainText -Force
+            New-LocalUser -Name $user -Password $password -Description 'Disposable game startup probe' | Out-Null
+            $created=$true
+            $sid=(Get-LocalUser -Name $user).SID.Value
+            $users=(Get-LocalGroup -SID 'S-1-5-32-545').Name
+            Add-LocalGroupMember -Group $users -Member $user -ErrorAction SilentlyContinue
+            & icacls $root /grant "*$($sid):(RX)" | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'root access grant failed' }
+            & icacls $stage /grant "*$($sid):(OI)(CI)M" /T /Q | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'client access grant failed' }
+            # Normal online updater permitted, no firewall/antivirus/ACL security bypass.
+            $cred=[pscredential]::new("$env:COMPUTERNAME\$user",$password)
+            $report.launch_requested=$true
+            $p=Start-Process -FilePath $launcher -WorkingDirectory $work -Credential $cred -LoadUserProfile -UseNewEnvironment -PassThru
+            Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+            $buttons=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Button)
+            for ($i=0; $i -lt 120; $i++) {
+              Start-Sleep -Seconds 5
+              $p.Refresh()
+              if (-not $p.HasExited) { $report.launcher_observed=$true }
+              $processes=@(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($stage+'\',[StringComparison]::OrdinalIgnoreCase) })
+              $windows=@()
+              foreach ($proc in $processes) {
+                $live=Get-Process -Id $proc.ProcessId -ErrorAction SilentlyContinue
+                if (-not $live) { continue }
+                $live.Refresh()
+                $isLauncher=$proc.ExecutablePath -eq $launcher
+                $isGame=(-not $isLauncher) -and $proc.Name -match '(?i)goodtimes|metin2|client|evolution' -and $proc.Name -notmatch '(?i)patch|launch|config|update|crash|helper'
+                if ($isGame) { $report.game_process_observed=$true }
+                if ($live.MainWindowHandle -ne 0) {
+                  if ($isLauncher) { $report.launcher_window_observed=$true }
+                  if ($isGame) { $report.game_window_observed=$true }
+                  $windows+=@{ name=$proc.Name; visible_window=$true; game_candidate=$isGame }
+                  if ($isLauncher -and -not $report.ordinary_start_button_invoked) {
+                    try {
+                      $element=[System.Windows.Automation.AutomationElement]::FromHandle($live.MainWindowHandle)
+                      $found=@()
+                      foreach ($b in $element.FindAll([System.Windows.Automation.TreeScope]::Descendants,$buttons)) {
+                        if ($b.Current.IsEnabled -and -not $b.Current.IsOffscreen -and $b.Current.Name.Trim() -match '^(?i:Start Game|Play|Play Game|Start Joc|Pornește jocul|Joacă)$') { $found+= $b }
+                      }
+                      if ($found.Count -eq 1) {
+                        $pattern=$found[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+                        $pattern.Invoke()
+                        $report.ordinary_start_button_invoked=$true
+                      }
+                    } catch { $report.ui_automation_unavailable=$true }
+                  }
+                }
+              }
+              if ($i % 6 -eq 0 -or $report.game_window_observed) { $report.observations+=@{ sample=$i; process_names=@($processes.Name); windows=$windows } }
+              if ($report.game_window_observed) { Start-Sleep -Seconds 15; break }
+            }
+            if ($p.HasExited) { $report.launcher_exit_code=$p.ExitCode }
+            if ($report.game_window_observed) { $report.status='game_window_candidate_observed' }
+            elseif ($report.game_process_observed) { $report.status='game_process_observed' }
+            elseif ($report.launcher_window_observed) { $report.status='launcher_window_only' }
+            elseif ($report.launcher_observed) { $report.status='launcher_process_only' }
+            else { $report.status='launcher_exited_without_observed_window' }
+          } catch {
+            if ($report.status -eq 'preflight') { $report.status='startup_probe_failed' }
+            $report.error_type=$_.Exception.GetType().Name
+            $report.error_hresult=$_.Exception.HResult
+            throw
+          } finally {
+            if ($p -and -not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+            Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($stage+'\',[StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+            if ($created) { Remove-LocalUser -Name $user -ErrorAction SilentlyContinue }
+            $report | ConvertTo-Json -Depth 7 | Set-Content -Encoding utf8 (Join-Path $root 'startup.json')
+            $report | ConvertTo-Json -Depth 7
+          }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: original-goodtimes-windows-receipt
+          path: |
+            ${{ runner.temp }}/kos-windows/stage.json
+            ${{ runner.temp }}/kos-windows/startup.json
+          retention-days: 7
+          if-no-files-found: warn
