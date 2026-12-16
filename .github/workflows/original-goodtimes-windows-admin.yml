@@ -5,23 +5,19 @@ on:
     paths: ['.github/workflows/original-goodtimes-windows-admin.yml']
 permissions: {}
 jobs:
-  startup:
-    runs-on: windows-latest
-    timeout-minutes: 50
+  mirror:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      url: ${{ steps.choose.outputs.url }}
     steps:
-      - name: Acquire and extract exact conserved original Windows archive
-        shell: pwsh
+      - name: Identify exactly one publisher-listed Windows RAR mirror
+        id: choose
         run: |
-          $ErrorActionPreference = 'Stop'
-          $root = Join-Path $env:RUNNER_TEMP 'kos-windows'
-          New-Item -ItemType Directory -Path $root | Out-Null
-          $stageReceipt=Join-Path $root 'stage.json'
-          $pre=[ordered]@{source='GOODTIMES';acquisition='publisher_megacmd';archive_verified=$false;client_staged=$false;quota_override=$false;status='mirror_preflight'}
-          try {
-            python -m pip install rarfile==4.5 beautifulsoup4==4.15.0
-            if ($LASTEXITCODE -ne 0) {throw 'Dependency installation failed'}
-            $pick=@'
-          import urllib.request,urllib.parse,re,json
+          set -euo pipefail
+          python3 -m pip install beautifulsoup4==4.15.0
+          python3 - <<'PY'
+          import urllib.request,urllib.parse,re,json,os
           from bs4 import BeautifulSoup
           page='https://www.metin2goodtimes.ro/descarca-metin2'
           with urllib.request.urlopen(urllib.request.Request(page,headers={'User-Agent':'KOS public publisher download'}),timeout=20) as f:
@@ -40,10 +36,30 @@ jobs:
                   if 'goodtimes' in t and '.rar' in t:
                       matches.add(url);break
           if len(matches)!=1:raise ValueError(f'Windows publisher link not unique: {len(matches)}')
-          print(next(iter(matches)))
-          '@
-            $url=($pick | python -)
-            if ($LASTEXITCODE -ne 0 -or $url -notmatch '^https://mega\.nz/file/[A-Za-z0-9_-]+#[A-Za-z0-9_-]+$') {throw 'Official Windows MEGA link not uniquely verified'}
+          url=next(iter(matches))
+          with open(os.environ['GITHUB_OUTPUT'],'a',encoding='utf-8') as out:out.write('url='+url+'\n')
+          print('KOS_PUBLISHER_WINDOWS_MIRROR_SELECTED')
+          PY
+  startup:
+    needs: mirror
+    runs-on: windows-latest
+    timeout-minutes: 50
+    steps:
+      - name: Acquire and extract exact conserved original Windows archive
+        shell: pwsh
+        env:
+          KOS_PUBLIC_WINDOWS_MIRROR: ${{ needs.mirror.outputs.url }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'kos-windows'
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $stageReceipt=Join-Path $root 'stage.json'
+          $pre=[ordered]@{source='GOODTIMES';acquisition='publisher_megacmd';archive_verified=$false;client_staged=$false;quota_override=$false;status='mirror_preflight'}
+          try {
+            python -m pip install rarfile==4.5
+            if ($LASTEXITCODE -ne 0) {throw 'Dependency installation failed'}
+            $url=$env:KOS_PUBLIC_WINDOWS_MIRROR
+            if ($url -notmatch '^https://mega\.nz/file/[A-Za-z0-9_-]+#[A-Za-z0-9_-]+$') {throw 'Official Windows MEGA link not uniquely verified'}
             $pre.publisher_windows_link_verified=$true
             $installer=Join-Path $root 'MEGAcmdSetup64.exe'
             $pre.status='megacmd_install'
